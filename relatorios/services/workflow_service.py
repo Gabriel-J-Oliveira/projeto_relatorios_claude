@@ -16,8 +16,11 @@ from relatorios.models import (
     TipoReembolso,
 )
 from relatorios.services.autorizacao_service import (
-    usuario_pode_atuar_como_financeiro,
+    usuario_pode_alterar_valores_financeiros,
+    usuario_pode_aprovar_relatorio,
+    usuario_pode_devolver_relatorio_ajuste,
     usuario_pode_enviar_relatorio,
+    usuario_pode_rejeitar_relatorio,
 )
 from relatorios.services.historico_service import registrar_evento
 from relatorios.services.politica_aprovacao_service import (
@@ -92,8 +95,8 @@ def _validar_permissao_envio(relatorio, usuario):
         raise WorkflowError("Você não tem permissão para enviar este relatório.")
 
 
-def _validar_permissao_financeira(usuario):
-    if not usuario_pode_atuar_como_financeiro(usuario):
+def _validar_permissao_financeira(usuario, relatorio, helper):
+    if not helper(usuario, relatorio):
         raise WorkflowError("Você não tem permissão para executar esta ação financeira.")
 
 
@@ -412,7 +415,9 @@ def solicitar_ajuste(relatorio_id, usuario=None, justificativa="", validar_permi
     with transaction.atomic():
         relatorio = _obter_relatorio_bloqueado(relatorio_id)
         if validar_permissao:
-            _validar_permissao_financeira(usuario)
+            _validar_permissao_financeira(
+                usuario, relatorio, usuario_pode_devolver_relatorio_ajuste
+            )
         validar_transicao(relatorio, StatusRelatorio.AJUSTE)
         status_anterior = relatorio.status
         relatorio.motivo_rejeicao = justificativa
@@ -448,11 +453,22 @@ def aprovar_relatorio(relatorio_id, usuario=None, post_data=None, validar_permis
     with transaction.atomic():
         relatorio = _obter_relatorio_bloqueado(relatorio_id)
         if validar_permissao:
-            _validar_permissao_financeira(usuario)
+            _validar_permissao_financeira(
+                usuario, relatorio, usuario_pode_aprovar_relatorio
+            )
         validar_transicao(relatorio, StatusRelatorio.APROVADO)
         status_anterior = relatorio.status
         _aplicar_politicas_iniciais_relatorio(relatorio)
-        _salvar_valores_aprovados(post_data or {}, relatorio, _usuario(usuario), consolidar=True)
+        pode_alterar_valores = usuario_pode_alterar_valores_financeiros(
+            usuario, relatorio
+        )
+        dados_financeiros = (post_data or {}) if pode_alterar_valores else {}
+        _salvar_valores_aprovados(
+            dados_financeiros,
+            relatorio,
+            _usuario(usuario),
+            consolidar=True,
+        )
         _validar_dados_reembolso_relatorio(relatorio)
         _validar_aprovacao_financeira(relatorio)
         relatorio.aprovado_em = timezone.now()
@@ -498,7 +514,9 @@ def rejeitar_relatorio(relatorio_id, usuario=None, justificativa="", validar_per
     with transaction.atomic():
         relatorio = _obter_relatorio_bloqueado(relatorio_id)
         if validar_permissao:
-            _validar_permissao_financeira(usuario)
+            _validar_permissao_financeira(
+                usuario, relatorio, usuario_pode_rejeitar_relatorio
+            )
         validar_transicao(relatorio, StatusRelatorio.REJEITADO)
         try:
             garantir_rateios_relatorio(relatorio)

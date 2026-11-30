@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from django import forms
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.forms import inlineformset_factory, BaseInlineFormSet
 from django.utils import timezone
@@ -1376,6 +1377,12 @@ class ClienteForm(BootstrapMixin, forms.ModelForm):
                 }
             ),
         }
+
+    def __init__(self, *args, permitir_configurar_valor_km=True, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not permitir_configurar_valor_km:
+            self.fields.pop("valor_km", None)
+            self.fields.pop("valor_km_observacao", None)
 
 
 class AdiantamentoForm(BootstrapMixin, forms.ModelForm):

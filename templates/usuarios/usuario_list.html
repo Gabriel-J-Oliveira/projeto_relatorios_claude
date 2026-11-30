@@ -11,9 +11,9 @@
 <div class="alert alert-info border-0 shadow-sm d-flex align-items-start gap-2">
   <i class="bi bi-info-circle-fill mt-1"></i>
   <div>
-    <strong>Central em preparacao.</strong>
-    As permissoes configuradas aqui serao utilizadas pelo novo motor apos sua ativacao.
-    Motor atual: <strong>{{ motor_atual }}</strong>. Motor preparado: <strong>Central</strong>.
+    <strong>{% if pode_gerenciar_permissoes %}Central de Permissoes{% else %}Diretorio de usuarios{% endif %}.</strong>
+    O motor central pode estar ativo globalmente ou para usuarios piloto; os demais continuam no legado.
+    Motor desta sessao: <strong>{{ motor_atual }}</strong>.
   </div>
 </div>
 
@@ -42,6 +42,7 @@
             {% endfor %}
           </select>
         </div>
+        {% if pode_gerenciar_permissoes %}
         <div class="col-lg-2 col-md-3">
           <label class="form-label small text-muted">Overrides</label>
           <select name="overrides" class="form-select form-select-sm">
@@ -49,6 +50,7 @@
             <option value="1" {% if request.GET.overrides == "1" %}selected{% endif %}>Com overrides</option>
           </select>
         </div>
+        {% endif %}
         <div class="col-12 d-flex justify-content-end gap-2">
           <a class="btn btn-sm btn-outline-secondary" href="{% url 'relatorios:usuarios_central_list' %}">
             <i class="bi bi-x-lg me-1"></i>Limpar
@@ -77,9 +79,10 @@
               <th>Login</th>
               <th>Status</th>
               <th>Grupos</th>
-              <th>Overrides</th>
+              {% if pode_gerenciar_permissoes %}<th>Overrides</th>{% endif %}
               <th>Full Access</th>
-              <th class="text-end">Acoes</th>
+              <th>Motor</th>
+              {% if pode_gerenciar_permissoes %}<th class="text-end">Acoes</th>{% endif %}
             </tr>
           </thead>
           <tbody>
@@ -104,6 +107,7 @@
                     <span class="text-muted small">Sem grupos</span>
                   {% endfor %}
                 </td>
+                {% if pode_gerenciar_permissoes %}
                 <td>
                   {% if linha.overrides_count %}
                     <span class="badge text-bg-primary">{{ linha.overrides_count }}</span>
@@ -111,6 +115,7 @@
                     <span class="text-muted small">Nenhum</span>
                   {% endif %}
                 </td>
+                {% endif %}
                 <td>
                   {% if linha.full_access %}
                     <span class="badge text-bg-danger">Protegido</span>
@@ -118,15 +123,18 @@
                     <span class="text-muted small">Nao</span>
                   {% endif %}
                 </td>
+                <td>{{ linha.motor }}</td>
+                {% if pode_gerenciar_permissoes %}
                 <td class="text-end">
                   <a class="btn btn-sm btn-outline-primary" href="{% url 'relatorios:usuario_permissoes_detail' linha.usuario.pk %}">
                     <i class="bi bi-sliders me-1"></i>Permissoes
                   </a>
                 </td>
+                {% endif %}
               </tr>
             {% empty %}
               <tr>
-                <td colspan="7" class="text-center text-muted py-4">Nenhum usuario encontrado para os filtros atuais.</td>
+                <td colspan="{% if pode_gerenciar_permissoes %}8{% else %}6{% endif %}" class="text-center text-muted py-4">Nenhum usuario encontrado para os filtros atuais.</td>
               </tr>
             {% endfor %}
           </tbody>

@@ -86,7 +86,7 @@
   </span>
 </div>
 
-{% if pode_atuar_financeiro and clientes_sem_valor_km_relatorio %}
+{% if pode_acessar_financeiro and clientes_sem_valor_km_relatorio %}
 <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 shadow-sm">
   <div>
     <i class="bi bi-speedometer2 me-2"></i>
@@ -98,9 +98,11 @@
     </strong>.
     Preencha antes da aprovação.
   </div>
-  <a href="{% url 'relatorios:cliente_list' %}?valor_km=pendente" class="btn btn-sm btn-warning text-dark">
-    Corrigir valor de KM
-  </a>
+  {% if pode_configurar_valor_km %}
+    <a href="{% url 'relatorios:cliente_list' %}?valor_km=pendente" class="btn btn-sm btn-warning text-dark">
+      Corrigir valor de KM
+    </a>
+  {% endif %}
 </div>
 {% endif %}
 
@@ -397,7 +399,7 @@
                          data-valor-original="{{ d.valor }}"
                          data-quem-pagou="{{ d.quem_pagou }}"
                          data-status-financeiro="{% if d.rejeitado %}rejeitado{% else %}{{ d.status_financeiro }}{% endif %}"
-                         {% if not superadmin_django %}{% if not pode_atuar_financeiro or relatorio.status == 'aprovado' or relatorio.status == 'rejeitado' or d.rejeitado or d.status_financeiro == 'rejeitado' %}disabled{% endif %}{% endif %}>
+                         {% if not pode_alterar_valores_financeiros or relatorio.status == 'aprovado' or relatorio.status == 'rejeitado' or d.rejeitado or d.status_financeiro == 'rejeitado' %}disabled{% endif %}>
                   <div class="small text-muted mt-1">Final: <span class="total-aprovado-despesa-linha">R$ {{ d.valor_final|floatformat:2 }}</span></div>
                   {% if d.valor_politica %}
                     <div class="alert alert-warning py-1 px-2 mt-2 mb-0 small politica-aplicada-info js-politica-automatica {% if not d.politica_aplicada_automaticamente %}d-none{% endif %}">
@@ -1248,7 +1250,7 @@
                          data-cliente-id="{{ r.cliente_id }}"
                          data-original="{{ r.valor_final|unlocalize }}"
                          value="{{ r.valor_final|unlocalize }}"
-                         {% if not pode_alterar_itens_financeiros or d.rejeitado or d.status_financeiro == 'rejeitado' %}disabled{% endif %}>
+                         {% if not pode_alterar_rateios_financeiros or d.rejeitado or d.status_financeiro == 'rejeitado' %}disabled{% endif %}>
                 </td>
                 <td><span class="badge text-bg-light">{{ r.get_status_display }}</span></td>
               </tr>
@@ -1262,12 +1264,12 @@
           <textarea class="form-control form-control-sm rateio-motivo"
                     rows="3"
                     placeholder="Obrigatório se houver alteração manual"
-                    {% if not pode_alterar_itens_financeiros or d.rejeitado or d.status_financeiro == 'rejeitado' %}disabled{% endif %}></textarea>
+                    {% if not pode_alterar_rateios_financeiros or d.rejeitado or d.status_financeiro == 'rejeitado' %}disabled{% endif %}></textarea>
         </div>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
-        {% if pode_alterar_itens_financeiros and not d.rejeitado and d.status_financeiro != 'rejeitado' %}
+        {% if pode_alterar_rateios_financeiros and not d.rejeitado and d.status_financeiro != 'rejeitado' %}
         <button type="button" class="btn btn-primary btn-sm rateio-salvar" data-rateio-acao="salvar">Salvar</button>
         {% endif %}
       </div>
@@ -1328,7 +1330,7 @@
                          data-cliente-id="{{ r.cliente_id }}"
                          data-original="{{ r.valor_final|unlocalize }}"
                          value="{{ r.valor_final|unlocalize }}"
-                         {% if not pode_alterar_itens_financeiros or t.rejeitado or t.status_financeiro == 'rejeitado' %}disabled{% endif %}>
+                         {% if not pode_alterar_rateios_financeiros or t.rejeitado or t.status_financeiro == 'rejeitado' %}disabled{% endif %}>
                 </td>
                 <td class="small {% if r.excesso_reducao > 0 %}text-success{% elif r.excesso_reducao < 0 %}text-danger{% else %}text-muted{% endif %}">
                   R$ {{ r.excesso_reducao|floatformat:2 }}
@@ -1345,12 +1347,12 @@
           <textarea class="form-control form-control-sm rateio-motivo"
                     rows="3"
                     placeholder="Obrigatório se houver alteração manual"
-                    {% if not pode_alterar_itens_financeiros or t.rejeitado or t.status_financeiro == 'rejeitado' %}disabled{% endif %}></textarea>
+                    {% if not pode_alterar_rateios_financeiros or t.rejeitado or t.status_financeiro == 'rejeitado' %}disabled{% endif %}></textarea>
         </div>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
-        {% if pode_alterar_itens_financeiros and not t.rejeitado and t.status_financeiro != 'rejeitado' %}
+        {% if pode_alterar_rateios_financeiros and not t.rejeitado and t.status_financeiro != 'rejeitado' %}
         <button type="button" class="btn btn-primary btn-sm rateio-salvar" data-rateio-acao="salvar">Salvar</button>
         {% endif %}
       </div>

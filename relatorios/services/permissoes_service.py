@@ -2,12 +2,14 @@ from dataclasses import dataclass
 import logging
 from typing import Callable
 
+from django.contrib.auth import get_user_model
 from django.conf import settings
 from django.db import transaction
 
 from relatorios.models import (
     EstadoHistoricoPermissao,
     EstadoPermissaoUsuario,
+    RelatorioLegado,
     StatusRelatorio,
 )
 from relatorios.services.autorizacao_service import (
@@ -17,15 +19,16 @@ from relatorios.services.autorizacao_service import (
     status_permite_envio_relatorio,
     usuario_eh_administrativo,
     usuario_pode_aprovar_relatorio_legado,
-    usuario_pode_acessar_erp,
+    usuario_pode_acessar_erp_legado,
     usuario_pode_acessar_manutencao_legado,
     usuario_pode_atuar_como_financeiro,
     usuario_pode_devolver_relatorio_ajuste_legado,
     usuario_pode_editar_relatorio_legado,
     usuario_pode_enviar_relatorio_legado,
     usuario_pode_rejeitar_relatorio_legado,
-    usuario_pode_reabrir_relatorio,
+    usuario_pode_reabrir_relatorio_legado,
     usuario_pode_visualizar_relatorio_legado,
+    _tecnico_legado_vinculado_ao_usuario,
 )
 from relatorios.services.clientes_valor_km_service import (
     usuario_pode_configurar_valor_km_legado,
@@ -154,7 +157,7 @@ def _catalogo():
             "Permite acessar o sistema de relatorios.",
             CategoriaPermissao.SISTEMA,
             EscopoPermissao.GLOBAL,
-            _global(usuario_pode_acessar_erp),
+            _global(usuario_pode_acessar_erp_legado),
             regra_legada="usuario_pode_acessar_erp",
             sensibilidade=SensibilidadePermissao.CRITICA,
             natureza=NaturezaPermissao.LEITURA,
@@ -187,7 +190,7 @@ def _catalogo():
             "Permite iniciar um novo relatorio tecnico.",
             CategoriaPermissao.RELATORIOS,
             EscopoPermissao.GLOBAL,
-            _global(usuario_pode_acessar_erp),
+            _global(usuario_pode_acessar_erp_legado),
             regra_legada="usuario_pode_acessar_erp",
         ),
         CodigoPermissao.RELATORIOS_VISUALIZAR: PermissaoTecnica(
@@ -325,6 +328,7 @@ def _catalogo():
             CategoriaPermissao.FINANCEIRO,
             EscopoPermissao.OBJETO_STATUS,
             _financeiro_legado,
+            objeto_obrigatorio=True,
             regra_legada="usuario_pode_atuar_como_financeiro",
             sensibilidade=SensibilidadePermissao.CRITICA,
         ),
@@ -341,10 +345,11 @@ def _catalogo():
         CodigoPermissao.RELATORIOS_REABRIR: PermissaoTecnica(
             CodigoPermissao.RELATORIOS_REABRIR,
             "Reabrir relatorio",
-            "Permite reabrir relatorios aprovados conforme regra administrativa atual.",
+            "Permite reabrir relatorios finalizados nos estados aceitos pelo workflow.",
             CategoriaPermissao.FINANCEIRO,
             EscopoPermissao.OBJETO_STATUS,
-            _global(usuario_pode_reabrir_relatorio),
+            _relatorio_legado(usuario_pode_reabrir_relatorio_legado),
+            objeto_obrigatorio=True,
             regra_legada="usuario_pode_reabrir_relatorio",
             sensibilidade=SensibilidadePermissao.CRITICA,
         ),
@@ -367,6 +372,7 @@ def _catalogo():
             CategoriaPermissao.FINANCEIRO,
             EscopoPermissao.OBJETO_STATUS,
             _financeiro_legado,
+            objeto_obrigatorio=True,
             regra_legada="usuario_pode_atuar_como_financeiro",
             sensibilidade=SensibilidadePermissao.SENSIVEL,
             natureza=NaturezaPermissao.LEITURA,
@@ -460,11 +466,12 @@ def _catalogo():
             _manutencao_legado,
             regra_legada="usuario_pode_acessar_manutencao",
             sensibilidade=SensibilidadePermissao.SENSIVEL,
+            natureza=NaturezaPermissao.LEITURA,
         ),
         CodigoPermissao.MANUTENCAO_POLITICAS: PermissaoTecnica(
             CodigoPermissao.MANUTENCAO_POLITICAS,
             "Gerenciar politicas",
-            "Codigo tecnico futuro para politicas; V1 usa manutencao.acessar.",
+            "Permite consultar e gerenciar politicas de manutencao.",
             CategoriaPermissao.MANUTENCAO,
             EscopoPermissao.GLOBAL,
             _manutencao_legado,
@@ -474,7 +481,7 @@ def _catalogo():
         CodigoPermissao.MANUTENCAO_EMAILS: PermissaoTecnica(
             CodigoPermissao.MANUTENCAO_EMAILS,
             "Gerenciar emails",
-            "Codigo tecnico futuro para emails; V1 usa manutencao.acessar.",
+            "Permite consultar logs e executar operacoes de e-mail de manutencao.",
             CategoriaPermissao.MANUTENCAO,
             EscopoPermissao.GLOBAL,
             _manutencao_legado,
@@ -484,21 +491,21 @@ def _catalogo():
         CodigoPermissao.USUARIOS_GERENCIAR: PermissaoTecnica(
             CodigoPermissao.USUARIOS_GERENCIAR,
             "Gerenciar usuarios",
-            "Permite administrar usuarios na futura Central.",
+            "Permite consultar o diretorio administrativo, sem editar identidades ou permissoes.",
             CategoriaPermissao.ADMINISTRACAO,
             EscopoPermissao.GLOBAL,
-            lambda usuario, objeto=None: False,
-            regra_legada="sem tela legada",
+            _global(lambda usuario: usuario_tem_full_access_erp(usuario)),
+            regra_legada="Full Access protegido",
             sensibilidade=SensibilidadePermissao.CRITICA,
         ),
         CodigoPermissao.PERMISSOES_GERENCIAR: PermissaoTecnica(
             CodigoPermissao.PERMISSOES_GERENCIAR,
             "Gerenciar permissoes",
-            "Permite alterar permissoes de usuarios na futura Central.",
+            "Permite administrar overrides de outros usuarios conforme a politica de delegacao.",
             CategoriaPermissao.ADMINISTRACAO,
             EscopoPermissao.GLOBAL,
-            lambda usuario, objeto=None: False,
-            regra_legada="sem tela legada",
+            _global(lambda usuario: usuario_tem_full_access_erp(usuario)),
+            regra_legada="Full Access protegido",
             sensibilidade=SensibilidadePermissao.CRITICA,
         ),
         CodigoPermissao.AJUDA_EDITAR: PermissaoTecnica(
@@ -524,8 +531,45 @@ def listar_permissoes():
     return tuple(PERMISSOES.values())
 
 
-def permissoes_central_ativa():
-    return bool(getattr(settings, "PERMISSOES_CENTRAL_ENABLED", False))
+def _username_piloto(valor):
+    login = str(valor or "").strip().casefold()
+    if not login or any(char.isspace() for char in login) or any(char in login for char in "\\@,"):
+        return ""
+    return login
+
+
+def _logins_piloto_configurados():
+    valor = getattr(settings, "PERMISSOES_CENTRAL_PILOT_USERS", [])
+    itens = valor.split(",") if isinstance(valor, str) else (valor or [])
+    return {login for login in (_username_piloto(item) for item in itens) if login}
+
+
+def usuario_esta_no_piloto(usuario):
+    """Identifica piloto pelo username AD sincronizado, sem alias nem match parcial."""
+    if not getattr(usuario, "is_authenticated", False) or not getattr(usuario, "is_active", True):
+        return False
+    login = _username_piloto(getattr(usuario, "username", ""))
+    if not login or login not in _logins_piloto_configurados() or getattr(usuario, "pk", None) is None:
+        return False
+    candidatos = list(
+        get_user_model().objects.filter(username__iexact=login)
+        .values_list("pk", flat=True)[:2]
+    )
+    return len(candidatos) == 1 and candidatos[0] == usuario.pk
+
+
+def motor_central_ativo_para(usuario):
+    """Resolve o motor produtivo para uma identidade autenticada no servidor."""
+    if not getattr(usuario, "is_authenticated", False) or not getattr(usuario, "is_active", True):
+        return False
+    if bool(getattr(settings, "PERMISSOES_CENTRAL_ENABLED", False)):
+        return True
+    return usuario_esta_no_piloto(usuario)
+
+
+def permissoes_central_ativa(usuario):
+    """Alias compatível que sempre resolve o motor para uma identidade concreta."""
+    return motor_central_ativo_para(usuario)
 
 
 def _identidades_usuario(user):
@@ -534,7 +578,6 @@ def _identidades_usuario(user):
     candidatos = {
         getattr(user, "username", ""),
         user.get_username() if hasattr(user, "get_username") else "",
-        getattr(user, "email", ""),
     }
     return {_normalizar_login_usuario(valor) for valor in candidatos if _normalizar_login_usuario(valor)}
 
@@ -595,7 +638,7 @@ def permissao_eh_mutacao(codigo):
 
 
 def usuario_tem_perfil_somente_leitura_global(usuario):
-    if not getattr(usuario, "is_authenticated", False):
+    if not getattr(usuario, "is_authenticated", False) or not getattr(usuario, "is_active", True):
         return False
     if usuario_tem_full_access_erp(usuario):
         return False
@@ -631,6 +674,11 @@ def _relatorio_visivel_central(usuario, relatorio):
         return True
     if _usuario_eh_dono(usuario, relatorio):
         return True
+    if isinstance(relatorio, RelatorioLegado) and _tecnico_legado_vinculado_ao_usuario(
+        usuario,
+        relatorio,
+    ):
+        return True
     return _capacidade_global_central(usuario, CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS)
 
 
@@ -650,9 +698,9 @@ def _capacidade_global_central(usuario, codigo):
     if usuario_tem_perfil_somente_leitura_global(usuario) and permissao_eh_leitura(codigo):
         return True
     if codigo == CodigoPermissao.ERP_ACESSAR:
-        return usuario_pode_acessar_erp(usuario)
+        return False
     if codigo == CodigoPermissao.RELATORIOS_CRIAR:
-        return usuario_pode_acessar_erp(usuario)
+        return False
     return False
 
 
@@ -670,9 +718,27 @@ def _usuario_tem_permissao_central_impl(usuario, codigo, objeto=None):
     permissao = obter_permissao(codigo)
     if permissao is None:
         return False
-    if not getattr(usuario, "is_authenticated", False):
+    if not getattr(usuario, "is_authenticated", False) or not getattr(usuario, "is_active", True):
+        return False
+    # This legacy umbrella capability is intentionally non-operative in Central.
+    if codigo in {
+        CodigoPermissao.FINANCEIRO_ATUAR,
+        CodigoPermissao.RELATORIOS_ALTERAR_STATUS_ADMIN,
+        CodigoPermissao.CADASTROS_GERENCIAR,
+    }:
         return False
     if _somente_leitura_bloqueia_codigo(usuario, codigo):
+        return False
+    if (
+        codigo
+        in {
+            CodigoPermissao.RELATORIOS_VISUALIZAR,
+            CodigoPermissao.RELATORIOS_EDITAR,
+            CodigoPermissao.RELATORIOS_ENVIAR,
+        }
+        and not usuario_tem_full_access_erp(usuario)
+        and _override_nega(usuario, codigo)
+    ):
         return False
 
     if codigo == CodigoPermissao.RELATORIOS_VISUALIZAR:
@@ -710,11 +776,19 @@ def _usuario_tem_permissao_central_impl(usuario, codigo, objeto=None):
             usuario, CodigoPermissao.RELATORIOS_EDITAR_ALHEIOS
         )
     if codigo == CodigoPermissao.RELATORIOS_DUPLICAR:
-        if objeto is None or _status_relatorio(objeto) == StatusRelatorio.AJUSTE:
+        if (
+            objeto is None
+            or _status_relatorio(objeto) == StatusRelatorio.AJUSTE
+            or not _capacidade_global_central(usuario, codigo)
+        ):
             return False
         return _relatorio_visivel_central(usuario, objeto)
     if codigo == CodigoPermissao.RELATORIOS_EXCLUIR_RASCUNHO:
-        if objeto is None or _status_relatorio(objeto) != StatusRelatorio.RASCUNHO:
+        if (
+            objeto is None
+            or _status_relatorio(objeto) != StatusRelatorio.RASCUNHO
+            or not _capacidade_global_central(usuario, codigo)
+        ):
             return False
         if usuario_tem_full_access_erp(usuario):
             return True
@@ -728,6 +802,7 @@ def _usuario_tem_permissao_central_impl(usuario, codigo, objeto=None):
             objeto is not None
             and _status_relatorio(objeto) == StatusRelatorio.APROVADO
             and _relatorio_visivel_central(usuario, objeto)
+            and _capacidade_global_central(usuario, codigo)
         )
     if codigo == CodigoPermissao.FINANCEIRO_ACESSAR:
         return _capacidade_global_central(usuario, codigo)
@@ -773,16 +848,16 @@ def _usuario_tem_permissao_central_impl(usuario, codigo, objeto=None):
     if codigo == CodigoPermissao.RELATORIOS_REABRIR:
         return bool(
             objeto is not None
-            and _status_relatorio(objeto) == StatusRelatorio.APROVADO
+            and _status_relatorio(objeto)
+            in {StatusRelatorio.APROVADO, StatusRelatorio.REJEITADO}
             and _relatorio_visivel_central(usuario, objeto)
             and _capacidade_global_central(usuario, codigo)
         )
-    if codigo in {
-        CodigoPermissao.RELATORIOS_MUDAR_STATUS_FINANCEIRO,
-        CodigoPermissao.RELATORIOS_ALTERAR_STATUS_ADMIN,
-    }:
+    if codigo == CodigoPermissao.RELATORIOS_MUDAR_STATUS_FINANCEIRO:
         return bool(
             objeto is not None
+            and not _relatorio_finalizado(objeto)
+            and _financeiro_central(usuario, CodigoPermissao.FINANCEIRO_ACESSAR, objeto)
             and _relatorio_visivel_central(usuario, objeto)
             and _capacidade_global_central(usuario, codigo)
         )
@@ -807,8 +882,18 @@ def usuario_tem_permissao_central(usuario, codigo, objeto=None):
     return bool(_usuario_tem_permissao_central_impl(usuario, permissao.codigo, objeto))
 
 
+def usuario_tem_negacao_central(usuario, codigo):
+    return bool(
+        getattr(usuario, "is_authenticated", False)
+        and not usuario_tem_full_access_erp(usuario)
+        and _override_nega(usuario, codigo)
+    )
+
+
 def usuario_tem_permissao(usuario, codigo, objeto=None):
-    if permissoes_central_ativa():
+    if not getattr(usuario, "is_authenticated", False) or not getattr(usuario, "is_active", True):
+        return False
+    if motor_central_ativo_para(usuario):
         return usuario_tem_permissao_central(usuario, codigo, objeto=objeto)
     return usuario_tem_permissao_legada(usuario, codigo, objeto=objeto)
 
@@ -822,41 +907,84 @@ def comparar_permissao_legado_central(usuario, codigo, objeto=None):
 
 
 def avaliar_permissao_cutover(usuario, codigo, legado, objeto=None):
-    legado_result = bool(legado() if callable(legado) else legado)
-    central_ativa = permissoes_central_ativa()
+    if not getattr(usuario, "is_authenticated", False) or not getattr(usuario, "is_active", True):
+        return False
+    central_ativa = motor_central_ativo_para(usuario)
+    piloto = usuario_esta_no_piloto(usuario)
     object_name = objeto.__class__.__name__ if objeto is not None else ""
-    object_id = getattr(objeto, "pk", None)
     object_status = getattr(objeto, "status", "")
-    try:
-        central_result = usuario_tem_permissao_central(usuario, codigo, objeto=objeto)
-    except Exception as exc:
-        if central_ativa:
+
+    if central_ativa:
+        try:
+            central_result = usuario_tem_permissao_central(usuario, codigo, objeto=objeto)
+        except Exception as exc:
+            try:
+                legado_result = bool(legado() if callable(legado) else legado)
+            except Exception as legado_exc:
+                logger.warning(
+                    "[PERMISSOES_SHADOW] code=%s engine=central pilot=%s central_error=%s legacy_error=%s",
+                    codigo,
+                    int(piloto),
+                    exc.__class__.__name__,
+                    legado_exc.__class__.__name__,
+                )
+            else:
+                logger.warning(
+                    "[PERMISSOES_SHADOW] code=%s engine=central pilot=%s legacy=%s central_error=%s",
+                    codigo,
+                    int(piloto),
+                    int(legado_result),
+                    exc.__class__.__name__,
+                )
             raise
-        logger.warning(
-            "[PERMISSOES_SHADOW] code=%s user_id=%s object=%s object_id=%s status=%s legacy=%s central_error=%s",
-            codigo,
-            getattr(usuario, "pk", None),
-            object_name,
-            object_id,
-            object_status,
-            int(legado_result),
-            exc.__class__.__name__,
-        )
-        return legado_result
-    if not central_ativa:
+        try:
+            legado_result = bool(legado() if callable(legado) else legado)
+        except Exception as exc:
+            logger.warning(
+                "[PERMISSOES_SHADOW] code=%s engine=central pilot=%s central=%s legacy_error=%s",
+                codigo,
+                int(piloto),
+                int(central_result),
+                exc.__class__.__name__,
+            )
+            return central_result
         if legado_result != central_result:
             logger.info(
-                "[PERMISSOES_SHADOW] code=%s user_id=%s object=%s object_id=%s status=%s legacy=%s central=%s",
+                "[PERMISSOES_SHADOW] code=%s engine=central pilot=%s object=%s status=%s legacy=%s central=%s",
                 codigo,
-                getattr(usuario, "pk", None),
+                int(piloto),
                 object_name,
-                object_id,
                 object_status,
                 int(legado_result),
                 int(central_result),
             )
+        return central_result
+
+    legado_result = bool(legado() if callable(legado) else legado)
+    try:
+        central_result = usuario_tem_permissao_central(usuario, codigo, objeto=objeto)
+    except Exception as exc:
+        logger.warning(
+            "[PERMISSOES_SHADOW] code=%s engine=legado pilot=%s legacy=%s central_error=%s",
+            codigo,
+            int(piloto),
+            int(legado_result),
+            exc.__class__.__name__,
+        )
+        if central_ativa:
+            raise
         return legado_result
-    return central_result
+    if legado_result != central_result:
+        logger.info(
+            "[PERMISSOES_SHADOW] code=%s engine=legado pilot=%s object=%s status=%s legacy=%s central=%s",
+            codigo,
+            int(piloto),
+            object_name,
+            object_status,
+            int(legado_result),
+            int(central_result),
+        )
+    return central_result if central_ativa else legado_result
 
 
 def _estado_historico_de_override(override):
@@ -879,6 +1007,8 @@ def definir_override_permissao(usuario, codigo, estado, alterado_por=None):
     from relatorios.models import HistoricoPermissaoUsuario, PermissaoUsuarioOverride
 
     with transaction.atomic():
+        # Serializa tambem a criacao, quando a linha do override ainda nao existe.
+        get_user_model().objects.select_for_update().get(pk=usuario.pk)
         override = (
             PermissaoUsuarioOverride.objects.select_for_update()
             .filter(usuario=usuario, codigo=permissao.codigo)
@@ -912,9 +1042,16 @@ def definir_override_permissao(usuario, codigo, estado, alterado_por=None):
 
 
 def usuario_pode_acessar_central_permissoes(usuario):
-    if usuario_tem_full_access_erp(usuario):
-        return True
-    return bool(
-        permissoes_central_ativa()
-        and usuario_tem_permissao_central(usuario, CodigoPermissao.PERMISSOES_GERENCIAR)
+    return avaliar_permissao_cutover(
+        usuario,
+        CodigoPermissao.PERMISSOES_GERENCIAR,
+        lambda: usuario_tem_full_access_erp(usuario),
+    )
+
+
+def usuario_pode_acessar_diretorio_usuarios(usuario):
+    return usuario_pode_acessar_central_permissoes(usuario) or avaliar_permissao_cutover(
+        usuario,
+        CodigoPermissao.USUARIOS_GERENCIAR,
+        lambda: usuario_tem_full_access_erp(usuario),
     )

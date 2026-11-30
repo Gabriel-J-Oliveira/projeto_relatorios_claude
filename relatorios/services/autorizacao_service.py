@@ -2,11 +2,12 @@ import logging
 from functools import wraps
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect
 
-from relatorios.models import StatusRelatorio
+from relatorios.models import RelatorioLegado, StatusRelatorio, Tecnico, normalizar_nome_pessoa
 
 
 logger = logging.getLogger(__name__)
@@ -167,8 +168,68 @@ def usuario_pode_acessar_manutencao(user):
     )
 
 
-def usuario_pode_acessar_erp(user):
+def usuario_pode_gerenciar_politicas_manutencao(user):
+    from relatorios.services.permissoes_service import (
+        CodigoPermissao,
+        avaliar_permissao_cutover,
+    )
+
+    return avaliar_permissao_cutover(
+        user,
+        CodigoPermissao.MANUTENCAO_POLITICAS,
+        lambda: usuario_pode_acessar_manutencao_legado(user),
+    )
+
+
+def usuario_pode_gerenciar_emails_manutencao(user):
+    from relatorios.services.permissoes_service import (
+        CodigoPermissao,
+        avaliar_permissao_cutover,
+    )
+
+    return avaliar_permissao_cutover(
+        user,
+        CodigoPermissao.MANUTENCAO_EMAILS,
+        lambda: usuario_pode_acessar_manutencao_legado(user),
+    )
+
+
+def usuario_pode_ver_dashboard_global(user):
+    from relatorios.services.permissoes_service import (
+        CodigoPermissao,
+        avaliar_permissao_cutover,
+    )
+
+    return avaliar_permissao_cutover(
+        user,
+        CodigoPermissao.DASHBOARD_GLOBAL,
+        lambda: usuario_eh_administrativo(user),
+    )
+
+
+def _usuario_pode_editar_ajuda(user):
+    from relatorios.services.help_center_service import usuario_pode_editar_ajuda
+
+    return usuario_pode_editar_ajuda(user)
+
+
+def usuario_pode_acessar_erp_legado(user):
     return _usuario_tem_algum_grupo(user, GRUPOS_ERP)
+
+
+def usuario_pode_acessar_erp(user):
+    if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", True):
+        return False
+    from relatorios.services.permissoes_service import (
+        CodigoPermissao,
+        avaliar_permissao_cutover,
+    )
+
+    return avaliar_permissao_cutover(
+        user,
+        CodigoPermissao.ERP_ACESSAR,
+        lambda: usuario_pode_acessar_erp_legado(user),
+    )
 
 
 def usuario_pode_atuar_como_financeiro(user):
@@ -189,6 +250,65 @@ def usuario_pode_acessar_financeiro(user):
         user,
         CodigoPermissao.FINANCEIRO_ACESSAR,
         lambda: usuario_pode_acessar_financeiro_legado(user),
+    )
+
+
+def _usuario_pode_capacidade_financeira(user, relatorio, codigo):
+    from relatorios.services.permissoes_service import avaliar_permissao_cutover
+
+    return avaliar_permissao_cutover(
+        user,
+        codigo,
+        lambda: usuario_pode_atuar_como_financeiro(user),
+        objeto=relatorio,
+    )
+
+
+def usuario_pode_alterar_valores_financeiros(user, relatorio):
+    from relatorios.services.permissoes_service import CodigoPermissao
+
+    return _usuario_pode_capacidade_financeira(
+        user, relatorio, CodigoPermissao.FINANCEIRO_ALTERAR_VALORES
+    )
+
+
+def usuario_pode_alterar_itens_financeiros(user, relatorio):
+    from relatorios.services.permissoes_service import CodigoPermissao
+
+    return _usuario_pode_capacidade_financeira(
+        user, relatorio, CodigoPermissao.FINANCEIRO_ALTERAR_ITENS
+    )
+
+
+def usuario_pode_alterar_rateios_financeiros(user, relatorio):
+    from relatorios.services.permissoes_service import CodigoPermissao
+
+    return _usuario_pode_capacidade_financeira(
+        user, relatorio, CodigoPermissao.FINANCEIRO_ALTERAR_RATEIOS
+    )
+
+
+def usuario_pode_mudar_status_financeiro(user, relatorio):
+    from relatorios.services.permissoes_service import CodigoPermissao
+
+    return _usuario_pode_capacidade_financeira(
+        user, relatorio, CodigoPermissao.RELATORIOS_MUDAR_STATUS_FINANCEIRO
+    )
+
+
+def usuario_pode_gerar_pdf_interno(user, relatorio):
+    from relatorios.services.permissoes_service import CodigoPermissao
+    from relatorios.services.permissoes_service import avaliar_permissao_cutover
+    from relatorios.services.reabertura_relatorio_service import STATUS_REABRIVEIS
+
+    return avaliar_permissao_cutover(
+        user,
+        CodigoPermissao.RELATORIOS_PDF_INTERNO,
+        lambda: bool(
+            usuario_pode_atuar_como_financeiro(user)
+            and getattr(relatorio, "status", None) in STATUS_REABRIVEIS
+        ),
+        objeto=relatorio,
     )
 
 
@@ -257,9 +377,14 @@ def usuario_pode_devolver_relatorio_ajuste(user, relatorio):
     )
 
 
-def usuario_pode_reabrir_relatorio(user):
+def usuario_pode_reabrir_relatorio_legado(user, relatorio=None):
     if not getattr(user, "is_authenticated", False):
         return False
+    if relatorio is not None:
+        from relatorios.services.reabertura_relatorio_service import STATUS_REABRIVEIS
+
+        if getattr(relatorio, "status", None) not in STATUS_REABRIVEIS:
+            return False
     candidatos = {
         _normalizar_login_usuario(getattr(user, "username", "")),
         _normalizar_login_usuario(user.get_username() if hasattr(user, "get_username") else ""),
@@ -267,8 +392,31 @@ def usuario_pode_reabrir_relatorio(user):
     return USUARIO_REABRIR_RELATORIO in candidatos
 
 
+def usuario_pode_reabrir_relatorio(user, relatorio=None):
+    from relatorios.services.permissoes_service import (
+        CodigoPermissao,
+        avaliar_permissao_cutover,
+    )
+
+    return avaliar_permissao_cutover(
+        user,
+        CodigoPermissao.RELATORIOS_REABRIR,
+        lambda: usuario_pode_reabrir_relatorio_legado(user, relatorio),
+        objeto=relatorio,
+    )
+
+
 def usuario_pode_gerenciar_cadastros(user):
-    return _usuario_tem_algum_grupo(user, [GRUPO_GESTOR, GRUPO_ADMIN_ERP])
+    from relatorios.services.permissoes_service import (
+        CodigoPermissao,
+        avaliar_permissao_cutover,
+    )
+
+    return avaliar_permissao_cutover(
+        user,
+        CodigoPermissao.CADASTROS_GERENCIAR,
+        lambda: _usuario_tem_algum_grupo(user, [GRUPO_GESTOR, GRUPO_ADMIN_ERP]),
+    )
 
 
 def usuario_pode_gerenciar_clientes(user):
@@ -280,6 +428,32 @@ def usuario_pode_gerenciar_clientes(user):
     return avaliar_permissao_cutover(
         user,
         CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR,
+        lambda: usuario_eh_administrativo(user),
+    )
+
+
+def usuario_pode_gerenciar_tecnicos(user):
+    from relatorios.services.permissoes_service import (
+        CodigoPermissao,
+        avaliar_permissao_cutover,
+    )
+
+    return avaliar_permissao_cutover(
+        user,
+        CodigoPermissao.CADASTROS_TECNICOS_GERENCIAR,
+        lambda: usuario_eh_administrativo(user),
+    )
+
+
+def usuario_pode_gerenciar_adiantamentos(user):
+    from relatorios.services.permissoes_service import (
+        CodigoPermissao,
+        avaliar_permissao_cutover,
+    )
+
+    return avaliar_permissao_cutover(
+        user,
+        CodigoPermissao.CADASTROS_ADIANTAMENTOS_GERENCIAR,
         lambda: usuario_eh_administrativo(user),
     )
 
@@ -476,6 +650,77 @@ def usuario_pode_visualizar_relatorio_legado(user, relatorio):
     return usuario_eh_dono_relatorio(user, relatorio)
 
 
+def _tecnico_legado_vinculado_ao_usuario(user, relatorio):
+    if not isinstance(relatorio, RelatorioLegado) or not relatorio.tecnico_vinculado_id:
+        return False
+    login_tecnico = (relatorio.tecnico_vinculado.ad_username or "").strip()
+    login_usuario = (getattr(user, "username", "") or "").strip()
+    if not login_tecnico or not login_usuario or login_tecnico.casefold() != login_usuario.casefold():
+        return False
+    correspondencias_tecnico = list(
+        Tecnico.objects.filter(ad_username__iexact=login_tecnico)
+        .values_list("pk", flat=True)[:2]
+    )
+    if len(correspondencias_tecnico) != 1 or correspondencias_tecnico[0] != relatorio.tecnico_vinculado_id:
+        return False
+    correspondencias = list(
+        get_user_model().objects.filter(username__iexact=login_tecnico)
+        .values_list("pk", flat=True)[:2]
+    )
+    return len(correspondencias) == 1 and correspondencias[0] == user.pk
+
+
+def queryset_relatorios_legados_visiveis(user, queryset):
+    from relatorios.services.permissoes_service import (
+        CodigoPermissao,
+        avaliar_permissao_cutover,
+        motor_central_ativo_para,
+        usuario_tem_full_access_erp,
+        usuario_tem_negacao_central,
+        usuario_tem_permissao_central,
+    )
+
+    if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", True):
+        return queryset.none()
+
+    if not motor_central_ativo_para(user):
+        avaliar_permissao_cutover(
+            user,
+            CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS,
+            lambda: usuario_tem_acesso_total(user) or usuario_eh_administrativo(user),
+        )
+        if usuario_pode_atuar_como_financeiro(user) or usuario_eh_administrativo(user):
+            return queryset
+        nome_usuario = normalizar_nome_pessoa(user.get_full_name() or user.username)
+        return queryset.filter(tecnico_nome_normalizado=nome_usuario) if nome_usuario else queryset.none()
+
+    if usuario_tem_negacao_central(user, CodigoPermissao.RELATORIOS_VISUALIZAR):
+        return queryset.none()
+
+    if usuario_tem_full_access_erp(user) or usuario_tem_permissao_central(
+        user,
+        CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS,
+    ):
+        return queryset
+
+    login_usuario = (getattr(user, "username", "") or "").strip()
+    if not login_usuario:
+        return queryset.none()
+    tecnicos = list(
+        Tecnico.objects.filter(ad_username__iexact=login_usuario)
+        .values_list("pk", flat=True)[:2]
+    )
+    if len(tecnicos) != 1:
+        return queryset.none()
+    correspondencias_usuario = list(
+        get_user_model().objects.filter(username__iexact=login_usuario)
+        .values_list("pk", flat=True)[:2]
+    )
+    if len(correspondencias_usuario) != 1 or correspondencias_usuario[0] != user.pk:
+        return queryset.none()
+    return queryset.filter(tecnico_vinculado_id=tecnicos[0])
+
+
 def usuario_pode_visualizar_relatorio(user, relatorio):
     from relatorios.services.permissoes_service import (
         CodigoPermissao,
@@ -489,6 +734,83 @@ def usuario_pode_visualizar_relatorio(user, relatorio):
         objeto=relatorio,
     )
 
+
+def usuario_pode_criar_relatorio_legado(user):
+    return usuario_pode_acessar_erp_legado(user)
+
+
+def usuario_pode_criar_relatorio(user):
+    from relatorios.services.permissoes_service import (
+        CodigoPermissao,
+        avaliar_permissao_cutover,
+    )
+
+    return avaliar_permissao_cutover(
+        user,
+        CodigoPermissao.RELATORIOS_CRIAR,
+        lambda: usuario_pode_criar_relatorio_legado(user),
+    )
+
+
+def usuario_pode_duplicar_relatorio_legado(user, relatorio):
+    return usuario_pode_visualizar_relatorio_legado(user, relatorio)
+
+
+def usuario_pode_duplicar_relatorio(user, relatorio):
+    from relatorios.services.permissoes_service import (
+        CodigoPermissao,
+        avaliar_permissao_cutover,
+    )
+
+    return avaliar_permissao_cutover(
+        user,
+        CodigoPermissao.RELATORIOS_DUPLICAR,
+        lambda: usuario_pode_duplicar_relatorio_legado(user, relatorio),
+        objeto=relatorio,
+    )
+
+
+def usuario_pode_excluir_rascunho_legado(user, relatorio):
+    if relatorio.status != StatusRelatorio.RASCUNHO:
+        return False
+    if usuario_eh_administrativo(user) or usuario_eh_superadmin(user):
+        return True
+    return usuario_pode_editar_relatorio_legado(user, relatorio)
+
+
+def usuario_pode_excluir_rascunho(user, relatorio):
+    from relatorios.services.permissoes_service import (
+        CodigoPermissao,
+        avaliar_permissao_cutover,
+    )
+
+    return avaliar_permissao_cutover(
+        user,
+        CodigoPermissao.RELATORIOS_EXCLUIR_RASCUNHO,
+        lambda: usuario_pode_excluir_rascunho_legado(user, relatorio),
+        objeto=relatorio,
+    )
+
+
+def usuario_pode_gerar_pdf_cliente_legado(user, relatorio):
+    return bool(
+        relatorio.status == StatusRelatorio.APROVADO
+        and usuario_pode_visualizar_relatorio_legado(user, relatorio)
+    )
+
+
+def usuario_pode_gerar_pdf_cliente(user, relatorio):
+    from relatorios.services.permissoes_service import (
+        CodigoPermissao,
+        avaliar_permissao_cutover,
+    )
+
+    return avaliar_permissao_cutover(
+        user,
+        CodigoPermissao.RELATORIOS_PDF_CLIENTE,
+        lambda: usuario_pode_gerar_pdf_cliente_legado(user, relatorio),
+        objeto=relatorio,
+    )
 
 def usuario_pode_enviar_relatorio_legado(user, relatorio):
     acesso_total = usuario_tem_acesso_total(user)
@@ -551,13 +873,14 @@ def queryset_relatorios_visiveis(user, queryset):
     from relatorios.services.permissoes_service import (
         CodigoPermissao,
         avaliar_permissao_cutover,
-        permissoes_central_ativa,
+        motor_central_ativo_para,
         usuario_tem_full_access_erp,
+        usuario_tem_negacao_central,
         usuario_tem_permissao_central,
     )
 
     queryset_legado = lambda: queryset_relatorios_visiveis_legado(user, queryset)
-    if not permissoes_central_ativa():
+    if not motor_central_ativo_para(user):
         avaliar_permissao_cutover(
             user,
             CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS,
@@ -565,6 +888,8 @@ def queryset_relatorios_visiveis(user, queryset):
         )
         return queryset_legado()
     if not getattr(user, "is_authenticated", False):
+        return queryset.none()
+    if usuario_tem_negacao_central(user, CodigoPermissao.RELATORIOS_VISUALIZAR):
         return queryset.none()
     if usuario_tem_full_access_erp(user) or usuario_tem_permissao_central(
         user,
@@ -578,8 +903,8 @@ def permissoes_usuario(user):
     try:
         from relatorios.services.permissoes_service import (
             CodigoPermissao,
-            permissoes_central_ativa,
-            usuario_pode_acessar_central_permissoes,
+            motor_central_ativo_para,
+            usuario_pode_acessar_diretorio_usuarios,
             usuario_tem_perfil_somente_leitura_global,
             usuario_tem_permissao,
         )
@@ -589,8 +914,8 @@ def permissoes_usuario(user):
         visualiza_clientes = usuario_eh_administrativo(user)
         somente_leitura_global = False
     else:
-        usuario_pode_acessar_central = usuario_pode_acessar_central_permissoes(user)
-        central_ativa = permissoes_central_ativa()
+        usuario_pode_acessar_central = usuario_pode_acessar_diretorio_usuarios(user)
+        central_ativa = motor_central_ativo_para(user)
         somente_leitura_global = (
             central_ativa and usuario_tem_perfil_somente_leitura_global(user)
         )
@@ -604,9 +929,20 @@ def permissoes_usuario(user):
     superadmin = usuario_eh_superadmin(user)
     domain_admin = usuario_eh_domain_admin(user)
     acesso_total = usuario_tem_acesso_total(user)
+    dashboard_global = usuario_pode_ver_dashboard_global(user)
     visualiza_cadastros_legado = administrativo or acesso_total
-    visualiza_tecnicos = visualiza_cadastros_legado
-    visualiza_adiantamentos = visualiza_cadastros_legado
+    if central_ativa:
+        visualiza_tecnicos = usuario_tem_permissao(
+            user,
+            CodigoPermissao.CADASTROS_TECNICOS_GERENCIAR,
+        )
+        visualiza_adiantamentos = usuario_tem_permissao(
+            user,
+            CodigoPermissao.CADASTROS_ADIANTAMENTOS_GERENCIAR,
+        )
+    else:
+        visualiza_tecnicos = visualiza_cadastros_legado
+        visualiza_adiantamentos = visualiza_cadastros_legado
     visualiza_cadastros = (
         visualiza_cadastros_legado
         if not central_ativa
@@ -621,15 +957,18 @@ def permissoes_usuario(user):
         "admin_erp": admin_erp,
         "superadmin": superadmin,
         "domain_admin": domain_admin,
-        "dashboard_global": administrativo or acesso_total,
-        "dashboard_individual": not (administrativo or acesso_total),
-        "visualiza_dados_globais": administrativo or acesso_total,
+        "dashboard_global": dashboard_global,
+        "dashboard_individual": not dashboard_global,
+        "visualiza_dados_globais": dashboard_global,
         "visualiza_cadastros": visualiza_cadastros,
         "visualiza_clientes": visualiza_clientes if central_ativa else visualiza_cadastros_legado,
         "visualiza_tecnicos": visualiza_tecnicos,
         "visualiza_adiantamentos": visualiza_adiantamentos,
         "aprova_relatorios": administrativo or acesso_total,
         "manutencao": usuario_pode_acessar_manutencao(user),
+        "manutencao_politicas": usuario_pode_gerenciar_politicas_manutencao(user),
+        "manutencao_emails": usuario_pode_gerenciar_emails_manutencao(user),
+        "ajuda_editar": _usuario_pode_editar_ajuda(user),
         "usuarios_gerenciar": usuario_pode_acessar_central,
         "somente_leitura_global": somente_leitura_global,
     }
@@ -659,6 +998,35 @@ def exigir_administrativo(view_func):
     return wrapper
 
 
+def _exigir_capacidade_cadastro(helper, descricao):
+    def decorator(view_func):
+        @wraps(view_func)
+        def wrapper(request, *args, **kwargs):
+            if not helper(request.user):
+                messages.error(request, "Você não tem permissão para acessar esta área.")
+                logger.warning(
+                    "Acesso a cadastro negado area=%s usuario_id=%s",
+                    descricao,
+                    getattr(request.user, "pk", None),
+                )
+                return redirect("relatorios:dashboard")
+            return view_func(request, *args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+
+exigir_gerenciar_tecnicos = _exigir_capacidade_cadastro(
+    usuario_pode_gerenciar_tecnicos,
+    "tecnicos",
+)
+exigir_gerenciar_adiantamentos = _exigir_capacidade_cadastro(
+    usuario_pode_gerenciar_adiantamentos,
+    "adiantamentos",
+)
+
+
 def exigir_financeiro(view_func):
     @wraps(view_func)
     def wrapper(request, *args, **kwargs):
@@ -670,5 +1038,19 @@ def exigir_financeiro(view_func):
                 return redirect("relatorios:relatorio_detail", pk=pk)
             return redirect("relatorios:dashboard")
         return view_func(request, *args, **kwargs)
+
+    return wrapper
+
+
+def exigir_financeiro_apenas_no_legado(view_func):
+    view_legada = exigir_financeiro(view_func)
+
+    @wraps(view_func)
+    def wrapper(request, *args, **kwargs):
+        from relatorios.services.permissoes_service import motor_central_ativo_para
+
+        if motor_central_ativo_para(request.user):
+            return view_func(request, *args, **kwargs)
+        return view_legada(request, *args, **kwargs)
 
     return wrapper

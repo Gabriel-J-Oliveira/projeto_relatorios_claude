@@ -64,7 +64,7 @@
     </li>
     {% endif %}
 
-    {% if permissoes_erp.visualiza_cadastros %}
+    {% if permissoes_erp.visualiza_cadastros or permissoes_erp.visualiza_tecnicos or permissoes_erp.visualiza_clientes %}
     <!-- Separador Cadastros -->
     <li class="mt-2 mb-1 px-2">
       <small class="text-uppercase text-muted fw-semibold" style="font-size:.7rem;letter-spacing:.05em;">

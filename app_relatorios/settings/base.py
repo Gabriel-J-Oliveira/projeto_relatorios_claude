@@ -275,6 +275,11 @@ EXTRA_ADMIN_USERS = config(
     cast=lambda v: [item.strip().lower() for item in str(v).split(",") if item.strip()],
 )
 PERMISSOES_CENTRAL_ENABLED = config("PERMISSOES_CENTRAL_ENABLED", default=False, cast=bool)
+PERMISSOES_CENTRAL_PILOT_USERS = config(
+    "PERMISSOES_CENTRAL_PILOT_USERS",
+    default="",
+    cast=lambda v: [item.strip() for item in str(v or "").split(",") if item.strip()],
+)
 ERP_FULL_ACCESS_USERS = config(
     "ERP_FULL_ACCESS_USERS",
     default="CONTROL\\gabriel.oliveira",

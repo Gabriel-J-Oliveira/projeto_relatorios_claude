@@ -295,7 +295,11 @@ class ActiveDirectoryBackend:
             ", ".join(grupos_django) if grupos_django else "-",
         )
 
-        if getattr(settings, "LDAP_BLOCK_USERS_WITHOUT_ERP_GROUP", True) and not grupos_django:
+        if (
+            getattr(settings, "LDAP_BLOCK_USERS_WITHOUT_ERP_GROUP", True)
+            and not grupos_django
+            and not self._usuario_tem_acesso_central_sem_grupo(user)
+        ):
             logger.warning(
                 "Usuario LDAP %s bloqueado porque nao possui grupo ERP mapeado.",
                 snapshot.username,
@@ -321,6 +325,25 @@ class ActiveDirectoryBackend:
             resultado.__dict__,
         )
         return True
+
+    @staticmethod
+    def _usuario_tem_acesso_central_sem_grupo(user):
+        from copy import copy
+
+        from relatorios.services.permissoes_service import (
+            CodigoPermissao,
+            motor_central_ativo_para,
+            usuario_tem_permissao_central,
+        )
+
+        usuario_ad_ativo = copy(user)
+        usuario_ad_ativo.is_active = True
+        if not motor_central_ativo_para(usuario_ad_ativo):
+            return False
+        return usuario_tem_permissao_central(
+            usuario_ad_ativo,
+            CodigoPermissao.ERP_ACESSAR,
+        )
 
     def _bloquear_usuario_ldap(self, user, snapshot, motivo):
         snapshot_bloqueado = replace(snapshot, is_active=False, grupos_ad=())

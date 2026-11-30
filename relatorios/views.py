@@ -78,6 +78,7 @@ from .services.clientes_valor_km_service import (
     clientes_relatorio_sem_valor_km,
     salvar_valor_km_cliente,
     salvar_valores_km_clientes,
+    usuario_pode_configurar_valor_km,
 )
 from .services.km_financeiro_service import (
     filtro_empresas_internas_grupo_q,
@@ -87,22 +88,39 @@ from .validators import anexo_tem_tipo_permitido
 from .services.autorizacao_service import (
     exigir_acesso_erp,
     exigir_administrativo,
-    exigir_financeiro,
+    exigir_financeiro_apenas_no_legado,
+    exigir_gerenciar_tecnicos,
+    exigir_gerenciar_adiantamentos,
     queryset_relatorios_visiveis,
+    queryset_relatorios_legados_visiveis,
     usuario_eh_administrativo,
     usuario_pode_acessar_erp,
     usuario_pode_acessar_financeiro,
+    usuario_pode_alterar_itens_financeiros,
+    usuario_pode_alterar_rateios_financeiros,
+    usuario_pode_alterar_valores_financeiros,
     usuario_pode_aprovar_relatorio,
     usuario_pode_devolver_relatorio_ajuste,
     usuario_pode_atuar_como_financeiro,
     usuario_pode_editar_relatorio,
+    usuario_pode_criar_relatorio,
+    usuario_pode_duplicar_relatorio,
+    usuario_pode_excluir_rascunho,
     usuario_pode_enviar_relatorio,
+    usuario_pode_gerar_pdf_cliente,
     usuario_pode_gerenciar_clientes,
+    usuario_pode_gerenciar_tecnicos,
+    usuario_pode_gerenciar_adiantamentos,
     usuario_pode_rejeitar_relatorio,
+    usuario_pode_gerar_pdf_interno,
+    usuario_pode_mudar_status_financeiro,
     usuario_pode_reabrir_relatorio,
+    usuario_pode_reabrir_relatorio_legado,
     usuario_pode_visualizar_relatorio,
     usuario_eh_superadmin,
     usuario_pode_acessar_manutencao,
+    usuario_pode_gerenciar_politicas_manutencao,
+    usuario_pode_gerenciar_emails_manutencao,
 )
 from .services.workflow_service import (
     WorkflowError,
@@ -132,8 +150,9 @@ from .services.politica_manutencao_service import (
 )
 from .services.permissoes_service import (
     CodigoPermissao,
-    permissoes_central_ativa,
+    motor_central_ativo_para,
     usuario_pode_acessar_central_permissoes,
+    usuario_pode_acessar_diretorio_usuarios,
     usuario_tem_full_access_erp,
     usuario_tem_perfil_somente_leitura_global,
     usuario_tem_permissao,
@@ -590,6 +609,20 @@ def _exigir_manutencao(request):
         raise PermissionDenied("Você não tem permissão para acessar a manutenção do sistema.")
 
 
+def _exigir_manutencao_politicas(request):
+    _exigir_manutencao(request)
+    if not usuario_pode_gerenciar_politicas_manutencao(request.user):
+        logger.warning("manutencao_politicas_negado usuario=%s path=%s", request.user.pk, request.path)
+        raise PermissionDenied("Você não tem permissão para gerenciar políticas de manutenção.")
+
+
+def _exigir_manutencao_emails(request):
+    _exigir_manutencao(request)
+    if not usuario_pode_gerenciar_emails_manutencao(request.user):
+        logger.warning("manutencao_emails_negado usuario=%s path=%s", request.user.pk, request.path)
+        raise PermissionDenied("Você não tem permissão para gerenciar e-mails de manutenção.")
+
+
 def _exigir_central_permissoes(request):
     if not usuario_pode_acessar_central_permissoes(request.user):
         logger.warning(
@@ -602,12 +635,17 @@ def _exigir_central_permissoes(request):
 
 @login_required
 def usuarios_central_list_view(request):
-    _exigir_central_permissoes(request)
-    qs = queryset_usuarios_central(request.GET)
+    if not usuario_pode_acessar_diretorio_usuarios(request.user):
+        raise PermissionDenied("Voce nao tem permissao para consultar o diretorio de usuarios.")
+    pode_gerenciar_permissoes = usuario_pode_acessar_central_permissoes(request.user)
+    filtros = request.GET.copy()
+    if not pode_gerenciar_permissoes:
+        filtros.pop("overrides", None)
+    qs = queryset_usuarios_central(filtros)
     paginator = Paginator(qs, 50)
     page_obj = paginator.get_page(request.GET.get("page"))
     linhas = [resumo_usuarios_linha(usuario) for usuario in page_obj.object_list]
-    filtros_paginacao = request.GET.copy()
+    filtros_paginacao = filtros.copy()
     filtros_paginacao.pop("page", None)
     logger.info(
         "central_usuarios_listagem usuario=%s total=%s",
@@ -624,28 +662,37 @@ def usuarios_central_list_view(request):
             "total_usuarios": paginator.count,
             "querystring_paginacao": filtros_paginacao.urlencode(),
             "grupos_opcoes": opcoes_grupos_usuarios(),
-            "motor_atual": motor_atual_label(),
-            "central_ativa": permissoes_central_ativa(),
+            "motor_atual": motor_atual_label(request.user),
+            "central_ativa": motor_central_ativo_para(request.user),
+            "pode_gerenciar_permissoes": pode_gerenciar_permissoes,
         },
     )
 
 
-def _contexto_usuario_permissoes(usuario_alvo, *, replicacao_preview=None, replicacao_form=None):
+def _contexto_usuario_permissoes(
+    usuario_alvo,
+    *,
+    administrador,
+    replicacao_preview=None,
+    replicacao_form=None,
+):
     return {
         "titulo_pagina": "Permissoes do usuario",
         "usuario_alvo": usuario_alvo,
         "grupos_usuario": grupos_usuario(usuario_alvo),
         "origem_usuario": usuario_origem_label(usuario_alvo),
-        "permissoes_grupos": permissoes_agrupadas_usuario(usuario_alvo),
+        "permissoes_grupos": permissoes_agrupadas_usuario(usuario_alvo, administrador),
         "historico_permissoes": historico_permissoes_usuario(usuario_alvo),
         "full_access_alvo": usuario_tem_full_access_erp(usuario_alvo),
-        "motor_atual": motor_atual_label(),
-        "central_ativa": permissoes_central_ativa(),
+        "motor_atual": motor_atual_label(administrador),
+        "motor_alvo": motor_atual_label(usuario_alvo),
+        "central_ativa_alvo": motor_central_ativo_para(usuario_alvo),
+        "central_ativa": motor_central_ativo_para(administrador),
         "estado_herdar": "herdar",
         "estado_permitir": "permitir",
         "estado_negar": "negar",
-        "usuarios_replicacao": usuarios_disponiveis_replicacao(usuario_alvo),
-        "permissoes_replicacao_grupos": permissoes_replicacao_agrupadas(),
+        "usuarios_replicacao": usuarios_disponiveis_replicacao(usuario_alvo, administrador),
+        "permissoes_replicacao_grupos": permissoes_replicacao_agrupadas(administrador),
         "replicacao_preview": replicacao_preview,
         "replicacao_form": replicacao_form or {},
     }
@@ -667,7 +714,7 @@ def usuario_permissoes_detail_view(request, pk):
     return render(
         request,
         "usuarios/usuario_permissoes_detail.html",
-        _contexto_usuario_permissoes(usuario_alvo),
+        _contexto_usuario_permissoes(usuario_alvo, administrador=request.user),
     )
 
 
@@ -728,15 +775,19 @@ def usuario_permissoes_replicar_view(request, pk):
         "modo": modo,
     }
     try:
-        preview = preparar_preview_replicacao_permissoes(
-            administrador=request.user,
-            usuario_fonte=usuario_fonte,
-            destino_ids=destino_ids,
-            codigos=codigos,
-            modo=modo,
-        )
+        parametros = {
+            "administrador": request.user,
+            "usuario_fonte": usuario_fonte,
+            "destino_ids": destino_ids,
+            "codigos": codigos,
+            "modo": modo,
+        }
         if acao == "aplicar":
-            total = aplicar_replicacao_permissoes(preview=preview, administrador=request.user)
+            preview = aplicar_replicacao_permissoes(
+                token=request.POST.get("preview_token"),
+                **parametros,
+            )
+            total = preview.total_alteracoes
             messages.success(
                 request,
                 f"Permissoes replicadas para {preview.total_destinos} usuario(s). {total} alteracao(oes) aplicada(s).",
@@ -753,6 +804,9 @@ def usuario_permissoes_replicar_view(request, pk):
                 int((time.perf_counter() - inicio_replicacao) * 1000),
             )
             return redirect(f"{reverse('relatorios:usuario_permissoes_detail', args=[usuario_fonte.pk])}#permissoes")
+        if acao != "preview":
+            raise PermissaoCentralError("Acao de replicacao invalida.")
+        preview = preparar_preview_replicacao_permissoes(**parametros)
     except PermissaoCentralError as exc:
         messages.error(request, str(exc))
         logger.warning(
@@ -771,6 +825,7 @@ def usuario_permissoes_replicar_view(request, pk):
         "usuarios/usuario_permissoes_detail.html",
         _contexto_usuario_permissoes(
             usuario_fonte,
+            administrador=request.user,
             replicacao_preview=preview,
             replicacao_form=form_state,
         ),
@@ -780,6 +835,9 @@ def usuario_permissoes_replicar_view(request, pk):
 @login_required
 def manutencao_view(request):
     _exigir_manutencao(request)
+    aba_ativa = request.GET.get("aba") or "logs"
+    if aba_ativa == "emails":
+        _exigir_manutencao_emails(request)
     logs = buscar_logs(
         data_inicio=request.GET.get("log_data_inicio"),
         data_fim=request.GET.get("log_data_fim"),
@@ -788,7 +846,7 @@ def manutencao_view(request):
         logger_nome=request.GET.get("log_logger"),
         limite=request.GET.get("log_limite") or 200,
     )
-    emails = list(filtrar_emails(request.GET)[:100])
+    emails = list(filtrar_emails(request.GET)[:100]) if aba_ativa == "emails" else []
     logger.info(
         "manutencao_acesso usuario=%s linhas_log=%s emails=%s",
         request.user.pk,
@@ -803,8 +861,10 @@ def manutencao_view(request):
             "logs": logs,
             "email_logs": emails,
             "email_status_choices": StatusEmailLog.choices,
-            "email_resumo": resumo_emails(),
-            "aba_ativa": request.GET.get("aba") or "logs",
+            "email_resumo": resumo_emails() if aba_ativa == "emails" else {},
+            "aba_ativa": aba_ativa,
+            "pode_gerenciar_politicas": usuario_pode_gerenciar_politicas_manutencao(request.user),
+            "pode_gerenciar_emails": usuario_pode_gerenciar_emails_manutencao(request.user),
             "log_niveis": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
         },
     )
@@ -812,7 +872,7 @@ def manutencao_view(request):
 
 @login_required
 def manutencao_politicas_view(request):
-    _exigir_manutencao(request)
+    _exigir_manutencao_politicas(request)
     qs = filtrar_politicas(request.GET)
     paginator = Paginator(qs, 50)
     page_obj = paginator.get_page(request.GET.get("page"))
@@ -840,7 +900,7 @@ def manutencao_politicas_view(request):
 
 @login_required
 def manutencao_politica_criar_view(request):
-    _exigir_manutencao(request)
+    _exigir_manutencao_politicas(request)
     form = PoliticaValorManutencaoForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         politica = salvar_politica_manutencao(form)
@@ -866,7 +926,7 @@ def manutencao_politica_criar_view(request):
 
 @login_required
 def manutencao_politica_editar_view(request, pk):
-    _exigir_manutencao(request)
+    _exigir_manutencao_politicas(request)
     politica = get_object_or_404(
         PoliticaValor.objects.prefetch_related("empresas_grupo"),
         pk=pk,
@@ -896,7 +956,7 @@ def manutencao_politica_editar_view(request, pk):
 
 @login_required
 def manutencao_politica_duplicar_view(request, pk):
-    _exigir_manutencao(request)
+    _exigir_manutencao_politicas(request)
     politica = get_object_or_404(
         PoliticaValor.objects.prefetch_related("empresas_grupo"),
         pk=pk,
@@ -922,7 +982,7 @@ def manutencao_politica_duplicar_view(request, pk):
 @require_POST
 @login_required
 def manutencao_politica_encerrar_view(request, pk):
-    _exigir_manutencao(request)
+    _exigir_manutencao_politicas(request)
     politica = get_object_or_404(PoliticaValor, pk=pk)
     encerrar_politica(politica)
     messages.success(request, f"Politica #{politica.pk} encerrada com sucesso.")
@@ -938,7 +998,7 @@ def manutencao_politica_encerrar_view(request, pk):
 @require_POST
 @login_required
 def manutencao_email_reenviar_view(request, pk):
-    _exigir_manutencao(request)
+    _exigir_manutencao_emails(request)
     email_log = get_object_or_404(EmailLog, pk=pk)
     if email_log.status not in {StatusEmailLog.PENDENTE, StatusEmailLog.FALHA}:
         messages.warning(request, "Somente e-mails pendentes ou com falha podem ser reenviados por esta ação.")
@@ -961,7 +1021,7 @@ def manutencao_email_reenviar_view(request, pk):
 @require_POST
 @login_required
 def manutencao_emails_reenviar_lote_view(request):
-    _exigir_manutencao(request)
+    _exigir_manutencao_emails(request)
     resultado = reenviar_emails(request.POST.getlist("email_ids"), usuario=request.user, limite=20)
     if resultado.enviados:
         messages.success(request, f"{resultado.enviados} e-mail(s) reenviado(s) com sucesso.")
@@ -984,7 +1044,7 @@ def manutencao_emails_reenviar_lote_view(request):
 @require_POST
 @login_required
 def manutencao_email_teste_view(request):
-    _exigir_manutencao(request)
+    _exigir_manutencao_emails(request)
     destinatario = request.POST.get("destinatario_teste")
     try:
         enviar_email_teste(destinatario, usuario=request.user)
@@ -1910,6 +1970,14 @@ def relatorio_autosave_view(request):
         relatorio_id or "novo",
     )
     try:
+        if not relatorio_id and not usuario_pode_criar_relatorio(request.user):
+            return JsonResponse(
+                {
+                    "success": False,
+                    "error": "Você não tem permissão para iniciar um relatório.",
+                },
+                status=403,
+            )
         if relatorio_id:
             relatorio = get_object_or_404(
                 _relatorios_visiveis(request.user, RelatorioTecnico.objects.all()),
@@ -3157,6 +3225,22 @@ class AdministrativoMixin(AcessoErpMixin):
         return super().dispatch(request, *args, **kwargs)
 
 
+class TecnicoGerenciarMixin(AcessoErpMixin):
+    def dispatch(self, request, *args, **kwargs):
+        if not usuario_pode_gerenciar_tecnicos(request.user):
+            messages.error(request, "Você não tem permissão para acessar esta área.")
+            return redirect("relatorios:dashboard")
+        return super().dispatch(request, *args, **kwargs)
+
+
+class AdiantamentoGerenciarMixin(AcessoErpMixin):
+    def dispatch(self, request, *args, **kwargs):
+        if not usuario_pode_gerenciar_adiantamentos(request.user):
+            messages.error(request, "Você não tem permissão para acessar esta área.")
+            return redirect("relatorios:dashboard")
+        return super().dispatch(request, *args, **kwargs)
+
+
 class ClienteGerenciarMixin(AcessoErpMixin):
     def dispatch(self, request, *args, **kwargs):
         if not usuario_pode_gerenciar_clientes(request.user):
@@ -3359,18 +3443,17 @@ def dashboard_dados_json(request):
 
 
 def _relatorios_legados_visiveis(user):
-    qs = RelatorioLegado.objects.select_related("cliente_vinculado", "tecnico_vinculado", "importado_por")
-    if usuario_pode_atuar_como_financeiro(user) or usuario_eh_administrativo(user):
-        return qs
-    nome_usuario = normalizar_nome_pessoa(user.get_full_name() or user.username)
-    if not nome_usuario:
-        return qs.none()
-    return qs.filter(tecnico_nome_normalizado=nome_usuario)
+    qs = RelatorioLegado.objects.select_related(
+        "cliente_vinculado",
+        "tecnico_vinculado",
+        "importado_por",
+    )
+    return queryset_relatorios_legados_visiveis(user, qs)
 
 
 def _usuario_somente_leitura_global_ativo(user):
     return bool(
-        permissoes_central_ativa()
+        motor_central_ativo_para(user)
         and usuario_tem_perfil_somente_leitura_global(user)
     )
 
@@ -3497,6 +3580,14 @@ class RelatorioListView(AcessoErpMixin, ListView):
                 self.request.user,
                 relatorio,
             )
+            relatorio.pode_duplicar_na_listagem = (
+                relatorio.status != StatusRelatorio.AJUSTE
+                and usuario_pode_duplicar_relatorio(self.request.user, relatorio)
+            )
+            relatorio.pode_excluir_na_listagem = usuario_pode_excluir_rascunho(
+                self.request.user,
+                relatorio,
+            )
         params = self.request.GET.copy()
         params.pop("page", None)
         params_sem_ordem = params.copy()
@@ -3518,6 +3609,9 @@ class RelatorioListView(AcessoErpMixin, ListView):
         ctx["numero_sort_url"] = "?" + params_numero.urlencode()
         ctx["pagination_query"] = params.urlencode()
         ctx["usuario_somente_leitura_global"] = usuario_somente_leitura_global
+        ctx["pode_criar_relatorio"] = usuario_pode_criar_relatorio(
+            self.request.user
+        )
         return ctx
 
 
@@ -3546,6 +3640,8 @@ def relatorio_form_view(request, pk=None):
         if pk
         else None
     )
+    if instance is None and not usuario_pode_criar_relatorio(request.user):
+        raise PermissionDenied("Você não tem permissão para criar relatórios.")
     if instance and not _relatorio_editavel_por_usuario(instance, request.user):
         if instance.status == StatusRelatorio.AJUSTE:
             messages.error(request, "Relatório em ajuste deve ser editado pelo técnico.")
@@ -4599,10 +4695,14 @@ def relatorio_detail_view(request, pk):
         return redirect("relatorios:relatorio_consulta", pk=relatorio.pk)
 
     inconsistencias_rateio = []
-    try:
-        garantir_rateios_relatorio(relatorio)
-    except RateioError as exc:
-        inconsistencias_rateio = [str(exc)]
+    pode_alterar_rateios = usuario_pode_alterar_rateios_financeiros(
+        request.user, relatorio
+    )
+    if not motor_central_ativo_para(request.user) or pode_alterar_rateios:
+        try:
+            garantir_rateios_relatorio(relatorio)
+        except RateioError as exc:
+            inconsistencias_rateio = [str(exc)]
     relatorio = (
         RelatorioTecnico.objects.select_related(
             "cliente", "tecnico_responsavel", "aprovado_por", "criado_por", "snapshot_financeiro"
@@ -4625,12 +4725,15 @@ def relatorio_detail_view(request, pk):
     pode_rejeitar_relatorio = usuario_pode_rejeitar_relatorio(request.user, relatorio)
     pode_devolver_ajuste = usuario_pode_devolver_relatorio_ajuste(request.user, relatorio)
     usuario_somente_leitura_global = _usuario_somente_leitura_global_ativo(request.user)
+    pode_alterar_valores = usuario_pode_alterar_valores_financeiros(
+        request.user, relatorio
+    )
+    pode_alterar_itens = usuario_pode_alterar_itens_financeiros(
+        request.user, relatorio
+    )
     clientes_sem_valor_km_relatorio = (
         clientes_relatorio_sem_valor_km(relatorio)
-        if (
-            usuario_pode_atuar_como_financeiro(request.user)
-            and not usuario_somente_leitura_global
-        )
+        if pode_acessar_financeiro
         else []
     )
 
@@ -4653,20 +4756,14 @@ def relatorio_detail_view(request, pk):
             )
             and not usuario_somente_leitura_global,
             "pode_atuar_financeiro": (
-                usuario_pode_atuar_como_financeiro(request.user)
-                and not usuario_somente_leitura_global
+                pode_acessar_financeiro
             ),
-            "pode_alterar_itens_financeiros": (
-                not usuario_somente_leitura_global
-                and (
-                    usuario_eh_superadmin(request.user)
-                    or (
-                        usuario_pode_atuar_como_financeiro(request.user)
-                        and relatorio.status not in {StatusRelatorio.APROVADO, StatusRelatorio.REJEITADO}
-                    )
-                )
+            "pode_alterar_valores_financeiros": pode_alterar_valores,
+            "pode_alterar_itens_financeiros": pode_alterar_itens,
+            "pode_alterar_rateios_financeiros": pode_alterar_rateios,
+            "pode_configurar_valor_km": usuario_pode_configurar_valor_km(
+                request.user
             ),
-            "superadmin_django": usuario_eh_superadmin(request.user) and not usuario_somente_leitura_global,
             "pode_enviar_relatorio": (
                 usuario_pode_enviar_relatorio(request.user, relatorio)
                 and not usuario_somente_leitura_global
@@ -4726,14 +4823,14 @@ def relatorio_consulta_view(request, pk):
             "distribuicao_clientes": consulta["distribuicao_clientes"],
             "anexos_visualizacao": _anexos_visualizacao_relatorio(relatorio),
             "mapa_trechos_json": consulta.get("mapa_trechos", []),
-            "pode_gerar_pdf_interno": usuario_tem_permissao(
-                request.user,
-                CodigoPermissao.RELATORIOS_PDF_INTERNO,
-                objeto=relatorio,
+            "pode_gerar_pdf_interno": usuario_pode_gerar_pdf_interno(
+                request.user, relatorio
+            ),
+            "pode_gerar_pdf_cliente": usuario_pode_gerar_pdf_cliente(
+                request.user, relatorio
             ),
             "pode_reabrir_relatorio": (
-                usuario_pode_reabrir_relatorio(request.user)
-                and not _usuario_somente_leitura_global_ativo(request.user)
+                usuario_pode_reabrir_relatorio(request.user, relatorio)
             ),
             "titulo_pagina": f"Consulta {consulta['relatorio'].identificador}",
         },
@@ -4744,7 +4841,21 @@ def relatorio_consulta_view(request, pk):
 @login_required
 @exigir_acesso_erp
 def relatorio_reabrir_view(request, pk):
-    if not usuario_pode_reabrir_relatorio(request.user):
+    relatorio_atual = get_object_or_404(RelatorioTecnico, pk=pk)
+    if not usuario_pode_reabrir_relatorio(request.user, relatorio_atual):
+        if (
+            not motor_central_ativo_para(request.user)
+            and usuario_pode_reabrir_relatorio_legado(request.user)
+        ):
+            try:
+                reabrir_relatorio_aprovado(pk, request.user)
+            except RelatorioTecnico.DoesNotExist:
+                raise Http404("Relatório não encontrado.")
+            except ReabrirRelatorioError as exc:
+                messages.error(request, str(exc))
+                return redirect("relatorios:relatorio_consulta", pk=pk)
+            messages.success(request, "Relatório reaberto com sucesso.")
+            return redirect("relatorios:relatorio_detail", pk=pk)
         logger.warning(
             "RELATORIO_REABRIR_NEGADO usuario=%s relatorio=%s",
             getattr(request.user, "username", ""),
@@ -4854,6 +4965,13 @@ def relatorio_cliente_pdf_view(request, pk, cliente_id):
     if relatorio.status != StatusRelatorio.APROVADO:
         messages.error(request, "O PDF do cliente só pode ser gerado após aprovação.")
         return _redirect_pdf_cliente_error(relatorio)
+    if not usuario_pode_gerar_pdf_cliente(request.user, relatorio):
+        _registrar_bloqueio_seguranca(
+            request,
+            "Geração de PDF cliente bloqueada",
+            relatorio_id=relatorio.pk,
+        )
+        raise PermissionDenied("Você não tem permissão para gerar o PDF do cliente.")
 
     inicio_pdf = time.perf_counter()
     logger.info("Inicio da geracao do PDF de cliente para relatorio %s cliente %s.", pk, cliente_id)
@@ -4889,6 +5007,13 @@ def relatorio_clientes_pdf_view(request, pk):
     if relatorio.status != StatusRelatorio.APROVADO:
         messages.error(request, "O PDF do cliente só pode ser gerado após aprovação.")
         return _redirect_pdf_cliente_error(relatorio)
+    if not usuario_pode_gerar_pdf_cliente(request.user, relatorio):
+        _registrar_bloqueio_seguranca(
+            request,
+            "Geração de PDF cliente bloqueada",
+            relatorio_id=relatorio.pk,
+        )
+        raise PermissionDenied("Você não tem permissão para gerar o PDF do cliente.")
 
     inicio_pdf = time.perf_counter()
     logger.info("Inicio da geracao do ZIP de PDFs de clientes para relatorio %s.", pk)
@@ -4946,10 +5071,9 @@ def relatorio_pdf_interno_view(request, pk):
         ),
         pk=pk,
     )
-    if not usuario_tem_permissao(
-        request.user,
-        CodigoPermissao.RELATORIOS_PDF_INTERNO,
-        objeto=relatorio,
+    if not usuario_pode_gerar_pdf_interno(request.user, relatorio) and (
+        motor_central_ativo_para(request.user)
+        or not usuario_pode_atuar_como_financeiro(request.user)
     ):
         logger.warning(
             "RELATORIO_PDF_INTERNO_NEGADO usuario=%s relatorio=%s",
@@ -5244,6 +5368,14 @@ def relatorio_duplicate_view(request, pk):
         )
         return redirect("relatorios:relatorio_update", pk=original.pk)
 
+    if not usuario_pode_duplicar_relatorio(request.user, original):
+        _registrar_bloqueio_seguranca(
+            request,
+            "Duplicação de relatório bloqueada",
+            relatorio_id=original.pk,
+        )
+        raise PermissionDenied("Você não tem permissão para duplicar este relatório.")
+
     try:
         with transaction.atomic():
             usuario_historico = request.user if request.user.is_authenticated else None
@@ -5258,14 +5390,6 @@ def relatorio_duplicate_view(request, pk):
         f"Relatório {original.identificador} duplicado como {novo.identificador}.",
     )
     return redirect("relatorios:relatorio_update", pk=novo.pk)
-
-
-def _usuario_pode_excluir_rascunho(user, relatorio):
-    if relatorio.status != StatusRelatorio.RASCUNHO:
-        return False
-    if usuario_eh_administrativo(user) or usuario_eh_superadmin(user):
-        return True
-    return usuario_pode_editar_relatorio(user, relatorio)
 
 
 @require_POST
@@ -5292,7 +5416,7 @@ def relatorio_excluir_rascunho_view(request, pk):
         )
         return redirect("relatorios:relatorio_detail", pk=relatorio.pk)
 
-    if not _usuario_pode_excluir_rascunho(request.user, relatorio):
+    if not usuario_pode_excluir_rascunho(request.user, relatorio):
         rascunhos_logger.warning(
             "exclusao_rascunho_bloqueada_permissao usuario=%s relatorio=%s",
             getattr(request.user, "pk", None),
@@ -5318,13 +5442,31 @@ def relatorio_excluir_rascunho_view(request, pk):
 
 @require_POST
 @login_required
-@exigir_financeiro
+@exigir_financeiro_apenas_no_legado
 def relatorio_item_financeiro_view(request, pk, tipo, item_pk, acao):
     espera_json = _request_espera_json(request)
     def resposta_erro(mensagem, status=400):
         if espera_json:
             return JsonResponse({"success": False, "errors": [mensagem]}, status=status)
         messages.error(request, mensagem)
+        return redirect("relatorios:relatorio_detail", pk=pk)
+
+    relatorio_autorizacao = get_object_or_404(RelatorioTecnico, pk=pk)
+    if not usuario_pode_alterar_itens_financeiros(
+        request.user, relatorio_autorizacao
+    ):
+        if motor_central_ativo_para(request.user):
+            if espera_json:
+                return JsonResponse(
+                    {"success": False, "errors": ["Sem permissao para alterar itens financeiros."]},
+                    status=403,
+                )
+            raise PermissionDenied("Você não tem permissão para alterar itens financeiros.")
+        messages.error(request, "Você não tem permissão para executar esta ação financeira.")
+        logger.warning(
+            "Acao financeira negada para usuario id=%s.",
+            getattr(request.user, "pk", None),
+        )
         return redirect("relatorios:relatorio_detail", pk=pk)
 
     if tipo not in {"despesa", "trecho"} or acao not in {"rejeitar", "restaurar"}:
@@ -5335,6 +5477,10 @@ def relatorio_item_financeiro_view(request, pk, tipo, item_pk, acao):
             relatorio = get_object_or_404(
                 RelatorioTecnico.objects.select_for_update(), pk=pk
             )
+            if not usuario_pode_alterar_itens_financeiros(request.user, relatorio):
+                return resposta_erro(
+                    "Sem permissao para alterar itens financeiros.", status=403
+                )
             if _relatorio_bloqueado(relatorio):
                 return resposta_erro(
                     "Relatório aprovado ou rejeitado está bloqueado para alterações.",
@@ -5472,6 +5618,8 @@ def relatorio_item_financeiro_view(request, pk, tipo, item_pk, acao):
             )
         messages.success(request, mensagem_sucesso)
 
+    except PermissionDenied:
+        raise
     except Exception as exc:
         logger.exception("Erro ao alterar item financeiro do relatório %s: %s", pk, exc)
         if espera_json:
@@ -5489,7 +5637,7 @@ def relatorio_item_financeiro_view(request, pk, tipo, item_pk, acao):
 
 @require_POST
 @login_required
-@exigir_financeiro
+@exigir_financeiro_apenas_no_legado
 def relatorio_rateio_financeiro_json(request, pk, tipo, item_pk):
     if tipo not in {"despesa", "trecho"}:
         return JsonResponse({"success": False, "errors": ["Tipo de item inválido."]}, status=400)
@@ -5508,6 +5656,23 @@ def relatorio_rateio_financeiro_json(request, pk, tipo, item_pk):
                 ),
                 pk=pk,
             )
+            if not usuario_pode_alterar_rateios_financeiros(
+                request.user, relatorio
+            ):
+                if not motor_central_ativo_para(request.user):
+                    messages.error(
+                        request,
+                        "Você não tem permissão para executar esta ação financeira.",
+                    )
+                    logger.warning(
+                        "Acao financeira negada para usuario id=%s.",
+                        getattr(request.user, "pk", None),
+                    )
+                    return redirect("relatorios:relatorio_detail", pk=pk)
+                return JsonResponse(
+                    {"success": False, "errors": ["Sem permissao para alterar rateios financeiros."]},
+                    status=403,
+                )
             if _relatorio_bloqueado(relatorio):
                 return JsonResponse(
                     {"success": False, "errors": ["Relatorio aprovado ou rejeitado esta bloqueado."]},
@@ -5528,6 +5693,13 @@ def relatorio_rateio_financeiro_json(request, pk, tipo, item_pk):
 
             acao = payload.get("acao") or "salvar"
             aprovar = acao == "aprovar"
+            if aprovar and not usuario_pode_mudar_status_financeiro(
+                request.user, relatorio
+            ):
+                return JsonResponse(
+                    {"success": False, "errors": ["Sem permissao para mudar o status financeiro."]},
+                    status=403,
+                )
             dados_rateio = payload.get("rateios") or []
             motivo = payload.get("motivo") or ""
 
@@ -5636,15 +5808,12 @@ def relatorio_status_view(request, pk, status):
                 )
                 messages.error(request, "VocÃª nÃ£o tem permissÃ£o para aprovar este relatÃ³rio.")
                 return redirect("relatorios:relatorio_detail", pk=pk)
-            if usuario_pode_atuar_como_financeiro(request.user):
+            if usuario_pode_alterar_valores_financeiros(
+                request.user, relatorio_atual
+            ):
                 post_financeiro = request.POST
             else:
-                post_financeiro = {
-                    f"despesa_{despesa.pk}_valor_aprovado": (
-                        "" if despesa.valor_aprovado is None else str(despesa.valor_aprovado)
-                    )
-                    for despesa in relatorio_atual.despesas.all()
-                }
+                post_financeiro = {}
             relatorio = aprovar_relatorio(
                 pk,
                 usuario_historico,
@@ -5679,7 +5848,7 @@ def relatorio_status_view(request, pk, status):
 
 @require_POST
 @login_required
-@exigir_financeiro
+@exigir_financeiro_apenas_no_legado
 def relatorio_valores_financeiros_json(request, pk):
     try:
         with transaction.atomic():
@@ -5687,6 +5856,23 @@ def relatorio_valores_financeiros_json(request, pk):
                 RelatorioTecnico.objects.select_for_update(),
                 pk=pk,
             )
+            if not usuario_pode_alterar_valores_financeiros(
+                request.user, relatorio
+            ):
+                if not motor_central_ativo_para(request.user):
+                    messages.error(
+                        request,
+                        "Você não tem permissão para executar esta ação financeira.",
+                    )
+                    logger.warning(
+                        "Acao financeira negada para usuario id=%s.",
+                        getattr(request.user, "pk", None),
+                    )
+                    return redirect("relatorios:relatorio_detail", pk=pk)
+                return JsonResponse(
+                    {"success": False, "errors": ["Sem permissao para alterar valores financeiros."]},
+                    status=403,
+                )
             if _relatorio_bloqueado(relatorio):
                 return JsonResponse(
                     {
@@ -5733,7 +5919,7 @@ def relatorio_valores_financeiros_json(request, pk):
 # ─────────────────────────────────────────────
 
 
-class TecnicoListView(AdministrativoMixin, ListView):
+class TecnicoListView(TecnicoGerenciarMixin, ListView):
     model = Tecnico
     template_name = "tecnicos/tecnico_list.html"
     context_object_name = "tecnicos"
@@ -5763,7 +5949,7 @@ class TecnicoListView(AdministrativoMixin, ListView):
 
 
 @login_required
-@exigir_administrativo
+@exigir_gerenciar_tecnicos
 def tecnico_detail_view(request, pk):
     tecnico = get_object_or_404(Tecnico.objects.select_related("setor"), pk=pk)
     usuario = None
@@ -5788,7 +5974,7 @@ def tecnico_detail_view(request, pk):
 
 
 @login_required
-@exigir_administrativo
+@exigir_gerenciar_tecnicos
 def tecnico_form_view(request, pk=None):
     if pk:
         messages.info(request, "Os dados de técnicos são sincronizados pelo AD. Esta tela é somente leitura.")
@@ -5798,7 +5984,7 @@ def tecnico_form_view(request, pk=None):
 
 
 @login_required
-@exigir_administrativo
+@exigir_gerenciar_tecnicos
 def tecnico_delete_view(request, pk):
     messages.warning(request, "Técnicos não são removidos manualmente; o status deve vir da sincronização do AD.")
     return redirect("relatorios:tecnico_detail", pk=pk)
@@ -5858,8 +6044,16 @@ def cliente_form_view(request, pk=None):
     if not usuario_pode_gerenciar_clientes(request.user):
         messages.error(request, "VocÃª nÃ£o tem permissÃ£o para gerenciar clientes.")
         return redirect("relatorios:dashboard")
+    from relatorios.services.permissoes_service import motor_central_ativo_para
+
     instance = get_object_or_404(Cliente, pk=pk) if pk else None
-    form = ClienteForm(request.POST or None, instance=instance)
+    central_ativo = motor_central_ativo_para(request.user)
+    pode_configurar_km = usuario_pode_configurar_valor_km(request.user)
+    form = ClienteForm(
+        request.POST or None,
+        instance=instance,
+        permitir_configurar_valor_km=(not central_ativo or pode_configurar_km),
+    )
     if form.is_valid():
         c = form.save()
         messages.success(request, f"Cliente {c.nome} salvo!")
@@ -5902,7 +6096,7 @@ def cliente_delete_view(request, pk):
 # ─────────────────────────────────────────────
 
 
-class AdiantamentoListView(AdministrativoMixin, ListView):
+class AdiantamentoListView(AdiantamentoGerenciarMixin, ListView):
     model = Adiantamento
     template_name = "adiantamentos/adiantamento_list.html"
     context_object_name = "adiantamentos"
@@ -5927,7 +6121,7 @@ class AdiantamentoListView(AdministrativoMixin, ListView):
 
 
 @login_required
-@exigir_administrativo
+@exigir_gerenciar_adiantamentos
 def adiantamento_form_view(request, pk=None):
     instance = get_object_or_404(Adiantamento, pk=pk) if pk else None
     form = AdiantamentoForm(request.POST or None, instance=instance)
@@ -5949,7 +6143,7 @@ def adiantamento_form_view(request, pk=None):
 
 
 @login_required
-@exigir_administrativo
+@exigir_gerenciar_adiantamentos
 def adiantamento_delete_view(request, pk):
     obj = get_object_or_404(Adiantamento, pk=pk)
     if request.method == "POST":

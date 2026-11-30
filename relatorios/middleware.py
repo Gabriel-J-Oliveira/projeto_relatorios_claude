@@ -5,7 +5,7 @@ from django.conf import settings
 from django.contrib.auth import logout
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect
-from django.urls import reverse
+from django.urls import Resolver404, resolve, reverse
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.utils import timezone
 
@@ -34,6 +34,12 @@ logger = logging.getLogger(__name__)
 
 
 CHAVE_REVALIDACAO = "identidade_revalidada_em"
+ROTAS_CENTRAL_PERMISSOES = {
+    "relatorios:usuarios_central_list",
+    "relatorios:usuario_permissoes_detail",
+    "relatorios:usuario_permissao_override",
+    "relatorios:usuario_permissoes_replicar",
+}
 
 
 def perfil_usuario_completo(user):
@@ -133,11 +139,11 @@ class SomenteLeituraGlobalMiddleware:
             return None
 
         from relatorios.services.permissoes_service import (
-            permissoes_central_ativa,
+            motor_central_ativo_para,
             usuario_tem_perfil_somente_leitura_global,
         )
 
-        if not permissoes_central_ativa():
+        if not motor_central_ativo_para(user):
             return None
         if not usuario_tem_perfil_somente_leitura_global(user):
             return None
@@ -192,17 +198,27 @@ class IdentidadeCorporativaMiddleware:
         return self.get_response(request)
 
     def _validar_usuario_autenticado(self, request, user):
-        if usuario_eh_superadmin(user):
-            return
+        from relatorios.services.permissoes_service import motor_central_ativo_para
 
+        central_ativa = motor_central_ativo_para(user)
         if not user.is_active:
             logger.warning("Sessao bloqueada para usuario inativo id=%s.", user.pk)
             self._encerrar_sessao(request, "usuario_inativo")
+        if usuario_eh_superadmin(user) and not central_ativa:
+            return
 
         if self._deve_revalidar_ldap(request, user):
             self._revalidar_usuario_ldap(request, user)
 
         if not usuario_pode_acessar_erp(user):
+            try:
+                nome_rota = resolve(request.path_info).view_name
+            except Resolver404:
+                nome_rota = ""
+            from relatorios.services.permissoes_service import usuario_tem_full_access_erp
+
+            if nome_rota in ROTAS_CENTRAL_PERMISSOES and usuario_tem_full_access_erp(user):
+                return
             logger.warning("Sessao bloqueada por ausencia de grupo ERP usuario id=%s.", user.pk)
             self._encerrar_sessao(request, "usuario_sem_grupo_erp")
 
@@ -261,7 +277,16 @@ class IdentidadeCorporativaMiddleware:
 
         grupos_django = mapear_grupos_ad_para_django(snapshot.grupos_ad)
         bloquear_sem_grupo = getattr(settings, "LDAP_BLOCK_USERS_WITHOUT_ERP_GROUP", True)
-        if not snapshot.is_active or (bloquear_sem_grupo and not grupos_django):
+        from relatorios.services.permissoes_service import motor_central_ativo_para
+
+        if not snapshot.is_active or (
+            bloquear_sem_grupo
+            and not grupos_django
+            and not (
+                motor_central_ativo_para(user)
+                and usuario_pode_acessar_erp(user)
+            )
+        ):
             snapshot = replace(snapshot, is_active=False, grupos_ad=())
 
         sincronizar_usuario_externo(

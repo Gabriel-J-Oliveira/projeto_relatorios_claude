@@ -13,14 +13,20 @@ from django.utils import timezone
 
 from relatorios.models import (
     Cliente,
+    RelatorioLegado,
     RelatorioTecnico,
     StatusRelatorio,
     Tecnico,
 )
 from relatorios.services.autorizacao_service import (
+    queryset_relatorios_legados_visiveis,
     queryset_relatorios_visiveis,
     usuario_eh_administrativo,
+    usuario_pode_acessar_financeiro,
+    usuario_pode_criar_relatorio,
+    usuario_pode_ver_dashboard_global,
 )
+from relatorios.services.permissoes_service import motor_central_ativo_para
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +84,7 @@ def _parse_date(valor):
 
 
 def usuario_tem_dashboard_global(user):
-    return usuario_eh_administrativo(user)
+    return usuario_pode_ver_dashboard_global(user)
 
 
 def filtros_dashboard(user, params):
@@ -155,6 +161,22 @@ def get_dashboard_queryset(user, filtros):
     return qs.distinct()
 
 
+def get_dashboard_queryset_legados(user, filtros):
+    qs = queryset_relatorios_legados_visiveis(user, RelatorioLegado.objects.all())
+    if filtros.get("data_inicio"):
+        qs = qs.filter(data_inicio__gte=filtros["data_inicio"])
+    if filtros.get("data_fim"):
+        qs = qs.filter(data_inicio__lte=filtros["data_fim"])
+    if filtros.get("cliente"):
+        qs = qs.filter(cliente_vinculado_id=filtros["cliente"])
+    if filtros.get("tecnico"):
+        qs = qs.filter(tecnico_vinculado_id=filtros["tecnico"])
+    # RelatorioLegado nao possui status validado; nao o associe a um status moderno.
+    if filtros.get("status"):
+        return qs.none()
+    return qs
+
+
 def _relatorios_materializados(user, filtros):
     return list(get_dashboard_queryset(user, filtros))
 
@@ -177,6 +199,7 @@ def get_kpis(relatorios):
         "relatorios_ajuste": ajustes,
         "km_total": km_total,
         "total_relatorios": len(relatorios),
+        "total_relatorios_historicos": 0,
     }
 
 
@@ -337,14 +360,34 @@ def get_status_relatorios(relatorios):
 
 
 def _dashboard_cache_key(user, filtros):
+    from relatorios.services.permissoes_service import (
+        CodigoPermissao,
+        motor_central_ativo_para,
+        usuario_tem_full_access_erp,
+        usuario_tem_negacao_central,
+        usuario_tem_permissao_central,
+    )
+
+    central_ativo = motor_central_ativo_para(user)
     payload = {
         "user": getattr(user, "pk", None),
+        "engine_central": central_ativo,
         "global": usuario_tem_dashboard_global(user),
+        "legacy_admin": usuario_eh_administrativo(user),
+        "legacy_owner_name": getattr(user, "get_full_name", lambda: "")() or getattr(user, "username", ""),
+        "groups": sorted(user.groups.values_list("name", flat=True)) if getattr(user, "is_authenticated", False) else [],
         "filtros": serializar_filtros(filtros),
     }
+    if central_ativo:
+        payload.update(
+            full=usuario_tem_full_access_erp(user),
+            universal=usuario_tem_permissao_central(user, CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS),
+            visibilidade_negada=usuario_tem_negacao_central(user, CodigoPermissao.RELATORIOS_VISUALIZAR),
+            overrides=sorted(user.permissoes_overrides.values_list("codigo", "estado")),
+        )
     raw = json.dumps(payload, sort_keys=True, default=str)
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-    return f"dashboard:v3:{digest}"
+    return f"dashboard:v4:{digest}"
 
 
 def _dashboard_cache_ttl():
@@ -360,11 +403,25 @@ def get_dashboard_data(user, params):
 
     inicio = time.perf_counter()
     relatorios = _relatorios_materializados(user, filtros)
+    historicos = get_dashboard_queryset_legados(user, filtros).count()
     global_view = usuario_tem_dashboard_global(user)
+    exibir_financeiro = (
+        not motor_central_ativo_para(user)
+        or usuario_pode_acessar_financeiro(user)
+    )
     kpis = get_kpis(relatorios)
+    kpis["total_relatorios_historicos"] = historicos
     charts = {
-        "evolucao_financeira": get_evolucao_financeira(relatorios, filtros),
-        "gastos_por_cliente": get_gastos_por_cliente(relatorios),
+        "evolucao_financeira": (
+            get_evolucao_financeira(relatorios, filtros)
+            if exibir_financeiro
+            else {"labels": [], "series": []}
+        ),
+        "gastos_por_cliente": (
+            get_gastos_por_cliente(relatorios)
+            if exibir_financeiro
+            else {"labels": [], "series": []}
+        ),
         "status_relatorios": get_status_relatorios(relatorios),
     }
     if global_view:
@@ -377,8 +434,9 @@ def get_dashboard_data(user, params):
     dados = {
         "escopo": "global" if global_view else "individual",
         "filtros": serializar_filtros(filtros),
-        "kpis": serializar_kpis(kpis),
+        "kpis": serializar_kpis(kpis, incluir_financeiro=exibir_financeiro),
         "charts": charts,
+        "financeiro_disponivel": exibir_financeiro,
     }
     cache.set(cache_key, dados, _dashboard_cache_ttl())
     duracao = time.perf_counter() - inicio
@@ -407,20 +465,25 @@ def get_evolucao_km_individual(relatorios, filtros):
     }
 
 
-def serializar_kpis(kpis):
-    return {
-        "total_solicitado": _decimal_json(kpis["total_solicitado"]),
-        "total_solicitado_formatado": _moeda(kpis["total_solicitado"]),
-        "total_aprovado": _decimal_json(kpis["total_aprovado"]),
-        "total_aprovado_formatado": _moeda(kpis["total_aprovado"]),
-        "diferenca_removida": _decimal_json(kpis["diferenca_removida"]),
-        "diferenca_removida_formatado": _moeda(kpis["diferenca_removida"]),
+def serializar_kpis(kpis, incluir_financeiro=True):
+    resultado = {
         "relatorios_pendentes": kpis["relatorios_pendentes"],
         "relatorios_ajuste": kpis["relatorios_ajuste"],
         "km_total": _decimal_json(kpis["km_total"]),
         "km_total_formatado": f"{kpis['km_total']:.2f}".replace(".", ","),
         "total_relatorios": kpis["total_relatorios"],
+        "total_relatorios_historicos": kpis["total_relatorios_historicos"],
     }
+    if incluir_financeiro:
+        resultado.update({
+            "total_solicitado": _decimal_json(kpis["total_solicitado"]),
+            "total_solicitado_formatado": _moeda(kpis["total_solicitado"]),
+            "total_aprovado": _decimal_json(kpis["total_aprovado"]),
+            "total_aprovado_formatado": _moeda(kpis["total_aprovado"]),
+            "diferenca_removida": _decimal_json(kpis["diferenca_removida"]),
+            "diferenca_removida_formatado": _moeda(kpis["diferenca_removida"]),
+        })
+    return resultado
 
 
 def serializar_filtros(filtros):
@@ -438,52 +501,64 @@ def get_dashboard_context(user, params):
     filtros = dados["filtros"]
     qs_recentes = get_dashboard_queryset(user, filtros_dashboard(user, params)).order_by("-criado_em")[:8]
     pode_filtrar_tecnico = usuario_tem_dashboard_global(user)
-    if pode_filtrar_tecnico:
-        clientes_filtro = Cliente.objects.filter(ativo=True).order_by(
-            "nome_fantasia",
-            "razao_social",
-            "nome",
+    qs_visivel = queryset_relatorios_visiveis(user, RelatorioTecnico.objects.all())
+    qs_legados = queryset_relatorios_legados_visiveis(user, RelatorioLegado.objects.all())
+    clientes_filtro = Cliente.objects.filter(
+        Q(relatorios_cliente__relatorio__in=qs_visivel)
+        | Q(relatorios__in=qs_visivel)
+        | Q(relatorios_legados__in=qs_legados)
+    ).filter(ativo=True).distinct().order_by("nome_fantasia", "razao_social", "nome")
+    tecnicos_filtro = (
+        Tecnico.objects.filter(
+            Q(relatorios_responsavel__in=qs_visivel)
+            | Q(relatorios_equipe__in=qs_visivel)
+            | Q(relatorios_legados__in=qs_legados)
         )
-    else:
-        qs_visivel = queryset_relatorios_visiveis(user, RelatorioTecnico.objects.all())
-        clientes_filtro = Cliente.objects.filter(
-            Q(relatorios_cliente__relatorio__in=qs_visivel)
-            | Q(relatorios__in=qs_visivel)
-        ).filter(ativo=True).distinct().order_by("nome_fantasia", "razao_social", "nome")
+        .filter(ativo=True)
+        .distinct()
+        .order_by("nome")
+        if pode_filtrar_tecnico
+        else Tecnico.objects.none()
+    )
     return {
         "dashboard_data": dados,
         "dashboard_global": dados["escopo"] == "global",
         "dashboard_individual": dados["escopo"] != "global",
         "filtros_dashboard": filtros,
         "clientes_filtro": clientes_filtro,
-        "tecnicos_filtro": Tecnico.objects.filter(ativo=True).order_by("nome") if pode_filtrar_tecnico else Tecnico.objects.none(),
+        "tecnicos_filtro": tecnicos_filtro,
         "status_filtro": StatusRelatorio.choices,
         "pode_filtrar_tecnico": pode_filtrar_tecnico,
         "relatorios_recentes": qs_recentes,
-        "cards": dashboard_cards(dados["kpis"]),
+        "pode_criar_relatorio": usuario_pode_criar_relatorio(user),
+        "cards": dashboard_cards(
+            dados["kpis"],
+            incluir_financeiro=dados["financeiro_disponivel"],
+        ),
+        "dashboard_financeiro": dados["financeiro_disponivel"],
     }
 
 
-def dashboard_cards(kpis):
-    return [
+def dashboard_cards(kpis, incluir_financeiro=True):
+    cards = [
         {
             "id": "total_solicitado",
             "titulo": "Total solicitado",
-            "valor": kpis["total_solicitado_formatado"],
+            "valor": kpis.get("total_solicitado_formatado", "Restrito"),
             "icone": "bi-currency-dollar",
             "cor": "primary",
         },
         {
             "id": "total_aprovado",
             "titulo": "Total aprovado",
-            "valor": kpis["total_aprovado_formatado"],
+            "valor": kpis.get("total_aprovado_formatado", "Restrito"),
             "icone": "bi-check2-circle",
             "cor": "success",
         },
         {
             "id": "diferenca_removida",
             "titulo": "Diferença removida",
-            "valor": kpis["diferenca_removida_formatado"],
+            "valor": kpis.get("diferenca_removida_formatado", "Restrito"),
             "icone": "bi-scissors",
             "cor": "danger",
         },
@@ -508,4 +583,15 @@ def dashboard_cards(kpis):
             "icone": "bi-speedometer2",
             "cor": "info",
         },
+        {
+            "id": "total_relatorios_historicos",
+            "titulo": "Relatórios históricos",
+            "valor": kpis["total_relatorios_historicos"],
+            "icone": "bi-archive",
+            "cor": "secondary",
+        },
     ]
+    if not incluir_financeiro:
+        ids_financeiros = {"total_solicitado", "total_aprovado", "diferenca_removida"}
+        cards = [card for card in cards if card["id"] not in ids_financeiros]
+    return cards

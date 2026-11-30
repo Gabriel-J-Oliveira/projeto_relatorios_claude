@@ -105,12 +105,14 @@
             </div>
 
             <!-- Valor KM Padrão -->
-            <div class="col-md-6">
-              <label class="form-label fw-medium small">
-                {{ form.valor_km.label }}
-              </label>
-              {{ form.valor_km }}
-            </div>
+            {% if form.valor_km %}
+              <div class="col-md-6">
+                <label class="form-label fw-medium small">
+                  {{ form.valor_km.label }}
+                </label>
+                {{ form.valor_km }}
+              </div>
+            {% endif %}
           </div>
 
           <!-- Telefone e Email -->

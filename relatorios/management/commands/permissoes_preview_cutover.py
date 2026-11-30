@@ -12,32 +12,22 @@ from relatorios.services.autorizacao_service import (
     usuario_tem_acesso_total,
 )
 from relatorios.services.permissoes_service import (
-    CodigoPermissao,
+    EscopoPermissao,
     comparar_permissao_legado_central,
+    motor_central_ativo_para,
+    obter_permissao,
     usuario_tem_full_access_erp,
 )
+from relatorios.services.usuarios_permissoes_service import CODIGOS_CENTRAL_USUARIOS_V1
 
 
-CODIGOS_PREVIEW = (
-    CodigoPermissao.ERP_ACESSAR,
-    CodigoPermissao.RELATORIOS_CRIAR,
-    CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS,
-    CodigoPermissao.RELATORIOS_EDITAR_ALHEIOS,
-    CodigoPermissao.FINANCEIRO_ACESSAR,
-    CodigoPermissao.RELATORIOS_APROVAR,
-    CodigoPermissao.RELATORIOS_REJEITAR,
-    CodigoPermissao.RELATORIOS_DEVOLVER_AJUSTE,
-    CodigoPermissao.FINANCEIRO_ALTERAR_VALORES,
-    CodigoPermissao.FINANCEIRO_ALTERAR_ITENS,
-    CodigoPermissao.FINANCEIRO_ALTERAR_RATEIOS,
-    CodigoPermissao.RELATORIOS_PDF_INTERNO,
-    CodigoPermissao.RELATORIOS_REABRIR,
-    CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR,
-    CodigoPermissao.CLIENTES_CONFIGURAR_VALOR_KM,
-    CodigoPermissao.MANUTENCAO_ACESSAR,
-    CodigoPermissao.USUARIOS_GERENCIAR,
-    CodigoPermissao.PERMISSOES_GERENCIAR,
-    CodigoPermissao.AJUDA_EDITAR,
+CODIGOS_PREVIEW = tuple(
+    codigo for codigo in CODIGOS_CENTRAL_USUARIOS_V1
+    if obter_permissao(codigo).escopo == EscopoPermissao.GLOBAL
+)
+CODIGOS_DEPENDEM_DE_OBJETO = tuple(
+    codigo for codigo in CODIGOS_CENTRAL_USUARIOS_V1
+    if obter_permissao(codigo).escopo != EscopoPermissao.GLOBAL
 )
 
 GRUPOS_RELEVANTES = {
@@ -68,6 +58,12 @@ class Command(BaseCommand):
         aumento = 0
         revisar = 0
         full_central = 0
+        self.stdout.write("Comparacao sem objeto; ganhos/perdas sao simulados, nao alteram o motor aplicado.")
+        self.stdout.write(
+            "Nao avaliadas (exigem objeto, visibilidade/propriedade e/ou status): "
+            + ", ".join(CODIGOS_DEPENDEM_DE_OBJETO)
+        )
+        self.stdout.write("Dependencias entre capacidades e operacoes compostas requerem revisao manual.")
 
         for usuario in usuarios:
             total += 1
@@ -78,6 +74,7 @@ class Command(BaseCommand):
             ]
             perdas = [item["codigo"] for item in comparacoes if item["legado"] and not item["central"]]
             ganhos = [item["codigo"] for item in comparacoes if not item["legado"] and item["central"]]
+            full_central += int(usuario_tem_full_access_erp(usuario))
 
             if not perdas and not ganhos:
                 sem_mudanca += 1
@@ -89,8 +86,6 @@ class Command(BaseCommand):
                 aumento += 1
 
             origem = self._origens(usuario, grupos)
-            if usuario_tem_full_access_erp(usuario):
-                full_central += 1
             if perdas or ganhos or origem:
                 revisar += 1
 
@@ -99,6 +94,7 @@ class Command(BaseCommand):
                     [
                         f"usuario={usuario.get_username()}",
                         f"id={usuario.pk}",
+                        "motor_aplicado=" + ("central" if motor_central_ativo_para(usuario) else "legado"),
                         f"grupos={','.join(grupos) or '-'}",
                         f"origem={','.join(origem) or '-'}",
                         f"full_access_central={int(usuario_tem_full_access_erp(usuario))}",

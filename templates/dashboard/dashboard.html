@@ -16,7 +16,7 @@
 <style>
   .dashboard-kpi-grid {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: .9rem;
   }
 
@@ -242,9 +242,11 @@
       <div class="card border-0 shadow-sm h-100 dashboard-section-card" data-tour="dashboard-relatorios-recentes">
         <div class="card-header bg-transparent border-bottom d-flex align-items-center justify-content-between py-3">
           <h6 class="mb-0 fw-semibold"><i class="bi bi-clock-history text-primary me-2"></i>Relatórios recentes</h6>
+          {% if pode_criar_relatorio %}
           <a href="{% url 'relatorios:relatorio_create' %}" class="btn btn-primary btn-sm">
             <i class="bi bi-plus-lg me-1"></i>Novo relatório
           </a>
+          {% endif %}
         </div>
         <div class="card-body p-0">
           {% if relatorios_recentes %}
@@ -305,6 +307,7 @@
   </div>
 
   <div class="row g-3 mb-4">
+    {% if dashboard_financeiro %}
     <div class="col-12 col-xl-6">
       <div class="card border-0 shadow-sm h-100 dashboard-section-card" data-tour="dashboard-gastos-cliente">
         <div class="card-header bg-transparent border-bottom py-3">
@@ -316,6 +319,7 @@
         </div>
       </div>
     </div>
+    {% endif %}
     <div class="col-12 col-xl-6">
       <div class="card border-0 shadow-sm h-100 dashboard-section-card" data-tour="dashboard-relatorios-tecnico">
         <div class="card-header bg-transparent border-bottom py-3">
@@ -347,6 +351,7 @@
         </div>
       </div>
     </div>
+    {% if dashboard_financeiro %}
     <div class="col-12 col-xl-7">
       <div class="card border-0 shadow-sm h-100 dashboard-section-card" data-tour="dashboard-evolucao-financeira">
         <div class="card-header bg-transparent border-bottom py-3">
@@ -358,6 +363,7 @@
         </div>
       </div>
     </div>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

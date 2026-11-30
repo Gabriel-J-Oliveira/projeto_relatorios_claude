@@ -1,20 +1,23 @@
 import json
 import importlib
 import os
+import re
 import shutil
 import tempfile
 from decimal import Decimal
 from datetime import date
+from io import StringIO
 import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.apps import apps as django_apps
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import AnonymousUser, Group
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.http import HttpResponse
 from django.test import Client as DjangoClient
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
@@ -24,8 +27,10 @@ from django.utils import timezone
 from .models import (
     Adiantamento,
     AnexoRelatorio,
+    ArtigoAjuda,
     calcular_sha256_arquivo,
     Cliente,
+    CategoriaAjuda,
     EmailLog,
     EmpresaGrupo,
     EmpresaGrupoCliente,
@@ -44,6 +49,7 @@ from .models import (
     PoliticaValor,
     PoliticaValorEmpresaGrupo,
     RelatorioAutoSave,
+    RelatorioLegado,
     RelatorioCliente,
     RelatorioTecnico,
     RelatorioTecnicoEquipe,
@@ -79,23 +85,41 @@ from .services.autorizacao_service import (
     GRUPO_GESTOR,
     GRUPO_TECNICO,
     queryset_relatorios_visiveis,
+    queryset_relatorios_legados_visiveis,
     status_permite_edicao_relatorio_alheio_autorizado,
     status_permite_edicao_relatorio_proprio,
     status_permite_envio_relatorio,
     usuario_eh_administrativo,
     usuario_eh_admin_extra,
     usuario_pode_acessar_financeiro,
+    usuario_pode_alterar_itens_financeiros,
+    usuario_pode_alterar_rateios_financeiros,
+    usuario_pode_alterar_valores_financeiros,
     usuario_pode_aprovar_relatorio,
     usuario_pode_devolver_relatorio_ajuste,
     usuario_pode_editar_relatorio,
+    usuario_pode_criar_relatorio,
+    usuario_pode_duplicar_relatorio,
+    usuario_pode_excluir_rascunho,
     usuario_pode_enviar_relatorio,
+    usuario_pode_gerar_pdf_cliente,
+    usuario_pode_gerar_pdf_interno,
+    usuario_pode_mudar_status_financeiro,
     usuario_pode_acessar_manutencao,
+    usuario_pode_gerenciar_politicas_manutencao,
+    usuario_pode_gerenciar_emails_manutencao,
+    usuario_pode_ver_dashboard_global,
     usuario_pode_atuar_como_financeiro,
     usuario_pode_gerenciar_clientes,
+    usuario_pode_gerenciar_tecnicos,
+    usuario_pode_gerenciar_adiantamentos,
+    usuario_pode_gerenciar_cadastros,
     usuario_pode_reabrir_relatorio,
+    usuario_pode_reabrir_relatorio_legado,
     usuario_pode_rejeitar_relatorio,
     usuario_pode_visualizar_relatorio,
     usuario_tem_acesso_total,
+    usuario_pode_acessar_erp,
 )
 from .services.permissoes_service import (
     CodigoPermissao,
@@ -112,6 +136,8 @@ from .services.permissoes_service import (
     usuario_tem_perfil_somente_leitura_global,
     usuario_tem_full_access_erp,
     usuario_pode_acessar_central_permissoes,
+    motor_central_ativo_para,
+    usuario_esta_no_piloto,
 )
 from .context_processors import permissoes_erp
 from .services.resumo_cliente_service import resumo_financeiro_por_cliente
@@ -132,6 +158,8 @@ from .services.politica_valor_service import (
 )
 from .services.relatorio_performance_service import RelatorioPerformanceTracker
 from .services.usuarios_permissoes_service import preparar_preview_replicacao_permissoes
+from .services.dashboard_service import get_dashboard_data
+from .services.usuarios_permissoes_service import CODIGOS_CENTRAL_USUARIOS_V1
 from .services.notificacoes_service import obter_notificacoes_usuario
 from .services.workflow_service import aprovar_relatorio
 from .services.snapshot_service import criar_snapshot_financeiro
@@ -464,7 +492,7 @@ class ExtraAdminUsersTests(SimpleTestCase):
         self.assertFalse(usuario_pode_editar_relatorio(usuario, relatorio))
         self.assertFalse(usuario_pode_enviar_relatorio(usuario, relatorio))
 
-    def test_financeiro_edita_relatorio_em_conferencia(self):
+    def test_financeiro_nao_edita_relatorio_geral_em_conferencia(self):
         usuario = _UsuarioFake("financeiro", grupos=["Financeiro"])
         relatorio = SimpleNamespace(
             pk=57,
@@ -476,7 +504,7 @@ class ExtraAdminUsersTests(SimpleTestCase):
             tecnico_reembolso=None,
         )
 
-        self.assertTrue(usuario_pode_editar_relatorio(usuario, relatorio))
+        self.assertFalse(usuario_pode_editar_relatorio(usuario, relatorio))
         self.assertFalse(usuario_pode_enviar_relatorio(usuario, relatorio))
 
 
@@ -585,14 +613,8 @@ class PermissoesServiceTests(SimpleTestCase):
         usuario_autorizado = _UsuarioFake("control.local\\gabriel.oliveira")
         usuario_negado = _UsuarioFake("admin.erp", grupos=[GRUPO_ADMIN_ERP])
 
-        self.assertEqual(
-            usuario_pode_reabrir_relatorio(usuario_autorizado),
-            usuario_tem_permissao(usuario_autorizado, CodigoPermissao.RELATORIOS_REABRIR),
-        )
-        self.assertEqual(
-            usuario_pode_reabrir_relatorio(usuario_negado),
-            usuario_tem_permissao(usuario_negado, CodigoPermissao.RELATORIOS_REABRIR),
-        )
+        self.assertEqual(usuario_pode_reabrir_relatorio(usuario_autorizado), usuario_pode_reabrir_relatorio_legado(usuario_autorizado))
+        self.assertEqual(usuario_pode_reabrir_relatorio(usuario_negado), usuario_pode_reabrir_relatorio_legado(usuario_negado))
 
 
 @override_settings(PERMISSOES_CENTRAL_ENABLED=False, ERP_FULL_ACCESS_USERS=[], EXTRA_ADMIN_USERS=[])
@@ -722,6 +744,7 @@ class PermissoesCutoverPrimeiroLoteFlagOnTests(TestCase):
             self.admin_erp,
         ]:
             _marcar_cadastro_usuario_completo(usuario)
+            _permitir_entrada_erp_central(usuario, alterado_por=self.full)
 
     def _permitir(self, usuario, codigo):
         definir_override_permissao(
@@ -788,8 +811,279 @@ class PermissoesCutoverPrimeiroLoteFlagOnTests(TestCase):
         request.user = self.admin_erp
         contexto = permissoes_erp(request)["permissoes_erp"]
         self.assertFalse(contexto["visualiza_clientes"])
-        self.assertTrue(contexto["visualiza_tecnicos"])
-        self.assertTrue(contexto["visualiza_adiantamentos"])
+        self.assertFalse(contexto["visualiza_tecnicos"])
+        self.assertFalse(contexto["visualiza_adiantamentos"])
+
+
+@override_settings(
+    PERMISSOES_CENTRAL_ENABLED=True,
+    ERP_FULL_ACCESS_USERS=["full.cadastros"],
+    EXTRA_ADMIN_USERS=[],
+)
+class PermissoesCutoverCadastrosFlagOnTests(TestCase):
+    def setUp(self):
+        self.User = get_user_model()
+        self.operador = self.User.objects.create_user(username="cadastro.operador")
+        self.full = self.User.objects.create_user(username="full.cadastros")
+        for user in (self.operador, self.full):
+            _marcar_cadastro_usuario_completo(user)
+            _permitir_entrada_erp_central(user, alterado_por=self.full)
+        self.cliente = Cliente.objects.create(
+            nome="Cliente de teste",
+            valor_km=Decimal("1.25"),
+        )
+
+    def _permitir(self, codigo, user=None):
+        definir_override_permissao(
+            user or self.operador,
+            codigo,
+            EstadoPermissaoUsuario.PERMITIR,
+            alterado_por=self.full,
+        )
+
+    def test_permissoes_de_cada_cadastro_sao_independentes_nos_endpoints(self):
+        self._permitir(CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR)
+        self.client.force_login(self.operador)
+
+        self.assertEqual(self.client.get(reverse("relatorios:cliente_list")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("relatorios:tecnico_list")).status_code, 302)
+        self.assertEqual(self.client.get(reverse("relatorios:adiantamento_list")).status_code, 302)
+
+        self._permitir(CodigoPermissao.CADASTROS_TECNICOS_GERENCIAR)
+        self.assertEqual(self.client.get(reverse("relatorios:tecnico_list")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("relatorios:adiantamento_list")).status_code, 302)
+
+        self._permitir(CodigoPermissao.CADASTROS_ADIANTAMENTOS_GERENCIAR)
+        self.assertEqual(self.client.get(reverse("relatorios:adiantamento_list")).status_code, 200)
+
+    def test_capacidade_generica_nao_concede_cadastros_granulares(self):
+        self.operador.groups.add(Group.objects.create(name=GRUPO_ADMIN_ERP))
+        self._permitir(CodigoPermissao.CADASTROS_GERENCIAR)
+
+        self.assertFalse(usuario_pode_gerenciar_cadastros(self.operador))
+        self.assertFalse(
+            usuario_tem_permissao_central(
+                self.operador,
+                CodigoPermissao.CADASTROS_GERENCIAR,
+            )
+        )
+        self.assertFalse(usuario_pode_gerenciar_clientes(self.operador))
+        self.assertFalse(usuario_pode_gerenciar_tecnicos(self.operador))
+        self.assertFalse(usuario_pode_gerenciar_adiantamentos(self.operador))
+
+    def test_negacao_explicitamente_configurada_bloqueia_o_endpoint(self):
+        self._permitir(CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR)
+        definir_override_permissao(
+            self.operador,
+            CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR,
+            EstadoPermissaoUsuario.NEGAR,
+            alterado_por=self.full,
+        )
+        self.client.force_login(self.operador)
+
+        resposta = self.client.get(reverse("relatorios:cliente_list"))
+        self.assertEqual(resposta.status_code, 302)
+
+    def test_negacao_de_gerenciamento_nao_persiste_cliente(self):
+        self.client.force_login(self.operador)
+        quantidade = Cliente.objects.count()
+
+        resposta = self.client.post(
+            reverse("relatorios:cliente_create"),
+            {"nome": "Tentativa sem permissao"},
+        )
+
+        self.assertEqual(resposta.status_code, 302)
+        self.assertEqual(Cliente.objects.count(), quantidade)
+
+    def test_negacao_de_adiantamentos_nao_persiste_post_direto(self):
+        self.client.force_login(self.operador)
+        quantidade = Adiantamento.objects.count()
+
+        resposta = self.client.post(
+            reverse("relatorios:adiantamento_create"),
+            {"tecnico": "", "valor": "500.00", "tipo": TipoAdiantamento.ADIANTAMENTO},
+        )
+
+        self.assertEqual(resposta.status_code, 302)
+        self.assertEqual(Adiantamento.objects.count(), quantidade)
+
+    def test_gerenciar_cliente_nao_altera_km_nem_por_formulario_adulterado(self):
+        self._permitir(CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR)
+        self.client.force_login(self.operador)
+        url = reverse("relatorios:cliente_update", args=[self.cliente.pk])
+
+        pagina = self.client.get(url)
+        self.assertEqual(pagina.status_code, 200)
+        self.assertNotIn("valor_km", pagina.context["form"].fields)
+
+        resposta = self.client.post(
+            url,
+            {
+                "nome": "Cliente atualizado",
+                "ativo": "on",
+                "valor_km": "99.99",
+                "valor_km_observacao": "tentativa adulterada",
+            },
+        )
+        self.assertEqual(resposta.status_code, 302)
+        self.cliente.refresh_from_db()
+        self.assertEqual(self.cliente.nome, "Cliente atualizado")
+        self.assertEqual(self.cliente.valor_km, Decimal("1.25"))
+        self.assertEqual(self.cliente.valor_km_observacao, "")
+
+        resposta_km = self.client.post(
+            reverse("relatorios:cliente_valor_km_salvar", args=[self.cliente.pk]),
+            data=json.dumps({"valor_km": "88.00"}),
+            content_type="application/json",
+        )
+        self.assertEqual(resposta_km.status_code, 403)
+        self.cliente.refresh_from_db()
+        self.assertEqual(self.cliente.valor_km, Decimal("1.25"))
+
+    def test_permissao_de_km_nao_concede_gerenciamento_de_clientes(self):
+        self._permitir(CodigoPermissao.CLIENTES_CONFIGURAR_VALOR_KM)
+        self.client.force_login(self.operador)
+
+        self.assertFalse(usuario_pode_gerenciar_clientes(self.operador))
+        self.assertEqual(self.client.get(reverse("relatorios:cliente_list")).status_code, 302)
+        resposta = self.client.post(
+            reverse("relatorios:cliente_valor_km_salvar", args=[self.cliente.pk]),
+            data=json.dumps({"valor_km": "2.50"}),
+            content_type="application/json",
+        )
+        self.assertEqual(resposta.status_code, 200)
+        self.cliente.refresh_from_db()
+        self.assertEqual(self.cliente.valor_km, Decimal("2.50"))
+
+    def test_ro_bloqueia_todas_as_capacidades_mutaveis_de_cadastro(self):
+        codigos = (
+            CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR,
+            CodigoPermissao.CADASTROS_TECNICOS_GERENCIAR,
+            CodigoPermissao.CADASTROS_ADIANTAMENTOS_GERENCIAR,
+            CodigoPermissao.CLIENTES_CONFIGURAR_VALOR_KM,
+        )
+        for codigo in codigos:
+            self._permitir(codigo)
+        definir_override_permissao(
+            self.operador,
+            CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL,
+            EstadoPermissaoUsuario.PERMITIR,
+            alterado_por=self.full,
+        )
+
+        self.assertFalse(usuario_pode_gerenciar_clientes(self.operador))
+        self.assertFalse(usuario_pode_gerenciar_tecnicos(self.operador))
+        self.assertFalse(usuario_pode_gerenciar_adiantamentos(self.operador))
+        self.assertFalse(usuario_pode_configurar_valor_km(self.operador))
+        self.client.force_login(self.operador)
+        self.assertEqual(self.client.get(reverse("relatorios:cliente_list")).status_code, 302)
+        self.assertEqual(self.client.get(reverse("relatorios:tecnico_list")).status_code, 302)
+        self.assertEqual(self.client.get(reverse("relatorios:adiantamento_list")).status_code, 302)
+
+    def test_full_protegido_mantem_as_capacidades_granulares_sem_override(self):
+        self.assertTrue(usuario_pode_gerenciar_clientes(self.full))
+        self.assertTrue(usuario_pode_gerenciar_tecnicos(self.full))
+        self.assertTrue(usuario_pode_gerenciar_adiantamentos(self.full))
+        self.assertTrue(usuario_pode_configurar_valor_km(self.full))
+        self.client.force_login(self.full)
+        for name in (
+            "relatorios:cliente_list",
+            "relatorios:tecnico_list",
+            "relatorios:adiantamento_list",
+        ):
+            with self.subTest(url=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 200)
+
+    def test_full_nao_precisa_da_capacidade_generica(self):
+        self.assertFalse(usuario_pode_gerenciar_cadastros(self.full))
+
+
+@override_settings(
+    PERMISSOES_CENTRAL_ENABLED=False,
+    PERMISSOES_CENTRAL_PILOT_USERS=["cadastro.piloto"],
+    ERP_FULL_ACCESS_USERS=[],
+    EXTRA_ADMIN_USERS=[],
+)
+class PermissoesCutoverCadastrosPilotoTests(TestCase):
+    def setUp(self):
+        self.User = get_user_model()
+        self.piloto = self.User.objects.create_user(username="cadastro.piloto")
+        self.nao_piloto = self.User.objects.create_user(username="cadastro.legado")
+        for user in (self.piloto, self.nao_piloto):
+            _marcar_cadastro_usuario_completo(user)
+        grupo_admin = Group.objects.create(name=GRUPO_ADMIN_ERP)
+        self.piloto.groups.add(grupo_admin)
+        self.nao_piloto.groups.add(grupo_admin)
+        definir_override_permissao(
+            self.piloto,
+            CodigoPermissao.ERP_ACESSAR,
+            EstadoPermissaoUsuario.PERMITIR,
+            alterado_por=self.nao_piloto,
+        )
+
+    def test_piloto_e_nao_piloto_usam_motores_diferentes_na_mesma_rota(self):
+        self.client.force_login(self.piloto)
+        self.assertEqual(self.client.get(reverse("relatorios:cliente_list")).status_code, 302)
+
+        definir_override_permissao(
+            self.piloto,
+            CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR,
+            EstadoPermissaoUsuario.PERMITIR,
+            alterado_por=self.nao_piloto,
+        )
+        self.assertEqual(self.client.get(reverse("relatorios:cliente_list")).status_code, 200)
+
+        self.client.force_login(self.nao_piloto)
+        definir_override_permissao(
+            self.nao_piloto,
+            CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR,
+            EstadoPermissaoUsuario.NEGAR,
+            alterado_por=self.nao_piloto,
+        )
+        self.assertEqual(self.client.get(reverse("relatorios:cliente_list")).status_code, 200)
+
+    def test_remover_o_login_da_lista_retorna_usuario_ao_legado(self):
+        self.client.force_login(self.piloto)
+        self.assertEqual(self.client.get(reverse("relatorios:cliente_list")).status_code, 302)
+
+        with self.settings(PERMISSOES_CENTRAL_PILOT_USERS=[]):
+            self.assertEqual(self.client.get(reverse("relatorios:cliente_list")).status_code, 200)
+
+
+@override_settings(
+    PERMISSOES_CENTRAL_ENABLED=False,
+    PERMISSOES_CENTRAL_PILOT_USERS=[],
+    ERP_FULL_ACCESS_USERS=[],
+    EXTRA_ADMIN_USERS=[],
+)
+class PermissoesCutoverCadastrosFlagOffTests(TestCase):
+    def setUp(self):
+        self.admin = get_user_model().objects.create_user(username="cadastro.admin.legado")
+        _marcar_cadastro_usuario_completo(self.admin)
+        self.admin.groups.add(Group.objects.create(name=GRUPO_ADMIN_ERP))
+
+    def test_areas_de_cadastro_preservam_acesso_administrativo_legado(self):
+        for codigo, helper in (
+            (CodigoPermissao.CADASTROS_TECNICOS_GERENCIAR, usuario_pode_gerenciar_tecnicos),
+            (CodigoPermissao.CADASTROS_ADIANTAMENTOS_GERENCIAR, usuario_pode_gerenciar_adiantamentos),
+        ):
+            definir_override_permissao(
+                self.admin,
+                codigo,
+                EstadoPermissaoUsuario.NEGAR,
+                alterado_por=self.admin,
+            )
+            self.assertTrue(helper(self.admin))
+
+        self.client.force_login(self.admin)
+        for name in (
+            "relatorios:cliente_list",
+            "relatorios:tecnico_list",
+            "relatorios:adiantamento_list",
+        ):
+            with self.subTest(url=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 200)
 
 
 class _RelatorioVisibilidadeMixin:
@@ -825,6 +1119,17 @@ def _marcar_cadastro_usuario_completo(usuario, first_name="Usuario", last_name=N
     PerfilUsuario.objects.update_or_create(
         usuario=usuario,
         defaults={"cadastro_confirmado_em": timezone.now()},
+    )
+
+
+def _permitir_entrada_erp_central(usuario, alterado_por=None):
+    if usuario_tem_full_access_erp(usuario):
+        return
+    definir_override_permissao(
+        usuario,
+        CodigoPermissao.ERP_ACESSAR,
+        EstadoPermissaoUsuario.PERMITIR,
+        alterado_por=alterado_por,
     )
 
 
@@ -967,6 +1272,7 @@ class PermissoesCutoverRelatoriosVisibilidadeFlagOnTests(_RelatorioVisibilidadeM
             self.responsavel,
         ]:
             _marcar_cadastro_usuario_completo(usuario)
+            _permitir_entrada_erp_central(usuario, alterado_por=self.full)
         self.cliente = Cliente.objects.create(nome="Cliente Visibilidade Central", cidade="Curitiba", uf="PR")
         self.tecnico = Tecnico.objects.create(nome="Tecnico Padrao Central", email="tecnico.central@example.com")
         self.tecnico_responsavel = Tecnico.objects.create(
@@ -1184,6 +1490,7 @@ class PermissoesCutoverRelatoriosEdicaoEnvioFlagOnTests(_RelatorioVisibilidadeMi
             self.responsavel,
         ]:
             _marcar_cadastro_usuario_completo(usuario)
+            _permitir_entrada_erp_central(usuario, alterado_por=self.full)
         grupo_domain = Group.objects.create(name=GRUPO_DOMAIN_ADMINS)
         grupo_tecnico = Group.objects.create(name=GRUPO_TECNICO)
         self.domain.groups.add(grupo_domain)
@@ -1387,6 +1694,7 @@ class PermissoesCutoverFinanceiroAcessoFlagOnTests(_RelatorioVisibilidadeMixin, 
             self.outro,
         ]:
             _marcar_cadastro_usuario_completo(usuario)
+            _permitir_entrada_erp_central(usuario, alterado_por=self.full)
 
         grupo_tecnico = Group.objects.create(name=GRUPO_TECNICO)
         grupo_financeiro = Group.objects.create(name=GRUPO_FINANCEIRO)
@@ -1500,7 +1808,7 @@ class PermissoesCutoverFinanceiroAcessoFlagOnTests(_RelatorioVisibilidadeMixin, 
             any(item["tipo"] == "relatorios_conferencia" for item in notificacoes_grupo)
         )
 
-    def test_post_financeiro_e_pdf_interno_permanecem_com_autorizacao_antiga(self):
+    def test_aprovacao_e_pdf_interno_respeitam_workflow_e_dependencias_centrais(self):
         self._permitir(self.operador, CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS)
         self._permitir(self.operador, CodigoPermissao.FINANCEIRO_ACESSAR)
         self._permitir(self.operador, CodigoPermissao.RELATORIOS_APROVAR)
@@ -1531,6 +1839,8 @@ class _PermissoesWorkflowFinanceiroMixin(_RelatorioVisibilidadeMixin):
     def criar_usuario_completo(self, username, grupos=None, **kwargs):
         usuario = self.User.objects.create_user(username=username, **kwargs)
         _marcar_cadastro_usuario_completo(usuario)
+        if motor_central_ativo_para(usuario) and not usuario_tem_full_access_erp(usuario):
+            _permitir_entrada_erp_central(usuario)
         for grupo in grupos or []:
             usuario.groups.add(grupo)
         return usuario
@@ -1692,6 +2002,41 @@ class PermissoesCutoverFinanceiroWorkflowFlagOffTests(_PermissoesWorkflowFinance
         self.assertIn("[PERMISSOES_SHADOW]", mensagens)
         self.assertIn(CodigoPermissao.RELATORIOS_APROVAR, mensagens)
 
+    def test_flag_off_financeiro_legado_mantem_post_de_valores(self):
+        self.client.force_login(self.financeiro)
+
+        resposta = self.client.post(
+            reverse("relatorios:relatorio_valores_financeiros", args=[self.relatorio.pk]),
+            {f"despesa_{self.despesa.pk}_valor_aprovado": "40.00"},
+            HTTP_ACCEPT="application/json",
+        )
+        self.despesa.refresh_from_db()
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(self.despesa.valor_aprovado, Decimal("40.00"))
+
+    def test_bloqueio_legado_acontece_antes_de_consultar_relatorio(self):
+        self.operador.groups.add(Group.objects.create(name=GRUPO_TECNICO))
+        self.client.force_login(self.operador)
+        pk = 999999
+        urls = [
+            reverse("relatorios:relatorio_valores_financeiros", args=[pk]),
+            reverse("relatorios:relatorio_rateio_financeiro", args=[pk, "invalido", 1]),
+            reverse("relatorios:relatorio_item_financeiro", args=[pk, "invalido", 1, "rejeitar"]),
+        ]
+        for url in urls:
+            with self.subTest(url=url):
+                resposta = self.client.post(url, HTTP_ACCEPT="application/json")
+                self.assertRedirects(
+                    resposta, reverse("relatorios:relatorio_detail", args=[pk]), fetch_redirect_response=False,
+                )
+
+    def test_pdf_interno_para_nao_financeiro_mantem_403_legado(self):
+        self.operador.groups.add(Group.objects.create(name=GRUPO_TECNICO))
+        self.client.force_login(self.operador)
+        resposta = self.client.get(reverse("relatorios:relatorio_pdf_interno", args=[self.relatorio.pk]))
+        self.assertEqual(resposta.status_code, 403)
+
 
 @override_settings(
     PERMISSOES_CENTRAL_ENABLED=True,
@@ -1742,12 +2087,29 @@ class PermissoesCutoverFinanceiroWorkflowFlagOnTests(_PermissoesWorkflowFinancei
 
     def test_full_tem_capacidade_mas_respeita_workflow(self):
         self.assertTrue(usuario_pode_aprovar_relatorio(self.full, self.relatorio))
+        relatorio_aprovado, _ = self.criar_relatorio_workflow(
+            self.dono,
+            status=StatusRelatorio.APROVADO,
+        )
+        self.assertTrue(usuario_pode_reabrir_relatorio(self.full, relatorio_aprovado))
+        self.assertFalse(usuario_pode_reabrir_relatorio(self.full, self.relatorio))
         relatorio_rascunho, _ = self.criar_relatorio_workflow(
             self.dono,
             status=StatusRelatorio.RASCUNHO,
         )
 
         self.assertFalse(usuario_pode_aprovar_relatorio(self.full, relatorio_rascunho))
+
+    def test_capacidade_agrupada_e_status_administrativo_nao_concedem_poder(self):
+        self.permitir(self.operador, CodigoPermissao.FINANCEIRO_ATUAR)
+        self.permitir(self.operador, CodigoPermissao.RELATORIOS_ALTERAR_STATUS_ADMIN)
+
+        self.assertFalse(usuario_pode_acessar_financeiro(self.operador))
+        self.assertFalse(
+            usuario_pode_alterar_valores_financeiros(self.operador, self.relatorio)
+        )
+        self.assertFalse(usuario_pode_aprovar_relatorio(self.operador, self.relatorio))
+        self.assertFalse(usuario_pode_mudar_status_financeiro(self.operador, self.relatorio))
 
     def test_permissoes_de_workflow_sao_independentes(self):
         self.preparar_usuario_acao_alheia(self.operador, CodigoPermissao.RELATORIOS_APROVAR)
@@ -1806,19 +2168,173 @@ class PermissoesCutoverFinanceiroWorkflowFlagOnTests(_PermissoesWorkflowFinancei
         self.preparar_usuario_acao_alheia(self.operador, CodigoPermissao.RELATORIOS_APROVAR)
         self.client.force_login(self.operador)
 
-        resposta = self.client.post(
-            reverse(
-                "relatorios:relatorio_status",
-                args=[self.relatorio.pk, StatusRelatorio.APROVADO],
-            ),
-            {f"despesa_{self.despesa.pk}_valor_aprovado": "10.00"},
-        )
+        with patch("relatorios.services.workflow_service._aplicar_politicas_iniciais_relatorio"):
+            resposta = self.client.post(
+                reverse(
+                    "relatorios:relatorio_status",
+                    args=[self.relatorio.pk, StatusRelatorio.APROVADO],
+                ),
+                {f"despesa_{self.despesa.pk}_valor_aprovado": "10.00"},
+            )
         self.relatorio.refresh_from_db()
         self.despesa.refresh_from_db()
 
         self.assertEqual(resposta.status_code, 302)
         self.assertEqual(self.relatorio.status, StatusRelatorio.APROVADO)
         self.assertEqual(self.despesa.valor_aprovado, Decimal("50.00"))
+
+    def test_acessar_financeiro_sem_capacidade_nao_muta_valores_itens_ou_rateios(self):
+        self.permitir(self.operador, CodigoPermissao.FINANCEIRO_ACESSAR)
+        self.permitir(self.operador, CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS)
+        self.client.force_login(self.operador)
+
+        respostas = [
+            self.client.post(
+                reverse("relatorios:relatorio_valores_financeiros", args=[self.relatorio.pk]),
+                {f"despesa_{self.despesa.pk}_valor_aprovado": "10.00"},
+                HTTP_ACCEPT="application/json",
+            ),
+            self.client.post(
+                reverse(
+                    "relatorios:relatorio_item_financeiro",
+                    args=[self.relatorio.pk, "despesa", self.despesa.pk, "rejeitar"],
+                ),
+                {"motivo_rejeicao": "Teste de bloqueio"},
+                HTTP_ACCEPT="application/json",
+            ),
+            self.client.post(
+                reverse(
+                    "relatorios:relatorio_rateio_financeiro",
+                    args=[self.relatorio.pk, "despesa", self.despesa.pk],
+                ),
+                data=json.dumps({"rateios": [{"cliente_id": self.cliente.pk, "valor_final": "50.00"}]}),
+                content_type="application/json",
+            ),
+        ]
+
+        self.relatorio.refresh_from_db()
+        self.despesa.refresh_from_db()
+        rateio = self.despesa.rateios.get(cliente=self.cliente)
+        self.assertEqual([resposta.status_code for resposta in respostas], [403, 403, 403])
+        self.assertEqual(self.relatorio.status, StatusRelatorio.CONFERENCIA)
+        self.assertEqual(self.despesa.valor_aprovado, Decimal("50.00"))
+        self.assertFalse(self.despesa.rejeitado)
+        self.assertEqual(rateio.valor_final, Decimal("50.00"))
+
+    def test_alterar_valores_nao_concede_itens_rateios_ou_aprovacao(self):
+        self.preparar_usuario_acao_alheia(
+            self.operador, CodigoPermissao.FINANCEIRO_ALTERAR_VALORES
+        )
+        self.assertTrue(
+            usuario_pode_alterar_valores_financeiros(self.operador, self.relatorio)
+        )
+        self.assertFalse(
+            usuario_pode_alterar_itens_financeiros(self.operador, self.relatorio)
+        )
+        self.assertFalse(
+            usuario_pode_alterar_rateios_financeiros(self.operador, self.relatorio)
+        )
+        self.assertFalse(usuario_pode_aprovar_relatorio(self.operador, self.relatorio))
+
+    def test_itens_e_rateios_requerem_capacidades_independentes(self):
+        self.preparar_usuario_acao_alheia(
+            self.operador, CodigoPermissao.FINANCEIRO_ALTERAR_ITENS
+        )
+        self.assertTrue(
+            usuario_pode_alterar_itens_financeiros(self.operador, self.relatorio)
+        )
+        self.assertFalse(
+            usuario_pode_alterar_valores_financeiros(self.operador, self.relatorio)
+        )
+        self.assertFalse(
+            usuario_pode_alterar_rateios_financeiros(self.operador, self.relatorio)
+        )
+
+        self.permitir(self.operador, CodigoPermissao.FINANCEIRO_ALTERAR_RATEIOS)
+        self.assertTrue(
+            usuario_pode_alterar_rateios_financeiros(self.operador, self.relatorio)
+        )
+        self.assertFalse(usuario_pode_aprovar_relatorio(self.operador, self.relatorio))
+
+    def test_financeiro_somente_leitura_nao_ve_controles_de_escrita(self):
+        self.permitir(self.operador, CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS)
+        self.permitir(self.operador, CodigoPermissao.FINANCEIRO_ACESSAR)
+        self.client.force_login(self.operador)
+
+        resposta = self.client.get(
+            reverse("relatorios:relatorio_detail", args=[self.relatorio.pk])
+        )
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertContains(resposta, 'name="despesa_' + str(self.despesa.pk) + '_valor_aprovado"')
+        self.assertContains(resposta, "disabled")
+        self.assertNotContains(resposta, 'class="btn btn-primary btn-sm rateio-salvar"')
+        self.assertNotContains(resposta, 'data-tour="detail-aprovar-relatorio"')
+
+    def test_reabrir_exige_capacidade_e_status_do_workflow(self):
+        self.relatorio.status = StatusRelatorio.APROVADO
+        self.relatorio.save(update_fields=["status"])
+        self.permitir(self.operador, CodigoPermissao.FINANCEIRO_ACESSAR)
+        self.permitir(self.operador, CodigoPermissao.RELATORIOS_REABRIR)
+        self.client.force_login(self.operador)
+
+        negada = self.client.post(
+            reverse("relatorios:relatorio_reabrir", args=[self.relatorio.pk])
+        )
+        self.relatorio.refresh_from_db()
+        self.assertEqual(negada.status_code, 403)
+        self.assertEqual(self.relatorio.status, StatusRelatorio.APROVADO)
+
+        self.permitir(self.operador, CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS)
+        with patch("relatorios.views.reabrir_relatorio_aprovado", return_value=self.relatorio) as reabrir:
+            permitida = self.client.post(
+                reverse("relatorios:relatorio_reabrir", args=[self.relatorio.pk])
+            )
+        self.assertEqual(permitida.status_code, 302)
+        reabrir.assert_called_once_with(self.relatorio.pk, self.operador)
+
+        self.relatorio.status = StatusRelatorio.CONFERENCIA
+        self.relatorio.save(update_fields=["status"])
+        self.assertFalse(usuario_pode_reabrir_relatorio(self.operador, self.relatorio))
+
+    def test_pdf_interno_exige_capacidade_independente_e_status_final(self):
+        self.relatorio.status = StatusRelatorio.APROVADO
+        self.relatorio.save(update_fields=["status"])
+        self.preparar_usuario_acao_alheia(
+            self.operador, CodigoPermissao.FINANCEIRO_ALTERAR_VALORES
+        )
+        self.client.force_login(self.operador)
+
+        negada = self.client.get(
+            reverse("relatorios:relatorio_pdf_interno", args=[self.relatorio.pk])
+        )
+        self.assertEqual(negada.status_code, 403)
+        self.assertFalse(usuario_pode_gerar_pdf_interno(self.operador, self.relatorio))
+
+        self.preparar_usuario_acao_alheia(
+            self.operador, CodigoPermissao.RELATORIOS_PDF_INTERNO
+        )
+        self.assertTrue(usuario_pode_gerar_pdf_interno(self.operador, self.relatorio))
+        fake_weasyprint = SimpleNamespace(
+            HTML=lambda **kwargs: SimpleNamespace(write_pdf=lambda **options: b"%PDF-test"),
+            CSS=lambda **kwargs: object(),
+        )
+        with patch.dict(sys.modules, {"weasyprint": fake_weasyprint}), patch(
+            "relatorios.views.render_to_string", return_value="<html></html>"
+        ):
+            permitida = self.client.get(
+                reverse("relatorios:relatorio_pdf_interno", args=[self.relatorio.pk])
+            )
+        self.assertEqual(permitida.status_code, 200)
+        self.assertEqual(permitida["Content-Type"], "application/pdf")
+
+        self.relatorio.status = StatusRelatorio.CONFERENCIA
+        self.relatorio.save(update_fields=["status"])
+        negada_por_status = self.client.get(
+            reverse("relatorios:relatorio_pdf_interno", args=[self.relatorio.pk])
+        )
+        self.assertEqual(negada_por_status.status_code, 403)
+        self.assertFalse(usuario_pode_gerar_pdf_interno(self.operador, self.relatorio))
 
 
 @override_settings(
@@ -1995,6 +2511,9 @@ class PermissoesCentralMotorTests(TestCase):
     def test_override_negar_vence_default_comum(self):
         grupo = Group.objects.create(name=GRUPO_TECNICO)
         self.dono.groups.add(grupo)
+        self.assertFalse(usuario_tem_permissao_central(self.dono, CodigoPermissao.ERP_ACESSAR))
+
+        self._permitir(self.dono, CodigoPermissao.ERP_ACESSAR)
         self.assertTrue(usuario_tem_permissao_central(self.dono, CodigoPermissao.ERP_ACESSAR))
 
         self._negar(self.dono, CodigoPermissao.ERP_ACESSAR)
@@ -2028,6 +2547,272 @@ class PermissoesCentralMotorTests(TestCase):
 
         self.assertFalse(usuario_tem_full_access_erp(usuario))
         self.assertFalse(usuario_tem_permissao_central(usuario, CodigoPermissao.MANUTENCAO_ACESSAR))
+
+
+@override_settings(
+    PERMISSOES_CENTRAL_ENABLED=False,
+    PERMISSOES_CENTRAL_PILOT_USERS=[],
+    ERP_FULL_ACCESS_USERS=[],
+    EXTRA_ADMIN_USERS=[],
+)
+class PermissoesMotorPorUsuarioTests(TestCase):
+    def setUp(self):
+        self.User = get_user_model()
+
+    def _override(self, usuario, codigo, estado):
+        definir_override_permissao(usuario, codigo, estado)
+
+    def test_flag_off_lista_vazia_preserva_legado_e_registra_shadow(self):
+        usuario = self.User.objects.create_user(username="financeiro.legado")
+        usuario.groups.add(Group.objects.create(name=GRUPO_FINANCEIRO))
+
+        with self.assertLogs("relatorios.services.permissoes_service", level="INFO") as logs:
+            self.assertTrue(usuario_pode_acessar_financeiro(usuario))
+
+        self.assertTrue(any("engine=legado pilot=0" in item for item in logs.output))
+        self.assertTrue(any("legacy=1 central=0" in item for item in logs.output))
+
+    def test_piloto_e_nao_piloto_usam_motores_diferentes_na_mesma_operacao(self):
+        piloto = self.User.objects.create_user(username="financeiro.piloto")
+        nao_piloto = self.User.objects.create_user(username="financeiro.outro")
+        grupo = Group.objects.create(name=GRUPO_FINANCEIRO)
+        piloto.groups.add(grupo)
+        nao_piloto.groups.add(grupo)
+        for usuario in (piloto, nao_piloto):
+            self._override(
+                usuario,
+                CodigoPermissao.FINANCEIRO_ACESSAR,
+                EstadoPermissaoUsuario.NEGAR,
+            )
+
+        with override_settings(PERMISSOES_CENTRAL_PILOT_USERS=[" FINANCEIRO.PILOTO "]):
+            self.assertTrue(motor_central_ativo_para(piloto))
+            self.assertFalse(motor_central_ativo_para(nao_piloto))
+            self.assertFalse(usuario_pode_acessar_financeiro(piloto))
+            self.assertTrue(usuario_pode_acessar_financeiro(nao_piloto))
+
+    @override_settings(PERMISSOES_CENTRAL_ENABLED=True)
+    def test_flag_global_on_exige_capacidade_central_de_entrada_no_erp(self):
+        usuario = self.User.objects.create_user(username="tecnico.global")
+        usuario.groups.add(Group.objects.create(name=GRUPO_TECNICO))
+
+        self.assertTrue(motor_central_ativo_para(usuario))
+        self.assertFalse(usuario_pode_acessar_erp(usuario))
+        self._override(
+            usuario,
+            CodigoPermissao.ERP_ACESSAR,
+            EstadoPermissaoUsuario.NEGAR,
+        )
+        self.assertFalse(usuario_pode_acessar_erp(usuario))
+        self._override(
+            usuario,
+            CodigoPermissao.ERP_ACESSAR,
+            EstadoPermissaoUsuario.PERMITIR,
+        )
+        self.assertTrue(usuario_pode_acessar_erp(usuario))
+        sem_grupo = self.User.objects.create_user(username="central.sem.grupo")
+        self._override(
+            sem_grupo,
+            CodigoPermissao.ERP_ACESSAR,
+            EstadoPermissaoUsuario.PERMITIR,
+        )
+        self.assertTrue(usuario_pode_acessar_erp(sem_grupo))
+
+    def test_remover_usuario_da_lista_retorna_imediatamente_ao_legado(self):
+        usuario = self.User.objects.create_user(username="piloto.reversivel")
+        self._override(usuario, CodigoPermissao.ERP_ACESSAR, EstadoPermissaoUsuario.PERMITIR)
+
+        with override_settings(PERMISSOES_CENTRAL_PILOT_USERS=["piloto.reversivel"]):
+            self.assertTrue(usuario_pode_acessar_erp(usuario))
+        with override_settings(PERMISSOES_CENTRAL_PILOT_USERS=[]):
+            self.assertFalse(motor_central_ativo_para(usuario))
+            self.assertFalse(usuario_pode_acessar_erp(usuario))
+
+    def test_identidade_piloto_e_username_exato_case_insensitive_sem_prefixo(self):
+        exato = self.User.objects.create_user(username="Ana.Silva")
+        parecido = self.User.objects.create_user(username="ana.silva.2")
+        dominiado = self.User.objects.create_user(username="CORP\\ana.silva")
+
+        with override_settings(PERMISSOES_CENTRAL_PILOT_USERS=[" ANA.SILVA "]):
+            self.assertTrue(usuario_esta_no_piloto(exato))
+            self.assertFalse(usuario_esta_no_piloto(parecido))
+            self.assertFalse(usuario_esta_no_piloto(dominiado))
+
+    def test_identidade_piloto_ambigua_por_case_falha_fechado(self):
+        inferior = self.User.objects.create_user(username="ambigua.login")
+        superior = self.User.objects.create_user(username="AMBIGUA.LOGIN")
+
+        with override_settings(PERMISSOES_CENTRAL_PILOT_USERS=["ambigua.login"]):
+            self.assertFalse(usuario_esta_no_piloto(inferior))
+            self.assertFalse(usuario_esta_no_piloto(superior))
+
+    def test_anonymous_e_usuario_inativo_nao_sao_pilotos(self):
+        inativo = self.User.objects.create_user(username="piloto.inativo", is_active=False)
+
+        with override_settings(PERMISSOES_CENTRAL_PILOT_USERS=["piloto.inativo"]):
+            self.assertFalse(usuario_esta_no_piloto(AnonymousUser()))
+            self.assertFalse(motor_central_ativo_para(AnonymousUser()))
+            self.assertFalse(usuario_esta_no_piloto(inativo))
+            self.assertFalse(motor_central_ativo_para(inativo))
+            self.assertFalse(usuario_pode_acessar_erp(inativo))
+
+    def test_full_access_protegido_nao_e_limitado_por_ro_ou_admin_legado(self):
+        full = self.User.objects.create_user(username="CONTROL\\full.pilot")
+        self._override(full, CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL, EstadoPermissaoUsuario.PERMITIR)
+        conferencia = SimpleNamespace(status=StatusRelatorio.CONFERENCIA, criado_por_id=999)
+
+        with override_settings(ERP_FULL_ACCESS_USERS=["CONTROL\\full.pilot"]):
+            self.assertTrue(usuario_tem_full_access_erp(full))
+            self.assertFalse(usuario_tem_perfil_somente_leitura_global(full))
+            self.assertTrue(usuario_tem_permissao_central(full, CodigoPermissao.ERP_ACESSAR))
+            with override_settings(PERMISSOES_CENTRAL_ENABLED=True):
+                self.assertTrue(usuario_pode_acessar_erp(full))
+            self.assertTrue(
+                usuario_tem_permissao_central(
+                    full,
+                    CodigoPermissao.RELATORIOS_APROVAR,
+                    objeto=conferencia,
+                )
+            )
+            usuario_so_com_email = self.User.objects.create_user(
+                username="usuario.email.normal",
+                email="full.pilot@example.com",
+            )
+            self.assertFalse(usuario_tem_full_access_erp(usuario_so_com_email))
+
+        superuser = self.User.objects.create_superuser(
+            username="superuser.sem.full",
+            email="superuser.sem.full@example.com",
+            password="x",
+        )
+        domain_admin = self.User.objects.create_user(username="domain.sem.full")
+        domain_admin.groups.add(Group.objects.create(name=GRUPO_DOMAIN_ADMINS))
+        with override_settings(PERMISSOES_CENTRAL_ENABLED=True, ERP_FULL_ACCESS_USERS=[]):
+            self.assertFalse(usuario_tem_permissao_central(superuser, CodigoPermissao.MANUTENCAO_ACESSAR))
+            self.assertFalse(usuario_tem_permissao_central(domain_admin, CodigoPermissao.MANUTENCAO_ACESSAR))
+
+    def test_piloto_read_only_bloqueia_post_url_e_libera_acao_pessoal(self):
+        usuario = self.User.objects.create_user(username="leitor.piloto")
+        _marcar_cadastro_usuario_completo(usuario)
+        self._override(
+            usuario,
+            CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL,
+            EstadoPermissaoUsuario.PERMITIR,
+        )
+        client = DjangoClient()
+        client.force_login(usuario)
+
+        with override_settings(
+            PERMISSOES_CENTRAL_PILOT_USERS=["leitor.piloto"],
+            LDAP_AUTH_ENABLED=False,
+        ):
+            url_mutavel = reverse("relatorios:relatorio_autosave")
+            respostas_mutaveis = [
+                client.post(url_mutavel, {}),
+                client.put(url_mutavel, {}),
+                client.patch(url_mutavel, {}),
+                client.delete(url_mutavel),
+            ]
+            pessoal = client.post(
+                reverse("relatorios:marcar_tour_guiado_visto"),
+                data=json.dumps({"tour": "dashboardTourVisto:v1"}),
+                content_type="application/json",
+            )
+
+        self.assertEqual([response.status_code for response in respostas_mutaveis], [403] * 4)
+        self.assertEqual(pessoal.status_code, 200)
+
+    def test_override_ro_sem_piloto_nao_bloqueia_post_legado(self):
+        usuario = self.User.objects.create_user(username="joao.martins")
+        _marcar_cadastro_usuario_completo(usuario)
+        usuario.groups.add(Group.objects.create(name=GRUPO_TECNICO))
+        self._override(
+            usuario,
+            CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL,
+            EstadoPermissaoUsuario.PERMITIR,
+        )
+        client = DjangoClient()
+        client.force_login(usuario)
+
+        with override_settings(LDAP_AUTH_ENABLED=False):
+            self.assertFalse(motor_central_ativo_para(usuario))
+            self.assertTrue(usuario_tem_perfil_somente_leitura_global(usuario))
+            response = client.post(reverse("relatorios:relatorio_autosave"), {})
+
+        self.assertNotEqual(response.status_code, 403)
+
+    def test_erro_central_propaga_para_piloto_e_nao_faz_fallback(self):
+        usuario = self.User.objects.create_user(username="financeiro.erro.piloto")
+        usuario.groups.add(Group.objects.create(name=GRUPO_FINANCEIRO))
+        self._override(
+            usuario,
+            CodigoPermissao.FINANCEIRO_ACESSAR,
+            EstadoPermissaoUsuario.NEGAR,
+        )
+
+        with override_settings(PERMISSOES_CENTRAL_PILOT_USERS=[usuario.username]):
+            with patch(
+                "relatorios.services.permissoes_service.usuario_tem_permissao_central",
+                side_effect=RuntimeError("central indisponivel"),
+            ):
+                with self.assertLogs(
+                    "relatorios.services.permissoes_service",
+                    level="WARNING",
+                ) as logs:
+                    with self.assertRaises(RuntimeError):
+                        usuario_pode_acessar_financeiro(usuario)
+
+        self.assertTrue(any("engine=central pilot=1" in item for item in logs.output))
+        self.assertTrue(any("legacy=1" in item for item in logs.output))
+        self.assertTrue(any("central_error=RuntimeError" in item for item in logs.output))
+
+    def test_erro_central_shadow_nao_quebra_nao_piloto(self):
+        usuario = self.User.objects.create_user(username="financeiro.erro.legado")
+        usuario.groups.add(Group.objects.create(name=GRUPO_FINANCEIRO))
+
+        with patch(
+            "relatorios.services.permissoes_service.usuario_tem_permissao_central",
+            side_effect=RuntimeError("central indisponivel"),
+        ):
+            with self.assertLogs(
+                "relatorios.services.permissoes_service",
+                level="WARNING",
+            ) as logs:
+                self.assertTrue(usuario_pode_acessar_financeiro(usuario))
+
+        self.assertTrue(any("engine=legado pilot=0" in item for item in logs.output))
+
+    def test_ldap_sem_grupo_so_e_aceito_com_entitlement_central_e_conta_ad_ativa(self):
+        usuario = self.User.objects.create_user(username="ldap.piloto", is_active=False)
+        self._override(usuario, CodigoPermissao.ERP_ACESSAR, EstadoPermissaoUsuario.PERMITIR)
+
+        with override_settings(PERMISSOES_CENTRAL_PILOT_USERS=["ldap.piloto"]):
+            self.assertTrue(ActiveDirectoryBackend._usuario_tem_acesso_central_sem_grupo(usuario))
+
+        sem_entitlement = self.User.objects.create_user(username="ldap.sem.acesso", is_active=False)
+        with override_settings(PERMISSOES_CENTRAL_PILOT_USERS=["ldap.sem.acesso"]):
+            self.assertFalse(ActiveDirectoryBackend._usuario_tem_acesso_central_sem_grupo(sem_entitlement))
+
+    @override_settings(LDAP_BLOCK_USERS_WITHOUT_ERP_GROUP=True)
+    def test_revalidacao_ldap_nao_usa_grupo_legado_antigo_para_manter_conta(self):
+        from relatorios.middleware import IdentidadeCorporativaMiddleware
+        from relatorios.services.identidade.ldap_directory_service import ResultadoConsultaDiretorio
+
+        usuario = self.User.objects.create_user(username="ldap.grupo.removido")
+        usuario.groups.add(Group.objects.create(name=GRUPO_TECNICO))
+        request = RequestFactory().get("/")
+        request.session = {}
+        middleware = IdentidadeCorporativaMiddleware(lambda request: None)
+        snapshot = UsuarioExternoSnapshot(username=usuario.username, is_active=True)
+        with (
+            patch("relatorios.middleware.buscar_snapshot_usuario_ad", return_value=ResultadoConsultaDiretorio("ok", snapshot)),
+            patch.object(middleware, "_encerrar_sessao", side_effect=PermissionDenied) as encerrar,
+        ):
+            with self.assertRaises(PermissionDenied):
+                middleware._revalidar_usuario_ldap(request, usuario)
+        usuario.refresh_from_db()
+        self.assertFalse(usuario.is_active)
+        encerrar.assert_called_once_with(request, "usuario_bloqueado_ad")
 
 
 @override_settings(
@@ -2073,6 +2858,7 @@ class PermissoesSomenteLeituraGlobalTests(_RelatorioVisibilidadeMixin, TestCase)
             self.staff,
         ]:
             _marcar_cadastro_usuario_completo(usuario)
+            _permitir_entrada_erp_central(usuario, alterado_por=self.full)
             usuario.groups.add(grupo_tecnico)
         self.financeiro.groups.add(grupo_financeiro)
         self.admin_erp.groups.add(grupo_admin)
@@ -2255,7 +3041,7 @@ class PermissoesSomenteLeituraGlobalTests(_RelatorioVisibilidadeMixin, TestCase)
             )
         )
         self.assertFalse(usuario_tem_permissao_central(self.admin_erp, CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR))
-        self.assertFalse(usuario_tem_permissao_central(self.domain, CodigoPermissao.MANUTENCAO_ACESSAR))
+        self.assertTrue(usuario_tem_permissao_central(self.domain, CodigoPermissao.MANUTENCAO_ACESSAR))
         self.assertFalse(usuario_tem_permissao_central(self.superuser, CodigoPermissao.PERMISSOES_GERENCIAR))
         self.assertFalse(usuario_tem_permissao_central(self.staff, CodigoPermissao.AJUDA_EDITAR))
         self.assertFalse(
@@ -2459,6 +3245,7 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
     def setUp(self):
         self.User = get_user_model()
         self.full = self.User.objects.create_user(username="CONTROL\\gabriel.oliveira")
+        _marcar_cadastro_usuario_completo(self.full)
         self.alvo = self.User.objects.create_user(
             username="maria.silva",
             first_name="Maria",
@@ -2466,6 +3253,9 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
             email="maria@example.com",
         )
         self.comum = self.User.objects.create_user(username="usuario.comum")
+        self.comum.groups.add(Group.objects.create(name=GRUPO_TECNICO))
+        _marcar_cadastro_usuario_completo(self.alvo)
+        _marcar_cadastro_usuario_completo(self.comum)
 
     def test_full_access_abre_central(self):
         self.client.force_login(self.full)
@@ -2473,7 +3263,7 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
         response = self.client.get(reverse("relatorios:usuarios_central_list"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Central em preparacao")
+        self.assertContains(response, "Central de Permissoes")
         self.assertContains(response, "maria.silva")
 
     def test_usuario_comum_nao_abre_central(self):
@@ -2498,6 +3288,7 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
             email="super@example.com",
             password="x",
         )
+        _marcar_cadastro_usuario_completo(superuser)
         self.client.force_login(superuser)
 
         response = self.client.get(reverse("relatorios:usuarios_central_list"))
@@ -2644,6 +3435,17 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
 
         self.assertTrue(usuario_pode_acessar_central_permissoes(self.alvo))
 
+    def _revisar_lote(self, destinos, codigos, modo="overrides", fonte=None):
+        url = reverse("relatorios:usuario_permissoes_replicar", args=[(fonte or self.alvo).pk])
+        dados = {
+            "replicacao_acao": "preview", "modo": modo,
+            "destinos": [destino.pk for destino in destinos], "codigos": codigos,
+        }
+        resposta = self.client.post(url, dados)
+        self.assertEqual(resposta.status_code, 200)
+        preview = resposta.context["replicacao_preview"]
+        return url, dict(dados, replicacao_acao="aplicar", preview_token=preview.token), preview
+
     def test_replicacao_preview_nao_grava(self):
         destino = self.User.objects.create_user(username="destino.preview")
         definir_override_permissao(
@@ -2720,18 +3522,12 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
         )
         self.client.force_login(self.full)
 
-        response = self.client.post(
-            reverse("relatorios:usuario_permissoes_replicar", args=[self.alvo.pk]),
-            {
-                "replicacao_acao": "aplicar",
-                "modo": "overrides",
-                "destinos": [str(destino.pk)],
-                "codigos": [
-                    CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS,
-                    CodigoPermissao.FINANCEIRO_ACESSAR,
-                ],
-            },
+        url, dados, preview = self._revisar_lote(
+            [destino],
+            [CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS, CodigoPermissao.FINANCEIRO_ACESSAR],
         )
+        self.assertEqual(preview.total_iguais, 1)
+        response = self.client.post(url, dados)
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(
@@ -2759,15 +3555,10 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
         )
         self.client.force_login(self.full)
 
-        response = self.client.post(
-            reverse("relatorios:usuario_permissoes_replicar", args=[self.alvo.pk]),
-            {
-                "replicacao_acao": "aplicar",
-                "modo": "exato",
-                "destinos": [str(destino.pk)],
-                "codigos": [CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS],
-            },
+        url, dados, _preview = self._revisar_lote(
+            [destino], [CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS], modo="exato",
         )
+        response = self.client.post(url, dados)
 
         self.assertEqual(response.status_code, 302)
         self.assertFalse(
@@ -2792,7 +3583,7 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
         response_fonte = self.client.post(
             reverse("relatorios:usuario_permissoes_replicar", args=[self.full.pk]),
             {
-                "replicacao_acao": "aplicar",
+                "replicacao_acao": "preview",
                 "modo": "overrides",
                 "destinos": [str(destino.pk)],
                 "codigos": [CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS],
@@ -2801,7 +3592,7 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
         response_destino = self.client.post(
             reverse("relatorios:usuario_permissoes_replicar", args=[self.alvo.pk]),
             {
-                "replicacao_acao": "aplicar",
+                "replicacao_acao": "preview",
                 "modo": "overrides",
                 "destinos": [str(self.full.pk)],
                 "codigos": [CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS],
@@ -2810,6 +3601,8 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
 
         self.assertEqual(response_fonte.status_code, 200)
         self.assertEqual(response_destino.status_code, 200)
+        self.assertContains(response_fonte, "nao pode ser fonte de replicacao")
+        self.assertContains(response_destino, "Full Access protegido nao pode receber overrides")
         self.assertFalse(PermissaoUsuarioOverride.objects.filter(usuario=destino).exists())
         self.assertFalse(PermissaoUsuarioOverride.objects.filter(usuario=self.full).exists())
 
@@ -2819,7 +3612,7 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
         response = self.client.post(
             reverse("relatorios:usuario_permissoes_replicar", args=[self.alvo.pk]),
             {
-                "replicacao_acao": "aplicar",
+                "replicacao_acao": "preview",
                 "modo": "overrides",
                 "destinos": [str(self.alvo.pk)],
                 "codigos": [CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS],
@@ -2827,6 +3620,7 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "O usuario fonte nao pode ser destino")
         self.assertFalse(PermissaoUsuarioOverride.objects.filter(usuario=self.alvo).exists())
 
     def test_replicacao_com_dependencia_invalida_e_rejeitada(self):
@@ -2839,18 +3633,22 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
         )
         self.client.force_login(self.full)
 
-        response = self.client.post(
-            reverse("relatorios:usuario_permissoes_replicar", args=[self.alvo.pk]),
-            {
-                "replicacao_acao": "aplicar",
-                "modo": "overrides",
-                "destinos": [str(destino.pk)],
-                "codigos": [CodigoPermissao.RELATORIOS_APROVAR],
-            },
-        )
+        url = reverse("relatorios:usuario_permissoes_replicar", args=[self.alvo.pk])
+        payload = {
+            "replicacao_acao": "preview",
+            "modo": "overrides",
+            "destinos": [str(destino.pk)],
+            "codigos": [CodigoPermissao.RELATORIOS_APROVAR],
+        }
+        preview = self.client.post(url, payload)
+        self.assertEqual(preview.status_code, 200)
+        self.assertContains(preview, "requer")
 
+        payload["replicacao_acao"] = "aplicar"
+        payload["preview_token"] = preview.context["replicacao_preview"].token
+        response = self.client.post(url, payload)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "requer")
+        self.assertContains(response, "Corrija os conflitos do preview")
         self.assertFalse(PermissaoUsuarioOverride.objects.filter(usuario=destino).exists())
 
     def test_replicacao_atomica_nao_aplica_destino_valido_se_lote_tem_erro(self):
@@ -2863,17 +3661,14 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
         )
         self.client.force_login(self.full)
 
-        response = self.client.post(
-            reverse("relatorios:usuario_permissoes_replicar", args=[self.alvo.pk]),
-            {
-                "replicacao_acao": "aplicar",
-                "modo": "overrides",
-                "destinos": [str(destino_valido.pk), str(self.full.pk)],
-                "codigos": [CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS],
-            },
+        url, dados, preview = self._revisar_lote(
+            [destino_valido, self.full], [CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS],
         )
+        self.assertTrue(preview.erros)
+        response = self.client.post(url, dados)
 
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Corrija os conflitos do preview")
         self.assertFalse(PermissaoUsuarioOverride.objects.filter(usuario=destino_valido).exists())
 
     def test_replicacao_itens_iguais_nao_geram_historico(self):
@@ -2893,15 +3688,8 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
         historico_antes = HistoricoPermissaoUsuario.objects.filter(usuario_afetado=destino).count()
         self.client.force_login(self.full)
 
-        response = self.client.post(
-            reverse("relatorios:usuario_permissoes_replicar", args=[self.alvo.pk]),
-            {
-                "replicacao_acao": "aplicar",
-                "modo": "overrides",
-                "destinos": [str(destino.pk)],
-                "codigos": [CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS],
-            },
-        )
+        url, dados, _preview = self._revisar_lote([destino], [CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS])
+        response = self.client.post(url, dados)
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(HistoricoPermissaoUsuario.objects.filter(usuario_afetado=destino).count(), historico_antes)
@@ -2925,6 +3713,158 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
 
         self.assertEqual(preview.criticas, 1)
         self.assertEqual(preview.total_alteracoes, 1)
+
+    @override_settings(PERMISSOES_CENTRAL_PILOT_USERS=["maria.silva"])
+    def test_diretorio_nao_autoriza_edicao_de_permissoes_nem_identidade(self):
+        for codigo in (CodigoPermissao.ERP_ACESSAR, CodigoPermissao.USUARIOS_GERENCIAR):
+            definir_override_permissao(self.alvo, codigo, EstadoPermissaoUsuario.PERMITIR)
+        self.client.force_login(self.alvo)
+        listagem = self.client.get(reverse("relatorios:usuarios_central_list"), {"overrides": "1"})
+        self.assertContains(listagem, "Diretorio de usuarios")
+        self.assertContains(listagem, self.comum.username)
+        self.assertNotContains(listagem, 'name="overrides"')
+        self.assertEqual(self.client.get(reverse("relatorios:usuario_permissoes_detail", args=[self.comum.pk])).status_code, 403)
+        self.assertEqual(self.client.post(
+            reverse("relatorios:usuario_permissao_override", args=[self.comum.pk]),
+            {"codigo": CodigoPermissao.ERP_ACESSAR, "estado": EstadoPermissaoUsuario.PERMITIR, "is_staff": "true"},
+        ).status_code, 403)
+        self.assertFalse(self.comum.permissoes_overrides.exists())
+        self.comum.refresh_from_db()
+        self.assertFalse(self.comum.is_staff)
+        with self.settings(PERMISSOES_CENTRAL_PILOT_USERS=[]):
+            self.alvo.groups.add(Group.objects.get(name=GRUPO_TECNICO))
+            self.assertEqual(self.client.get(reverse("relatorios:usuarios_central_list")).status_code, 403)
+
+    def test_full_concede_e_revoga_entrada_sem_mudar_identidade_ou_legado(self):
+        self.client.force_login(self.full)
+        url = reverse("relatorios:usuario_permissao_override", args=[self.comum.pk])
+        detalhe = reverse("relatorios:usuario_permissoes_detail", args=[self.comum.pk])
+        codigo = CodigoPermissao.ERP_ACESSAR
+        for estado, central_esperado in (
+            (EstadoPermissaoUsuario.PERMITIR, True),
+            (EstadoPermissaoUsuario.NEGAR, False),
+            (EstadoHistoricoPermissao.HERDAR, False),
+        ):
+            self.assertEqual(self.client.post(url, {"codigo": codigo, "estado": estado, "is_active": ""}).status_code, 302)
+            self.comum.refresh_from_db()
+            self.assertTrue(self.comum.is_active)
+            self.assertTrue(usuario_pode_acessar_erp(self.comum))
+            with self.settings(PERMISSOES_CENTRAL_PILOT_USERS=[self.comum.username]):
+                self.assertEqual(usuario_pode_acessar_erp(self.comum), central_esperado)
+        pagina = self.client.get(detalhe)
+        self.assertEqual(pagina.context["motor_alvo"], "Legado")
+        self.assertContains(pagina, "As configuracoes da Central nao se aplicam")
+        self.assertContains(pagina, "Permitido (Legado)")
+        historico = HistoricoPermissaoUsuario.objects.filter(usuario_afetado=self.comum, codigo=codigo)
+        self.assertEqual(historico.filter(alterado_por=self.full, criado_em__isnull=False).count(), 3)
+
+    @override_settings(PERMISSOES_CENTRAL_PILOT_USERS=["maria.silva"])
+    def test_administrador_delegado_nao_eleva_a_si_mesmo_nem_outro_administrador(self):
+        for codigo in (CodigoPermissao.ERP_ACESSAR, CodigoPermissao.PERMISSOES_GERENCIAR, CodigoPermissao.AJUDA_EDITAR):
+            definir_override_permissao(self.alvo, codigo, EstadoPermissaoUsuario.PERMITIR)
+        self.client.force_login(self.alvo)
+        url_destino = reverse("relatorios:usuario_permissao_override", args=[self.comum.pk])
+        for alvo, codigo in (
+            (self.alvo, CodigoPermissao.AJUDA_EDITAR),
+            (self.comum, CodigoPermissao.PERMISSOES_GERENCIAR),
+            (self.comum, CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL),
+            (self.comum, CodigoPermissao.DASHBOARD_GLOBAL),
+        ):
+            self.client.post(
+                reverse("relatorios:usuario_permissao_override", args=[alvo.pk]),
+                {"codigo": codigo, "estado": EstadoPermissaoUsuario.NEGAR},
+            )
+        self.assertFalse(self.comum.permissoes_overrides.exists())
+        self.assertTrue(usuario_tem_permissao_central(self.alvo, CodigoPermissao.AJUDA_EDITAR))
+        self.client.post(url_destino, {"codigo": CodigoPermissao.AJUDA_EDITAR, "estado": EstadoPermissaoUsuario.PERMITIR})
+        self.assertTrue(usuario_tem_permissao_central(self.comum, CodigoPermissao.AJUDA_EDITAR))
+        definir_override_permissao(self.comum, CodigoPermissao.PERMISSOES_GERENCIAR, EstadoPermissaoUsuario.PERMITIR)
+        self.client.post(url_destino, {"codigo": CodigoPermissao.AJUDA_EDITAR, "estado": EstadoPermissaoUsuario.NEGAR})
+        self.assertTrue(usuario_tem_permissao_central(self.comum, CodigoPermissao.AJUDA_EDITAR))
+        definir_override_permissao(self.alvo, CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL, EstadoPermissaoUsuario.PERMITIR)
+        self.assertEqual(self.client.post(url_destino, {"codigo": CodigoPermissao.AJUDA_EDITAR}).status_code, 403)
+
+    def test_lote_exige_preview_e_rejeita_mudancas_de_destino_e_selecao(self):
+        self.client.force_login(self.full)
+        codigo = CodigoPermissao.AJUDA_EDITAR
+        definir_override_permissao(self.alvo, codigo, EstadoPermissaoUsuario.PERMITIR)
+        url, dados, _preview = self._revisar_lote([self.comum], [codigo])
+        self.assertContains(self.client.post(url, dict(dados, preview_token="")), "preview valido")
+        self.assertContains(self.client.post(url, dict(dados, modo="exato")), "Gere um novo preview")
+        self.assertContains(self.client.post(url, dict(dados, codigos=[])), "Selecione ao menos uma permissao")
+        definir_override_permissao(self.comum, codigo, EstadoPermissaoUsuario.NEGAR)
+        self.assertContains(self.client.post(url, dados), "Gere um novo preview")
+        self.assertFalse(usuario_tem_permissao_central(self.comum, codigo))
+
+    @override_settings(PERMISSOES_CENTRAL_PILOT_USERS=["maria.silva"])
+    def test_lote_revalida_autoridade_delegada_apos_preview(self):
+        codigo = CodigoPermissao.AJUDA_EDITAR
+        for grant in (CodigoPermissao.ERP_ACESSAR, CodigoPermissao.PERMISSOES_GERENCIAR, codigo):
+            definir_override_permissao(self.alvo, grant, EstadoPermissaoUsuario.PERMITIR)
+        fonte = self.User.objects.create_user(username="fonte.delegada")
+        definir_override_permissao(fonte, codigo, EstadoPermissaoUsuario.PERMITIR)
+        self.client.force_login(self.alvo)
+        url, dados, preview = self._revisar_lote([self.comum], [codigo], fonte=fonte)
+        self.assertFalse(preview.erros)
+        definir_override_permissao(self.alvo, codigo, EstadoPermissaoUsuario.NEGAR)
+        self.assertContains(self.client.post(url, dados), "Gere um novo preview")
+        definir_override_permissao(self.alvo, CodigoPermissao.PERMISSOES_GERENCIAR, EstadoPermissaoUsuario.NEGAR)
+        self.assertEqual(self.client.post(url, dados).status_code, 403)
+        self.assertFalse(self.comum.permissoes_overrides.exists())
+
+    def test_lote_aplica_dependencias_juntas_em_multiplos_destinos_e_audita(self):
+        self.client.force_login(self.full)
+        outro = self.User.objects.create_user(username="outro.lote")
+        codigos = [CodigoPermissao.RELATORIOS_APROVAR, CodigoPermissao.FINANCEIRO_ACESSAR]
+        for codigo in codigos + [CodigoPermissao.AJUDA_EDITAR]:
+            definir_override_permissao(self.alvo, codigo, EstadoPermissaoUsuario.PERMITIR)
+        url, dados, preview = self._revisar_lote([self.comum, outro], codigos)
+        self.assertFalse(preview.erros)
+        self.assertEqual(preview.criados, 4)
+        self.assertEqual(self.client.post(url, dados).status_code, 302)
+        for destino in (self.comum, outro):
+            self.assertEqual(set(destino.permissoes_overrides.values_list("codigo", flat=True)), set(codigos))
+            self.assertEqual(HistoricoPermissaoUsuario.objects.filter(
+                usuario_afetado=destino, alterado_por=self.full, estado_anterior=EstadoHistoricoPermissao.HERDAR,
+                estado_novo=EstadoHistoricoPermissao.PERMITIR,
+            ).count(), 2)
+        self.assertContains(self.client.post(url, dados), "Gere um novo preview")
+        self.client.post(reverse("relatorios:usuario_permissao_override", args=[outro.pk]),
+                         {"codigo": CodigoPermissao.FINANCEIRO_ACESSAR, "estado": EstadoPermissaoUsuario.NEGAR})
+        self.assertTrue(usuario_tem_permissao_central(outro, CodigoPermissao.FINANCEIRO_ACESSAR))
+
+    def test_lote_reverte_overrides_e_historico_se_segunda_gravacao_falhar(self):
+        self.client.force_login(self.full)
+        outro = self.User.objects.create_user(username="outro.rollback")
+        codigo = CodigoPermissao.AJUDA_EDITAR
+        definir_override_permissao(self.alvo, codigo, EstadoPermissaoUsuario.PERMITIR)
+        url, dados, _preview = self._revisar_lote([self.comum, outro], [codigo])
+
+        criar_historico = HistoricoPermissaoUsuario.objects.create
+
+        def criar_ou_falhar(**kwargs):
+            if kwargs["usuario_afetado"] == outro:
+                raise RuntimeError("Falha simulada na segunda gravacao")
+            return criar_historico(**kwargs)
+
+        with patch.object(HistoricoPermissaoUsuario.objects, "create", side_effect=criar_ou_falhar):
+            with self.assertRaisesMessage(RuntimeError, "Falha simulada"):
+                self.client.post(url, dados)
+        self.assertFalse(PermissaoUsuarioOverride.objects.filter(usuario__in=[self.comum, outro]).exists())
+        self.assertFalse(HistoricoPermissaoUsuario.objects.filter(usuario_afetado__in=[self.comum, outro]).exists())
+
+    def test_preview_cutover_identifica_motor_e_nao_inventa_decisao_por_objeto(self):
+        definir_override_permissao(self.alvo, CodigoPermissao.DASHBOARD_GLOBAL, EstadoPermissaoUsuario.PERMITIR)
+        definir_override_permissao(self.alvo, CodigoPermissao.FINANCEIRO_ALTERAR_VALORES, EstadoPermissaoUsuario.PERMITIR)
+        saida = StringIO()
+        call_command("permissoes_preview_cutover", stdout=saida)
+        linhas = saida.getvalue().splitlines()
+        usuario = next(linha for linha in linhas if linha.startswith("usuario=maria.silva "))
+        self.assertIn("motor_aplicado=legado", usuario)
+        self.assertIn("dashboard.global", usuario)
+        self.assertNotIn("financeiro.alterar_valores", usuario)
+        nao_avaliadas = next(linha for linha in linhas if linha.startswith("Nao avaliadas"))
+        self.assertIn("financeiro.alterar_valores", nao_avaliadas)
 
 
 class HospedagemPeriodoTests(TestCase):
@@ -3322,6 +4262,10 @@ class ManutencaoPoliticasViewsTests(TestCase):
             username="usuario.comum",
             password="senha",
         )
+        for usuario in (self.admin, self.comum):
+            _marcar_cadastro_usuario_completo(usuario)
+        grupo_tecnico, _ = Group.objects.get_or_create(name=GRUPO_TECNICO)
+        self.comum.groups.add(grupo_tecnico)
 
     def criar_politica(
         self,
@@ -5450,7 +6394,8 @@ class RelatorioTecnicoFlowTests(TestCase):
         self.client.force_login(self.usuario_financeiro)
         relatorio = self.criar_relatorio("RT-2026-005")
         relatorio.status = StatusRelatorio.CONFERENCIA
-        relatorio.save(update_fields=["status"])
+        relatorio.tecnico_reembolso = self.tecnico
+        relatorio.save(update_fields=["status", "tecnico_reembolso"])
         despesa = ItemDespesa.objects.create(
             relatorio=relatorio,
             ordem=0,
@@ -5484,12 +6429,13 @@ class RelatorioTecnicoFlowTests(TestCase):
         self.assertRedirects(
             response,
             reverse("relatorios:relatorio_detail", kwargs={"pk": relatorio.pk}),
+            fetch_redirect_response=False,
         )
         despesa.refresh_from_db()
         trecho.refresh_from_db()
         relatorio.refresh_from_db()
         self.assertEqual(despesa.valor_aprovado, Decimal("45.50"))
-        self.assertEqual(trecho.valor_km_aprovado, Decimal("2.50"))
+        self.assertIsNone(trecho.valor_km_aprovado)
         self.assertEqual(relatorio.status, StatusRelatorio.APROVADO)
         self.assertIsNotNone(relatorio.aprovado_em)
         self.assertEqual(relatorio.aprovado_por, self.usuario_financeiro)
@@ -5833,11 +6779,15 @@ class RelatorioTecnicoFlowTests(TestCase):
         usuario_comum = get_user_model().objects.create_user(
             username="tecnico",
             password="senha-teste",
+            email=self.tecnico.email,
         )
+        _marcar_cadastro_usuario_completo(usuario_comum)
+        usuario_comum.groups.add(self.grupo_tecnico)
         self.client.force_login(usuario_comum)
         relatorio = self.criar_relatorio("RT-2026-006")
         relatorio.status = StatusRelatorio.CONFERENCIA
-        relatorio.save(update_fields=["status"])
+        relatorio.criado_por = usuario_comum
+        relatorio.save(update_fields=["status", "criado_por"])
         despesa = ItemDespesa.objects.create(
             relatorio=relatorio,
             ordem=0,
@@ -6013,7 +6963,12 @@ class RelatorioTecnicoFlowTests(TestCase):
         usuario_tecnico = get_user_model().objects.create_user(
             username="tecnico-ajuste",
             password="senha-teste",
+            email=self.tecnico.email,
         )
+        _marcar_cadastro_usuario_completo(usuario_tecnico)
+        usuario_tecnico.groups.add(self.grupo_tecnico)
+        relatorio.criado_por = usuario_tecnico
+        relatorio.save(update_fields=["criado_por"])
         self.client.force_login(usuario_tecnico)
         response_get = self.client.get(
             reverse("relatorios:relatorio_update", kwargs={"pk": relatorio.pk})
@@ -6037,6 +6992,7 @@ class RelatorioTecnicoFlowTests(TestCase):
         self.assertRedirects(
             response,
             reverse("relatorios:relatorio_detail", kwargs={"pk": relatorio.pk}),
+            fetch_redirect_response=False,
         )
         relatorio.refresh_from_db()
         self.assertEqual(relatorio.status, StatusRelatorio.REJEITADO)
@@ -6057,6 +7013,7 @@ class RelatorioTecnicoFlowTests(TestCase):
         self.assertRedirects(
             response_get,
             reverse("relatorios:relatorio_detail", kwargs={"pk": relatorio.pk}),
+            fetch_redirect_response=False,
         )
 
     def test_detalhe_exibe_historico_do_relatorio(self):
@@ -6572,11 +7529,15 @@ class RelatorioTecnicoFlowTests(TestCase):
         usuario_comum = get_user_model().objects.create_user(
             username="tecnico-item",
             password="senha-teste",
+            email=self.tecnico.email,
         )
+        _marcar_cadastro_usuario_completo(usuario_comum)
+        usuario_comum.groups.add(self.grupo_tecnico)
         self.client.force_login(usuario_comum)
         relatorio = self.criar_relatorio("RT-2026-022")
         relatorio.status = StatusRelatorio.CONFERENCIA
-        relatorio.save(update_fields=["status"])
+        relatorio.criado_por = usuario_comum
+        relatorio.save(update_fields=["status", "criado_por"])
         despesa = ItemDespesa.objects.create(
             relatorio=relatorio,
             ordem=0,
@@ -6818,7 +7779,7 @@ class EmailServiceTests(TestCase):
             email="financeiro.pessoal@controlsul.com.br",
             password="x",
         )
-        grupo = Group.objects.get(name="Financeiro")
+        grupo, _ = Group.objects.get_or_create(name=GRUPO_FINANCEIRO)
         usuario.groups.add(grupo)
 
         from relatorios.services.email_service import get_financeiro_recipients
@@ -6881,7 +7842,7 @@ class IdentidadeAdPreparacaoTests(TestCase):
             password="senha-local",
             email="antigo@empresa.local",
         )
-        grupo_antigo = Group.objects.get(name="Tecnico")
+        grupo_antigo, _ = Group.objects.get_or_create(name="Tecnico")
         grupo_preservado = Group.objects.create(name="Grupo externo preservado")
         usuario.groups.add(grupo_antigo, grupo_preservado)
 
@@ -7037,7 +7998,7 @@ class IdentidadeAdUtilitariosTests(SimpleTestCase):
 
 class CompletarCadastroUsuarioTests(TestCase):
     def setUp(self):
-        self.grupo_tecnico = Group.objects.get(name="Tecnico")
+        self.grupo_tecnico, _ = Group.objects.get_or_create(name="Tecnico")
 
     def criar_usuario(self, completo=False):
         usuario = get_user_model().objects.create_user(
@@ -7094,3 +8055,729 @@ class CompletarCadastroUsuarioTests(TestCase):
         self.assertEqual(usuario.last_name, "Oliveira")
         self.assertEqual(usuario.email, "gabriel.oliveira@example.com")
         self.assertIsNotNone(usuario.perfil_usuario.cadastro_confirmado_em)
+
+
+@override_settings(
+    PERMISSOES_CENTRAL_ENABLED=False,
+    PERMISSOES_CENTRAL_PILOT_USERS=[],
+    ERP_FULL_ACCESS_USERS=["CONTROL\\full.relatorios"],
+    EXTRA_ADMIN_USERS=[],
+    LDAP_AUTH_ENABLED=False,
+)
+class PermissoesEtapa02RelatoriosPilotTests(_RelatorioVisibilidadeMixin, TestCase):
+    def setUp(self):
+        self.User = get_user_model()
+        self.piloto = self.User.objects.create_user(username="piloto.relatorios")
+        self.legacy = self.User.objects.create_user(username="legado.relatorios")
+        self.outro = self.User.objects.create_user(username="outro.relatorios")
+        self.full = self.User.objects.create_user(username="CONTROL\\full.relatorios")
+        for usuario in (self.piloto, self.legacy, self.outro, self.full):
+            _marcar_cadastro_usuario_completo(usuario)
+        self.legacy.groups.add(Group.objects.create(name=GRUPO_TECNICO))
+        self.cliente = Cliente.objects.create(
+            nome="Cliente Permissoes Etapa 02", cidade="Cascavel", uf="PR"
+        )
+        self.tecnico = Tecnico.objects.create(
+            nome="Tecnico Permissoes Etapa 02", email="tecnico.etapa02@example.com"
+        )
+        self.relatorio_proprio = self.criar_relatorio_visibilidade(
+            99801, self.piloto
+        )
+        self.relatorio_alheio = self.criar_relatorio_visibilidade(
+            99802, self.outro
+        )
+        self.relatorio_ajuste = self.criar_relatorio_visibilidade(
+            99803, self.outro, status=StatusRelatorio.AJUSTE
+        )
+        self.relatorio_aprovado = self.criar_relatorio_visibilidade(
+            99804, self.piloto, status=StatusRelatorio.APROVADO
+        )
+
+    def _permitir(self, usuario, codigo):
+        definir_override_permissao(
+            usuario,
+            codigo,
+            EstadoPermissaoUsuario.PERMITIR,
+            alterado_por=self.full,
+        )
+
+    def _negar(self, usuario, codigo):
+        definir_override_permissao(
+            usuario,
+            codigo,
+            EstadoPermissaoUsuario.NEGAR,
+            alterado_por=self.full,
+        )
+
+    def _ativar_piloto(self, usuario=None):
+        usuario = usuario or self.piloto
+        return override_settings(PERMISSOES_CENTRAL_PILOT_USERS=[usuario.username])
+
+    def test_criar_e_autosave_exigem_capacidade_para_piloto_nao_para_legado(self):
+        self.client.force_login(self.legacy)
+        with override_settings(PERMISSOES_CENTRAL_PILOT_USERS=[]):
+            self.assertEqual(
+                self.client.get(reverse("relatorios:relatorio_create")).status_code,
+                200,
+            )
+            self.assertEqual(
+                self.client.post(reverse("relatorios:relatorio_autosave"), {}).status_code,
+                200,
+            )
+
+        self._permitir(self.piloto, CodigoPermissao.ERP_ACESSAR)
+        self.client.force_login(self.piloto)
+        with self._ativar_piloto():
+            self.assertEqual(
+                self.client.get(reverse("relatorios:relatorio_create")).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(reverse("relatorios:relatorio_autosave"), {}).status_code,
+                403,
+            )
+            self.assertFalse(RelatorioAutoSave.objects.filter(usuario=self.piloto).exists())
+
+            self._permitir(self.piloto, CodigoPermissao.RELATORIOS_CRIAR)
+            self.assertEqual(
+                self.client.get(reverse("relatorios:relatorio_create")).status_code,
+                200,
+            )
+            resposta_form_post = self.client.post(
+                reverse("relatorios:relatorio_create"), {}
+            )
+            self.assertNotEqual(resposta_form_post.status_code, 403)
+            dados_criacao = {
+                "numero": "RT-PILOTO-ETAPA02",
+                "cliente": str(self.cliente.pk),
+                "tecnico_responsavel": str(self.tecnico.pk),
+                "cidade_atendimento": "Cascavel",
+                "uf_atendimento": "PR",
+                "tipo_localidade": "interior",
+                "data_inicio": "2026-05-01",
+                "data_fim": "2026-05-02",
+                "motivo": "Teste de autorizacao de criacao",
+                "centro_custo": "Operacional",
+                "valor_adiantamento": "0.00",
+                "observacoes": "",
+                "acao": "rascunho",
+                "tipo_relatorio": "operacional",
+                "tipo_reembolso": "reembolsavel",
+                "clientes_relatorio": str(self.cliente.pk),
+                "tecnico_reembolso": str(self.tecnico.pk),
+                "tecnicos_equipe": [],
+                "cidades-TOTAL_FORMS": "0",
+                "cidades-INITIAL_FORMS": "0",
+                "despesas-TOTAL_FORMS": "1",
+                "despesas-INITIAL_FORMS": "0",
+                "despesas-0-id": "",
+                "despesas-0-ordem": "0",
+                "despesas-0-data": "2026-05-01",
+                "despesas-0-tipo": "alimentacao",
+                "despesas-0-descricao": "Almoco de teste",
+                "despesas-0-valor": "35.00",
+                "despesas-0-quem_pagou": "tecnico",
+                "despesas-0-clientes": str(self.cliente.pk),
+                "trechos-TOTAL_FORMS": "0",
+                "trechos-INITIAL_FORMS": "0",
+            }
+            resposta_criacao_valida = self.client.post(
+                reverse("relatorios:relatorio_create"), dados_criacao
+            )
+            self.assertEqual(resposta_criacao_valida.status_code, 302)
+            self.assertTrue(
+                RelatorioTecnico.objects.filter(criado_por=self.piloto).exclude(
+                    pk=self.relatorio_proprio.pk
+                ).exists()
+            )
+            self.assertEqual(
+                self.client.post(reverse("relatorios:relatorio_autosave"), {}).status_code,
+                200,
+            )
+            self.assertTrue(RelatorioAutoSave.objects.filter(usuario=self.piloto).exists())
+
+    def test_visibilidade_edicao_envio_e_anexos_sao_consistentes_por_objeto(self):
+        self._permitir(self.piloto, CodigoPermissao.ERP_ACESSAR)
+        self.client.force_login(self.piloto)
+        with tempfile.TemporaryDirectory() as media_root:
+            with override_settings(MEDIA_ROOT=media_root):
+                anexo = AnexoRelatorio.objects.create(
+                    relatorio=self.relatorio_alheio,
+                    arquivo=SimpleUploadedFile("comprovante.txt", b"conteudo"),
+                    nome_original="comprovante.txt",
+                    tipo_mime="text/plain",
+                    tamanho_bytes=8,
+                    enviado_por=self.outro,
+                )
+                despesa = ItemDespesa.objects.create(
+                    relatorio=self.relatorio_alheio,
+                    data=date(2026, 5, 1),
+                    tipo=TipoDespesa.ALIMENTACAO,
+                    descricao="Comprovante legado",
+                    valor=Decimal("12.00"),
+                    quem_pagou=QuemPagou.TECNICO,
+                    comprovante=SimpleUploadedFile("recibo.txt", b"recibo"),
+                )
+                with self._ativar_piloto():
+                    self.assertEqual(
+                        self.client.get(
+                            reverse("relatorios:relatorio_detail", args=[self.relatorio_proprio.pk])
+                        ).status_code,
+                        200,
+                    )
+                    self.assertEqual(
+                        self.client.get(
+                            reverse("relatorios:relatorio_detail", args=[self.relatorio_alheio.pk])
+                        ).status_code,
+                        404,
+                    )
+                    self.assertTrue(usuario_pode_editar_relatorio(self.piloto, self.relatorio_proprio))
+                    self.assertTrue(usuario_pode_enviar_relatorio(self.piloto, self.relatorio_proprio))
+                    self.assertFalse(usuario_pode_editar_relatorio(self.piloto, self.relatorio_alheio))
+                    self.assertFalse(usuario_pode_enviar_relatorio(self.piloto, self.relatorio_alheio))
+                    self.assertEqual(
+                        self.client.get(reverse("relatorios:anexo_preview", args=[anexo.pk])).status_code,
+                        403,
+                    )
+                    self.assertEqual(
+                        self.client.get(
+                            reverse("relatorios:despesa_comprovante_preview", args=[despesa.pk])
+                        ).status_code,
+                        403,
+                    )
+
+                    self._permitir(self.piloto, CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS)
+                    self.assertTrue(
+                        usuario_pode_visualizar_relatorio(self.piloto, self.relatorio_alheio)
+                    )
+                    self.assertEqual(
+                        self.client.get(
+                            reverse("relatorios:relatorio_detail", args=[self.relatorio_alheio.pk])
+                        ).status_code,
+                        200,
+                    )
+                    self.assertEqual(
+                        self.client.get(reverse("relatorios:anexo_preview", args=[anexo.pk])).status_code,
+                        200,
+                    )
+                    self.assertEqual(
+                        self.client.get(
+                            reverse("relatorios:despesa_comprovante_preview", args=[despesa.pk])
+                        ).status_code,
+                        200,
+                    )
+                    self.assertEqual(
+                        self.client.get(
+                            reverse("relatorios:relatorio_update", args=[self.relatorio_alheio.pk])
+                        ).status_code,
+                        302,
+                    )
+                    resposta_envio_sem_editar_alheios = self.client.post(
+                        reverse(
+                            "relatorios:relatorio_status",
+                            args=[self.relatorio_alheio.pk, StatusRelatorio.CONFERENCIA],
+                        )
+                    )
+                    self.assertEqual(resposta_envio_sem_editar_alheios.status_code, 302)
+                    self.relatorio_alheio.refresh_from_db()
+                    self.assertEqual(self.relatorio_alheio.status, StatusRelatorio.RASCUNHO)
+                    self._permitir(self.piloto, CodigoPermissao.RELATORIOS_EDITAR_ALHEIOS)
+                    self.assertTrue(usuario_pode_editar_relatorio(self.piloto, self.relatorio_alheio))
+                    self.assertTrue(usuario_pode_enviar_relatorio(self.piloto, self.relatorio_alheio))
+                    self.assertEqual(
+                        self.client.get(
+                            reverse("relatorios:relatorio_update", args=[self.relatorio_alheio.pk])
+                        ).status_code,
+                        200,
+                    )
+
+                    resposta_envio = self.client.post(
+                        reverse(
+                            "relatorios:relatorio_status",
+                            args=[self.relatorio_alheio.pk, StatusRelatorio.CONFERENCIA],
+                        )
+                    )
+                    self.assertEqual(resposta_envio.status_code, 302)
+                    self.relatorio_alheio.refresh_from_db()
+                    self.assertEqual(self.relatorio_alheio.status, StatusRelatorio.RASCUNHO)
+
+    def test_duplicar_excluir_e_pdf_cliente_exigem_capacidade_e_status(self):
+        self._permitir(self.piloto, CodigoPermissao.ERP_ACESSAR)
+        self.client.force_login(self.piloto)
+        with self._ativar_piloto():
+            self.assertFalse(usuario_pode_duplicar_relatorio(self.piloto, self.relatorio_proprio))
+            self.assertFalse(usuario_pode_excluir_rascunho(self.piloto, self.relatorio_proprio))
+            self.assertFalse(usuario_pode_duplicar_relatorio(self.piloto, self.relatorio_ajuste))
+            self.assertFalse(usuario_pode_gerar_pdf_cliente(self.piloto, self.relatorio_aprovado))
+
+            lista = self.client.get(reverse("relatorios:relatorio_list"))
+            self.assertEqual(lista.status_code, 200)
+            self.assertNotContains(lista, reverse("relatorios:relatorio_duplicate", args=[self.relatorio_proprio.pk]))
+            self.assertNotContains(lista, reverse("relatorios:relatorio_excluir_rascunho", args=[self.relatorio_proprio.pk]))
+            self.assertEqual(
+                self.client.post(
+                    reverse("relatorios:relatorio_duplicate", args=[self.relatorio_proprio.pk])
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.get(reverse("relatorios:relatorio_clientes_pdf", args=[self.relatorio_aprovado.pk])).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.get(
+                    reverse(
+                        "relatorios:relatorio_cliente_pdf",
+                        args=[self.relatorio_aprovado.pk, self.cliente.pk],
+                    )
+                ).status_code,
+                403,
+            )
+            consulta = self.client.get(
+                reverse("relatorios:relatorio_consulta", args=[self.relatorio_aprovado.pk])
+            )
+            self.assertNotContains(
+                consulta,
+                reverse("relatorios:relatorio_clientes_pdf", args=[self.relatorio_aprovado.pk]),
+            )
+
+            self._permitir(self.piloto, CodigoPermissao.RELATORIOS_DUPLICAR)
+            self._permitir(self.piloto, CodigoPermissao.RELATORIOS_EXCLUIR_RASCUNHO)
+            self._permitir(self.piloto, CodigoPermissao.RELATORIOS_PDF_CLIENTE)
+            self.assertTrue(usuario_pode_duplicar_relatorio(self.piloto, self.relatorio_proprio))
+            self.assertTrue(usuario_pode_excluir_rascunho(self.piloto, self.relatorio_proprio))
+            self.assertFalse(usuario_pode_excluir_rascunho(self.piloto, self.relatorio_aprovado))
+            self.assertTrue(usuario_pode_gerar_pdf_cliente(self.piloto, self.relatorio_aprovado))
+
+            self._negar(self.piloto, CodigoPermissao.RELATORIOS_DUPLICAR)
+            self._negar(self.piloto, CodigoPermissao.RELATORIOS_EXCLUIR_RASCUNHO)
+            self._negar(self.piloto, CodigoPermissao.RELATORIOS_PDF_CLIENTE)
+            self.assertFalse(usuario_pode_duplicar_relatorio(self.piloto, self.relatorio_proprio))
+            self.assertFalse(usuario_pode_excluir_rascunho(self.piloto, self.relatorio_proprio))
+            self.assertFalse(usuario_pode_gerar_pdf_cliente(self.piloto, self.relatorio_aprovado))
+            self._permitir(self.piloto, CodigoPermissao.RELATORIOS_DUPLICAR)
+            self._permitir(self.piloto, CodigoPermissao.RELATORIOS_EXCLUIR_RASCUNHO)
+            self._permitir(self.piloto, CodigoPermissao.RELATORIOS_PDF_CLIENTE)
+
+            with patch(
+                "relatorios.views.gerar_zip_pdfs_clientes",
+                return_value=(b"zip", [], []),
+            ), patch(
+                "relatorios.views.gerar_pdf_cliente",
+                return_value=(b"pdf", {"cliente": {"nome": self.cliente.nome}}),
+            ):
+                pdf_individual = self.client.get(
+                    reverse(
+                        "relatorios:relatorio_cliente_pdf",
+                        args=[self.relatorio_aprovado.pk, self.cliente.pk],
+                    )
+                )
+                pdf = self.client.get(
+                    reverse("relatorios:relatorio_clientes_pdf", args=[self.relatorio_aprovado.pk])
+                )
+            self.assertEqual(pdf_individual.status_code, 200)
+            self.assertEqual(pdf.status_code, 200)
+            consulta = self.client.get(
+                reverse("relatorios:relatorio_consulta", args=[self.relatorio_aprovado.pk])
+            )
+            self.assertContains(
+                consulta,
+                reverse("relatorios:relatorio_clientes_pdf", args=[self.relatorio_aprovado.pk]),
+            )
+
+            duplicada = self.client.post(
+                reverse("relatorios:relatorio_duplicate", args=[self.relatorio_proprio.pk])
+            )
+            self.assertEqual(duplicada.status_code, 302)
+            self.assertEqual(RelatorioTecnico.objects.filter(criado_por=self.piloto).count(), 3)
+
+            excluida = self.client.post(
+                reverse("relatorios:relatorio_excluir_rascunho", args=[self.relatorio_proprio.pk])
+            )
+            self.assertEqual(excluida.status_code, 302)
+            self.assertFalse(RelatorioTecnico.objects.filter(pk=self.relatorio_proprio.pk).exists())
+
+    def test_negacao_explicita_ro_e_full_protegido_respeitam_status(self):
+        self._permitir(self.piloto, CodigoPermissao.ERP_ACESSAR)
+        self.client.force_login(self.piloto)
+        with self._ativar_piloto():
+            self._negar(self.piloto, CodigoPermissao.RELATORIOS_VISUALIZAR)
+            self.assertFalse(
+                usuario_pode_visualizar_relatorio(self.piloto, self.relatorio_proprio)
+            )
+            self.assertFalse(
+                queryset_relatorios_visiveis(
+                    self.piloto, RelatorioTecnico.objects.all()
+                ).exists()
+            )
+            self.assertEqual(
+                self.client.get(reverse("relatorios:relatorio_detail", args=[self.relatorio_proprio.pk])).status_code,
+                404,
+            )
+            self._permitir(self.piloto, CodigoPermissao.RELATORIOS_VISUALIZAR)
+            self.assertEqual(
+                self.client.get(reverse("relatorios:relatorio_detail", args=[self.relatorio_proprio.pk])).status_code,
+                200,
+            )
+
+            self._negar(self.piloto, CodigoPermissao.RELATORIOS_EDITAR)
+            self.assertFalse(usuario_pode_editar_relatorio(self.piloto, self.relatorio_proprio))
+            self._permitir(self.piloto, CodigoPermissao.RELATORIOS_EDITAR)
+            self.assertTrue(usuario_pode_editar_relatorio(self.piloto, self.relatorio_proprio))
+            self._negar(self.piloto, CodigoPermissao.RELATORIOS_ENVIAR)
+            self.assertFalse(usuario_pode_enviar_relatorio(self.piloto, self.relatorio_proprio))
+            self._permitir(self.piloto, CodigoPermissao.RELATORIOS_ENVIAR)
+            self.assertTrue(usuario_pode_enviar_relatorio(self.piloto, self.relatorio_proprio))
+
+            self._permitir(self.piloto, CodigoPermissao.RELATORIOS_CRIAR)
+            self._permitir(self.piloto, CodigoPermissao.RELATORIOS_DUPLICAR)
+            self._permitir(self.piloto, CodigoPermissao.RELATORIOS_EXCLUIR_RASCUNHO)
+            self._permitir(self.piloto, CodigoPermissao.RELATORIOS_PDF_CLIENTE)
+            self.assertTrue(usuario_pode_criar_relatorio(self.piloto))
+            self._negar(self.piloto, CodigoPermissao.RELATORIOS_CRIAR)
+            self.assertFalse(usuario_pode_criar_relatorio(self.piloto))
+
+            definir_override_permissao(
+                self.piloto,
+                CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL,
+                EstadoPermissaoUsuario.PERMITIR,
+                alterado_por=self.full,
+            )
+            self.assertFalse(usuario_pode_criar_relatorio(self.piloto))
+            self.assertFalse(usuario_pode_duplicar_relatorio(self.piloto, self.relatorio_proprio))
+            self.assertFalse(usuario_pode_excluir_rascunho(self.piloto, self.relatorio_proprio))
+            self.assertTrue(usuario_pode_gerar_pdf_cliente(self.piloto, self.relatorio_aprovado))
+
+        with override_settings(PERMISSOES_CENTRAL_ENABLED=True):
+            self.assertTrue(motor_central_ativo_para(self.full))
+            self.assertTrue(usuario_pode_criar_relatorio(self.full))
+            self.assertTrue(usuario_pode_duplicar_relatorio(self.full, self.relatorio_proprio))
+            self.assertTrue(usuario_pode_excluir_rascunho(self.full, self.relatorio_proprio))
+            self.assertTrue(usuario_pode_gerar_pdf_cliente(self.full, self.relatorio_aprovado))
+            self.assertFalse(usuario_pode_duplicar_relatorio(self.full, self.relatorio_ajuste))
+            self.assertFalse(usuario_pode_excluir_rascunho(self.full, self.relatorio_aprovado))
+            self.assertFalse(usuario_pode_gerar_pdf_cliente(self.full, self.relatorio_proprio))
+
+
+@override_settings(
+    PERMISSOES_CENTRAL_ENABLED=False,
+    PERMISSOES_CENTRAL_PILOT_USERS=["piloto.etapa05"],
+    ERP_FULL_ACCESS_USERS=["full.etapa05"],
+    EXTRA_ADMIN_USERS=[],
+    LDAP_AUTH_ENABLED=False,
+)
+class PermissoesEtapa05DashboardManutencaoAjudaHistoricosTests(_RelatorioVisibilidadeMixin, TestCase):
+    def setUp(self):
+        self.User = get_user_model()
+        self.piloto = self.User.objects.create_user(
+            username="piloto.etapa05",
+            first_name="Piloto",
+            last_name="Etapa Cinco",
+            email="piloto.etapa05@example.com",
+        )
+        self.outro = self.User.objects.create_user(username="outro.etapa05")
+        self.full = self.User.objects.create_user(username="full.etapa05")
+        self.legado_admin = self.User.objects.create_user(username="admin.legado.etapa05")
+        for user in (self.piloto, self.outro, self.full, self.legado_admin):
+            _marcar_cadastro_usuario_completo(user)
+        self.admin_group = Group.objects.create(name=GRUPO_ADMIN_ERP)
+        self.legado_admin.groups.add(self.admin_group)
+        self.cliente = Cliente.objects.create(nome="Cliente etapa 05", cidade="Cascavel", uf="PR")
+        self.tecnico_piloto = Tecnico.objects.create(
+            nome="Tecnico Piloto Etapa 05",
+            email="tecnico.piloto.etapa05@example.com",
+            ad_username="piloto.etapa05",
+        )
+        self.tecnico_sem_identidade = Tecnico.objects.create(
+            nome="Tecnico sem identidade confiavel",
+            email="tecnico.sem.identidade.etapa05@example.com",
+        )
+        self.tecnico = Tecnico.objects.create(
+            nome="Tecnico de relatório etapa 05",
+            email="tecnico.relatorio.etapa05@example.com",
+        )
+        self.relatorio_proprio = self.criar_relatorio_visibilidade(99501, self.piloto)
+        self.relatorio_alheio = self.criar_relatorio_visibilidade(99502, self.outro)
+        self.historico_proprio = RelatorioLegado.objects.create(
+            numero_original_legado="LEG-ETAPA05-1",
+            tecnico_nome=self.tecnico_piloto.nome,
+            tecnico_nome_normalizado="tecnico piloto etapa 05",
+            tecnico_vinculado=self.tecnico_piloto,
+            cliente_nome=self.cliente.nome,
+            cliente_vinculado=self.cliente,
+            data_inicio=date(2026, 4, 10),
+            total_geral=Decimal("321.00"),
+        )
+        self.historico_sem_vinculo = RelatorioLegado.objects.create(
+            numero_original_legado="LEG-ETAPA05-2",
+            tecnico_nome="Piloto Etapa Cinco",
+            tecnico_nome_normalizado="piloto etapa cinco",
+            importado_por=self.piloto,
+            cliente_nome="Cliente não vinculado",
+            data_inicio=date(2026, 4, 11),
+            total_geral=Decimal("999.00"),
+        )
+        self.categoria_ajuda = CategoriaAjuda.objects.create(
+            titulo="Ajuda etapa 05",
+            slug="ajuda-etapa-05",
+        )
+        self.artigo_ajuda = ArtigoAjuda.objects.create(
+            categoria=self.categoria_ajuda,
+            titulo="Artigo de leitura",
+            slug="artigo-leitura-etapa-05",
+            conteudo="Conteudo para leitores comuns.",
+        )
+        definir_override_permissao(
+            self.piloto,
+            CodigoPermissao.ERP_ACESSAR,
+            EstadoPermissaoUsuario.PERMITIR,
+            alterado_por=self.full,
+        )
+
+    def _permitir(self, user, codigo):
+        definir_override_permissao(
+            user,
+            codigo,
+            EstadoPermissaoUsuario.PERMITIR,
+            alterado_por=self.full,
+        )
+
+    def _negar(self, user, codigo):
+        definir_override_permissao(
+            user,
+            codigo,
+            EstadoPermissaoUsuario.NEGAR,
+            alterado_por=self.full,
+        )
+
+    def test_dashboard_global_muda_escopo_sem_vazar_relatorios_ou_conceder_financeiro(self):
+        self._permitir(self.piloto, CodigoPermissao.DASHBOARD_GLOBAL)
+        self.client.force_login(self.piloto)
+
+        resposta = self.client.get(reverse("relatorios:dashboard_dados"))
+        self.assertEqual(resposta.status_code, 200)
+        dados = resposta.json()
+        self.assertEqual(dados["escopo"], "global")
+        self.assertEqual(dados["kpis"]["total_relatorios"], 1)
+        self.assertEqual(dados["kpis"]["total_relatorios_historicos"], 1)
+        self.assertFalse(dados["financeiro_disponivel"])
+        self.assertNotIn("total_solicitado", dados["kpis"])
+        self.assertNotIn("total_aprovado", dados["kpis"])
+        self.assertEqual(dados["charts"]["evolucao_financeira"], {"labels": [], "series": []})
+        self.assertEqual(dados["charts"]["gastos_por_cliente"], {"labels": [], "series": []})
+        self.assertFalse(
+            usuario_tem_permissao_central(self.piloto, CodigoPermissao.FINANCEIRO_ACESSAR)
+        )
+        self.assertNotIn("outro.etapa05", str(dados))
+        pagina = self.client.get(reverse("relatorios:dashboard"))
+        self.assertNotContains(pagina, "Total solicitado")
+        self.assertNotRegex(
+            pagina.content.decode(),
+            rf'(?s)<a[^>]*href="{re.escape(reverse("relatorios:relatorio_create"))}"[^>]*>.*?Novo relatório',
+        )
+
+        self._permitir(self.piloto, CodigoPermissao.FINANCEIRO_ACESSAR)
+        dados_financeiros = self.client.get(reverse("relatorios:dashboard_dados")).json()
+        self.assertTrue(dados_financeiros["financeiro_disponivel"])
+        self.assertIn("total_solicitado", dados_financeiros["kpis"])
+
+    def test_dashboard_global_respeita_negacao_e_escopo_individual(self):
+        self._permitir(self.piloto, CodigoPermissao.DASHBOARD_GLOBAL)
+        self._negar(self.piloto, CodigoPermissao.DASHBOARD_GLOBAL)
+        self.client.force_login(self.piloto)
+
+        resposta = self.client.get(reverse("relatorios:dashboard_dados"))
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.json()["escopo"], "individual")
+        self.assertFalse(usuario_pode_ver_dashboard_global(self.piloto))
+
+    def test_legacy_requer_vinculo_tecnico_e_username_unicos_ou_universal(self):
+        self._permitir(self.piloto, CodigoPermissao.RELATORIOS_VISUALIZAR)
+        visiveis = queryset_relatorios_legados_visiveis(
+            self.piloto,
+            RelatorioLegado.objects.all(),
+        )
+        self.assertEqual(list(visiveis.values_list("pk", flat=True)), [self.historico_proprio.pk])
+        self.client.force_login(self.piloto)
+        self.assertEqual(
+            self.client.get(
+                reverse("relatorios:relatorio_legado_detail", args=[self.historico_proprio.pk])
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("relatorios:relatorio_legado_detail", args=[self.historico_sem_vinculo.pk])
+            ).status_code,
+            404,
+        )
+
+        self._permitir(self.piloto, CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS)
+        self.assertEqual(
+            queryset_relatorios_legados_visiveis(
+                self.piloto,
+                RelatorioLegado.objects.all(),
+            ).count(),
+            2,
+        )
+        self._negar(self.piloto, CodigoPermissao.RELATORIOS_VISUALIZAR)
+        self.assertFalse(
+            queryset_relatorios_legados_visiveis(
+                self.piloto,
+                RelatorioLegado.objects.all(),
+            ).exists()
+        )
+
+    def test_link_tecnico_ambiguo_falha_fechado(self):
+        self._permitir(self.piloto, CodigoPermissao.RELATORIOS_VISUALIZAR)
+        Tecnico.objects.create(
+            nome="Duplicata de identidade AD",
+            email="duplicata.etapa05@example.com",
+            ad_username="PILOTO.ETAPA05",
+        )
+        self.assertFalse(
+            queryset_relatorios_legados_visiveis(
+                self.piloto,
+                RelatorioLegado.objects.filter(pk=self.historico_proprio.pk),
+            ).exists()
+        )
+
+    def test_manutencao_exige_acesso_e_capacidade_separada_por_area(self):
+        self._permitir(self.piloto, CodigoPermissao.MANUTENCAO_ACESSAR)
+        self.client.force_login(self.piloto)
+        resposta_logs = self.client.get(reverse("relatorios:manutencao"))
+        self.assertEqual(resposta_logs.status_code, 200)
+        self.assertContains(resposta_logs, reverse("relatorios:manutencao") + "?aba=logs")
+        html_logs = resposta_logs.content.decode()
+        self.assertNotRegex(html_logs, r'(?s)<a[^>]*href="/manutencao/politicas/"[^>]*>.*?Politicas')
+        self.assertNotRegex(html_logs, r'(?s)<a[^>]*href="/manutencao/\?aba=emails"[^>]*>.*?E-mails')
+        self.assertEqual(self.client.get(reverse("relatorios:manutencao_politicas")).status_code, 403)
+        self.assertEqual(
+            self.client.get(reverse("relatorios:manutencao"), {"aba": "emails"}).status_code,
+            403,
+        )
+        resposta = self.client.post(
+            reverse("relatorios:manutencao_politica_criar"),
+            {"chave": "NAO_AUTORIZADA"},
+        )
+        self.assertEqual(resposta.status_code, 403)
+        self.assertFalse(PoliticaValor.objects.filter(chave="NAO_AUTORIZADA").exists())
+        with patch("relatorios.views.enviar_email_teste") as enviar_teste:
+            resposta_email = self.client.post(
+                reverse("relatorios:manutencao_email_teste"),
+                {"destinatario_teste": "alguem@example.com"},
+            )
+        self.assertEqual(resposta_email.status_code, 403)
+        enviar_teste.assert_not_called()
+
+        self._permitir(self.piloto, CodigoPermissao.MANUTENCAO_POLITICAS)
+        resposta_politicas = self.client.get(reverse("relatorios:manutencao_politicas"))
+        self.assertEqual(resposta_politicas.status_code, 200)
+        self.assertContains(resposta_politicas, reverse("relatorios:manutencao_politicas"))
+        self.assertNotRegex(
+            resposta_politicas.content.decode(),
+            r'(?s)<a[^>]*href="/manutencao/\?aba=emails"[^>]*>.*?E-mails',
+        )
+        self.assertEqual(
+            self.client.get(reverse("relatorios:manutencao"), {"aba": "emails"}).status_code,
+            403,
+        )
+
+        self._permitir(self.piloto, CodigoPermissao.MANUTENCAO_EMAILS)
+        resposta_emails = self.client.get(reverse("relatorios:manutencao"), {"aba": "emails"})
+        self.assertEqual(resposta_emails.status_code, 200)
+        self.assertContains(resposta_emails, reverse("relatorios:manutencao") + "?aba=emails")
+        self._negar(self.piloto, CodigoPermissao.MANUTENCAO_POLITICAS)
+        self.assertEqual(self.client.get(reverse("relatorios:manutencao_politicas")).status_code, 403)
+
+    def test_perfil_ro_consulta_manutencao_e_ajuda_mas_nao_muta(self):
+        self._permitir(self.piloto, CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL)
+        self.client.force_login(self.piloto)
+        self.assertEqual(self.client.get(reverse("relatorios:manutencao")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("relatorios:manutencao_politicas")).status_code, 403)
+        self.assertEqual(
+            self.client.post(reverse("relatorios:manutencao_email_teste"), {}).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("relatorios:ajuda_artigo", args=[self.artigo_ajuda.slug])
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse("relatorios:ajuda_artigo_excluir", args=[self.artigo_ajuda.slug])
+            ).status_code,
+            403,
+        )
+
+    def test_ajuda_aberta_para_leitura_e_mutacao_exige_capacidade_especifica(self):
+        self.client.force_login(self.piloto)
+        artigo_url = reverse("relatorios:ajuda_artigo", args=[self.artigo_ajuda.slug])
+        editar_url = reverse("relatorios:ajuda_artigo_editar", args=[self.artigo_ajuda.slug])
+        self.assertEqual(self.client.get(artigo_url).status_code, 200)
+        self.assertEqual(self.client.get(editar_url).status_code, 403)
+        self.assertEqual(self.client.get(reverse("relatorios:ajuda_artigo_criar", args=[self.categoria_ajuda.slug])).status_code, 403)
+        self.assertEqual(
+            self.client.post(reverse("relatorios:ajuda_artigo_excluir", args=[self.artigo_ajuda.slug])).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(reverse("relatorios:ajuda_imagem_upload"), {}).status_code,
+            403,
+        )
+        self.artigo_ajuda.refresh_from_db()
+        self.assertTrue(self.artigo_ajuda.ativo)
+
+        self._permitir(self.piloto, CodigoPermissao.AJUDA_EDITAR)
+        self.assertEqual(self.client.get(editar_url).status_code, 200)
+
+        admin_piloto = self.User.objects.create_user(username="admin.ajuda.piloto")
+        _marcar_cadastro_usuario_completo(admin_piloto)
+        admin_piloto.groups.add(self.admin_group)
+        self._permitir(admin_piloto, CodigoPermissao.ERP_ACESSAR)
+        self._negar(admin_piloto, CodigoPermissao.AJUDA_EDITAR)
+        with self.settings(PERMISSOES_CENTRAL_PILOT_USERS=["piloto.etapa05", "admin.ajuda.piloto"]):
+            self.client.force_login(admin_piloto)
+            self.assertEqual(self.client.get(editar_url).status_code, 403)
+
+    def test_nao_piloto_preserva_manutencao_e_edicao_de_ajuda_legadas(self):
+        self.client.force_login(self.legado_admin)
+        self.assertEqual(self.client.get(reverse("relatorios:manutencao_politicas")).status_code, 200)
+        self.assertEqual(
+            self.client.get(reverse("relatorios:manutencao"), {"aba": "emails"}).status_code,
+            200,
+        )
+        self.assertTrue(usuario_pode_gerenciar_politicas_manutencao(self.legado_admin))
+        self.assertTrue(usuario_pode_gerenciar_emails_manutencao(self.legado_admin))
+        self.assertTrue(usuario_pode_editar_ajuda(self.legado_admin))
+        self.assertTrue(usuario_pode_ver_dashboard_global(self.legado_admin))
+
+    def test_dashboard_legado_funciona_quando_evaluator_central_falha(self):
+        self.client.force_login(self.legado_admin)
+        with patch(
+            "relatorios.services.permissoes_service.usuario_tem_permissao_central",
+            side_effect=RuntimeError("central indisponivel"),
+        ):
+            resposta = self.client.get(reverse("relatorios:dashboard_dados"))
+        self.assertEqual(resposta.status_code, 200)
+        self.assertTrue(resposta.json()["financeiro_disponivel"])
+
+    def test_full_protegido_tem_capacidades_sem_override_e_lista_v1_expoe_toggles(self):
+        for codigo in (
+            CodigoPermissao.DASHBOARD_GLOBAL,
+            CodigoPermissao.MANUTENCAO_ACESSAR,
+            CodigoPermissao.MANUTENCAO_POLITICAS,
+            CodigoPermissao.MANUTENCAO_EMAILS,
+            CodigoPermissao.AJUDA_EDITAR,
+        ):
+            self.assertIn(codigo, CODIGOS_CENTRAL_USUARIOS_V1)
+            self.assertTrue(usuario_tem_permissao_central(self.full, codigo))
+        with self.settings(PERMISSOES_CENTRAL_PILOT_USERS=["piloto.etapa05", "full.etapa05"]):
+            self.client.force_login(self.full)
+            self.assertEqual(self.client.get(reverse("relatorios:manutencao_politicas")).status_code, 200)
+            self.assertEqual(
+                self.client.get(reverse("relatorios:ajuda_artigo_editar", args=[self.artigo_ajuda.slug])).status_code,
+                200,
+            )

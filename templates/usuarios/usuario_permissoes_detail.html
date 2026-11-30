@@ -107,7 +107,7 @@
 
   .permission-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 96px;
+    grid-template-columns: minmax(0, 1fr) minmax(9rem, auto);
     gap: .75rem;
     align-items: center;
     border-bottom: 1px solid var(--bs-border-color);
@@ -116,39 +116,6 @@
 
   .permission-row:last-child {
     border-bottom: 0;
-  }
-
-  .permission-switch-cell {
-    min-width: 90px;
-    text-align: right;
-  }
-
-  .permission-switch-cell .form-check {
-    display: inline-flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: .5rem;
-    min-width: 88px;
-    padding-left: 0;
-  }
-
-  .permission-switch-cell .form-check-input {
-    float: none;
-    margin-left: 0;
-    width: 2.65rem;
-    height: 1.35rem;
-    cursor: pointer;
-  }
-
-  .permission-switch-cell .form-check-input:disabled {
-    cursor: not-allowed;
-  }
-
-  .permission-state-label {
-    min-width: 30px;
-    font-size: .78rem;
-    font-weight: 700;
-    color: var(--bs-secondary-color);
   }
 
   .permission-group + .permission-group {
@@ -232,28 +199,12 @@
     }
   }
 
-  .permission-default-action {
-    font-size: .78rem;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--bs-primary);
-  }
-
-  .permission-default-action:hover {
-    color: var(--bs-primary-text-emphasis);
-    text-decoration: underline;
-  }
-
   @media (max-width: 575.98px) {
     .permission-row {
       grid-template-columns: 1fr;
       gap: .55rem;
     }
 
-    .permission-switch-cell {
-      text-align: left;
-    }
   }
 </style>
 {% endblock %}
@@ -263,9 +214,11 @@
 <div class="alert alert-info border-0 shadow-sm d-flex align-items-start gap-2">
   <i class="bi bi-info-circle-fill mt-1"></i>
   <div>
-    <strong>Central em preparacao.</strong>
-    As permissoes abaixo serao usadas pelo motor central somente apos a ativacao da feature flag.
-    Motor atual: <strong>{{ motor_atual }}</strong>. Permissoes adicionais nao ignoram workflow.
+    <strong>Central de Permissoes.</strong>
+    O motor central pode estar ativo globalmente ou para usuarios piloto; os demais continuam no legado.
+    Motor desta sessao: <strong>{{ motor_atual }}</strong>. Permissoes adicionais nao ignoram workflow.
+    Motor do usuario consultado: <strong>{{ motor_alvo }}</strong>.
+    {% if not central_ativa_alvo %}As configuracoes da Central nao se aplicam enquanto este usuario estiver no Legado.{% endif %}
   </div>
 </div>
 
@@ -311,26 +264,11 @@
     </div>
   </div>
 
-  <div class="card border-0 shadow-sm">
-    <div class="card-header bg-body">
-      <h6 class="mb-0">Acesso base</h6>
-    </div>
-    <div class="card-body">
-      <div class="row g-2">
-        <div class="col-md-6"><i class="bi bi-check-circle text-success me-1"></i>Criar relatorios</div>
-        <div class="col-md-6"><i class="bi bi-check-circle text-success me-1"></i>Visualizar proprios relatorios</div>
-        <div class="col-md-6"><i class="bi bi-check-circle text-success me-1"></i>Editar proprios relatorios conforme workflow</div>
-        <div class="col-md-6"><i class="bi bi-check-circle text-success me-1"></i>Enviar proprios relatorios conforme workflow</div>
-      </div>
-      <div class="small text-muted mt-2">Relatorio proprio e aquele criado pelo usuario.</div>
-    </div>
-  </div>
-
   <div id="permissoes" class="card border-0 shadow-sm">
     <div class="card-header bg-body d-flex justify-content-between align-items-center">
       <div>
-        <h6 class="mb-0">Permissoes adicionais</h6>
-        <small class="text-muted">O switch mostra o estado efetivo. Overrides individuais podem ser removidos com Usar padrao.</small>
+        <h6 class="mb-0">Permissoes por categoria</h6>
+        <small class="text-muted">Alterar acesso ao ERP nao altera a conta, a senha ou os grupos no AD.</small>
       </div>
       <button type="button"
               class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1"
@@ -359,48 +297,16 @@
                   </div>
                   <div class="small text-muted mt-1">{{ linha.permissao.descricao }}</div>
                   <div class="small text-muted mt-1">
-                    {% if linha.readonly %}
-                      <span class="fw-semibold text-danger">FULL ACCESS PROTEGIDO</span>
-                      <span class="mx-1">·</span>
-                      <span>Configuracao do sistema</span>
-                    {% elif linha.override == estado_herdar %}
-                      <span>Padrao do sistema</span>
-                    {% elif linha.override == estado_permitir %}
-                      <span class="fw-semibold text-primary">Override individual</span>
-                      <span class="mx-1">·</span>
-                      <form method="post"
-                            action="{% url 'relatorios:usuario_permissao_override' usuario_alvo.pk %}"
-                            class="d-inline"
-                            {% if linha.permissao.sensibilidade == "critica" %}onsubmit="return confirm('Confirmar alteracao desta permissao critica?');"{% endif %}>
-                        {% csrf_token %}
-                        <input type="hidden" name="codigo" value="{{ linha.permissao.codigo }}">
-                        <button class="permission-default-action"
-                                name="estado"
-                                value="{{ estado_herdar }}"
-                                type="submit">
-                          Usar padrao
-                        </button>
-                      </form>
-                    {% elif linha.override == estado_negar %}
-                      <span class="fw-semibold text-danger">Negacao individual</span>
-                      <span class="mx-1">·</span>
-                      <form method="post"
-                            action="{% url 'relatorios:usuario_permissao_override' usuario_alvo.pk %}"
-                            class="d-inline"
-                            {% if linha.permissao.sensibilidade == "critica" %}onsubmit="return confirm('Confirmar alteracao desta permissao critica?');"{% endif %}>
-                        {% csrf_token %}
-                        <input type="hidden" name="codigo" value="{{ linha.permissao.codigo }}">
-                        <button class="permission-default-action"
-                                name="estado"
-                                value="{{ estado_herdar }}"
-                                type="submit">
-                          Usar padrao
-                        </button>
-                      </form>
-                    {% else %}
-                      <span>{{ linha.origem }}</span>
-                    {% endif %}
+                    Central ({{ linha.origem }}): <strong>{{ linha.estado_central }}</strong>
+                    <span class="mx-1">·</span>
+                    Aplicado: <strong>{{ linha.estado_aplicado }}</strong>
                   </div>
+                  {% if linha.permissao.escopo != "global" %}
+                    <div class="small text-muted">A decisao final depende do relatorio, da visibilidade e do workflow.</div>
+                  {% endif %}
+                  {% if linha.dependencias_nomes %}
+                    <div class="small text-muted">Dependencias: {{ linha.dependencias_nomes|join:", " }}.</div>
+                  {% endif %}
                   {% if linha.dependencias_pendentes_nomes %}
                     <div class="small text-warning mt-1">
                       <i class="bi bi-exclamation-triangle me-1"></i>
@@ -411,31 +317,25 @@
                     </div>
                   {% endif %}
                 </div>
-                <div class="permission-switch-cell">
-                  <form method="post"
-                        action="{% url 'relatorios:usuario_permissao_override' usuario_alvo.pk %}">
-                    {% csrf_token %}
-                    <input type="hidden" name="codigo" value="{{ linha.permissao.codigo }}">
-                    <input type="hidden"
-                           name="estado"
-                           value="{% if linha.efetivo_permitido %}{{ estado_negar }}{% else %}{{ estado_permitir }}{% endif %}">
-                    <div class="form-check form-switch m-0">
-                      <span class="permission-state-label">
-                        {% if linha.efetivo_permitido %}ON{% else %}OFF{% endif %}
-                      </span>
-                      <input class="form-check-input"
-                             type="checkbox"
-                             role="switch"
-                             aria-label="{{ linha.permissao.nome }}"
-                             {% if linha.efetivo_permitido %}checked{% endif %}
-                             {% if linha.readonly %}
-                               disabled
-                             {% else %}
-                               {% if linha.permissao.sensibilidade == "critica" %}onclick="if (!confirm('Confirmar alteracao desta permissao critica?')) return false;"{% endif %}
-                               onchange="this.form.requestSubmit()"
-                             {% endif %}>
-                    </div>
-                  </form>
+                <div>
+                  {% if linha.readonly %}
+                    <span class="small text-muted">{{ linha.override|upper }} · Somente leitura</span>
+                  {% else %}
+                    <form method="post" class="d-flex align-items-start gap-2"
+                          action="{% url 'relatorios:usuario_permissao_override' usuario_alvo.pk %}"
+                          {% if linha.permissao.sensibilidade == "critica" %}onsubmit="return confirm('Confirmar alteracao desta permissao critica?');"{% endif %}>
+                      {% csrf_token %}
+                      <input type="hidden" name="codigo" value="{{ linha.permissao.codigo }}">
+                      <select class="form-select form-select-sm" name="estado" aria-label="{{ linha.permissao.nome }}">
+                        <option value="{{ estado_herdar }}" {% if linha.override == estado_herdar %}selected{% endif %}>HERDAR</option>
+                        <option value="{{ estado_permitir }}" {% if linha.override == estado_permitir %}selected{% endif %}>PERMITIR</option>
+                        <option value="{{ estado_negar }}" {% if linha.override == estado_negar %}selected{% endif %}>NEGAR</option>
+                      </select>
+                      <button type="submit" class="btn btn-sm btn-outline-primary" title="Salvar {{ linha.permissao.nome }}" aria-label="Salvar {{ linha.permissao.nome }}">
+                        <i class="bi bi-check-lg"></i>
+                      </button>
+                    </form>
+                  {% endif %}
                 </div>
               </div>
             {% endfor %}
@@ -465,7 +365,11 @@
             {% for linha in historico_permissoes %}
               <tr>
                 <td class="text-nowrap">{{ linha.historico.criado_em|date:"d/m/Y H:i" }}</td>
-                <td>{{ linha.historico.alterado_por.get_full_name|default:linha.historico.alterado_por.username|default:"Sistema" }}</td>
+                <td>
+                  {% with responsavel=linha.historico.alterado_por %}
+                    {% if responsavel %}{{ responsavel.get_full_name|default:responsavel.username }}{% else %}Sistema{% endif %}
+                  {% endwith %}
+                </td>
                 <td>
                   <div>{{ linha.nome }}</div>
                   <div class="small text-muted">{{ linha.codigo }}</div>
@@ -612,7 +516,7 @@
                                      name="codigos"
                                      value="{{ permissao.codigo }}"
                                      data-replication-permission-checkbox
-                                     {% if not replicacao_form.codigos or permissao.codigo in replicacao_form.codigos %}checked{% endif %}>
+                                     {% if not replicacao_form or permissao.codigo in replicacao_form.codigos %}checked{% endif %}>
                               <span>
                                 <span class="fw-semibold">{{ permissao.nome }}</span>
                                 {% if permissao.sensibilidade == "critica" %}
@@ -640,7 +544,7 @@
                     <div class="row g-2 small mb-3">
                       <div class="col-6 col-md-4"><span class="text-muted">Destinos:</span> <strong>{{ replicacao_preview.total_destinos }}</strong></div>
                       <div class="col-6 col-md-4"><span class="text-muted">Alteracoes:</span> <strong>{{ replicacao_preview.total_alteracoes }}</strong></div>
-                      <div class="col-6 col-md-4"><span class="text-muted">Ja iguais:</span> <strong>{{ replicacao_preview.total_iguais }}</strong></div>
+                      <div class="col-6 col-md-4"><span class="text-muted">Mantidas:</span> <strong>{{ replicacao_preview.total_iguais }}</strong></div>
                       <div class="col-6 col-md-4"><span class="text-muted">Criados:</span> <strong>{{ replicacao_preview.criados }}</strong></div>
                       <div class="col-6 col-md-4"><span class="text-muted">Alterados:</span> <strong>{{ replicacao_preview.alterados }}</strong></div>
                       <div class="col-6 col-md-4"><span class="text-muted">Removidos:</span> <strong>{{ replicacao_preview.removidos }}</strong></div>
@@ -657,7 +561,10 @@
                       {% for destino in replicacao_preview.destinos %}
                         <div class="border-top py-2">
                           <div class="fw-semibold">{{ destino.usuario.get_full_name|default:destino.usuario.username }}</div>
-                          <div class="text-muted">{{ destino.alteracoes|length }} alteracao(oes), {{ destino.iguais }} ja iguais</div>
+                          <div class="text-muted">{{ destino.alteracoes|length }} alteracao(oes), {{ destino.iguais }} mantida(s)</div>
+                          {% if destino.mantidas %}
+                            <details><summary>Ver permissoes mantidas</summary>{{ destino.mantidas|join:", " }}</details>
+                          {% endif %}
                           {% for alteracao in destino.alteracoes %}
                             <div class="d-flex flex-wrap gap-2 align-items-center mt-1">
                               <span>{{ alteracao.nome }}</span>
@@ -681,6 +588,7 @@
               Revisar alteracoes
             </button>
             {% if replicacao_preview and not replicacao_preview.erros %}
+              <input type="hidden" name="preview_token" value="{{ replicacao_preview.token }}">
               <button type="submit" class="btn btn-primary" name="replicacao_acao" value="aplicar">
                 Confirmar e aplicar
               </button>

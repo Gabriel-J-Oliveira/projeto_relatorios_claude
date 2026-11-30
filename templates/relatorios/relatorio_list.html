@@ -15,11 +15,13 @@
     <i class="bi bi-question-circle"></i>
     Ver guia
   </button>
-  <a href="{% url 'relatorios:relatorio_create' %}"
-     class="btn btn-primary btn-sm d-flex align-items-center gap-1"
-     data-tour="relatorios-list-novo">
-    <i class="bi bi-plus-lg"></i> Novo Relatório
-  </a>
+  {% if pode_criar_relatorio %}
+    <a href="{% url 'relatorios:relatorio_create' %}"
+       class="btn btn-primary btn-sm d-flex align-items-center gap-1"
+       data-tour="relatorios-list-novo">
+      <i class="bi bi-plus-lg"></i> Novo Relatório
+    </a>
+  {% endif %}
 {% endblock %}
 
 {% block content %}
@@ -198,7 +200,7 @@
                    class="btn btn-sm btn-outline-secondary" title="Ver">
                   <i class="bi bi-eye"></i>
                 </a>
-                {% if r.status != 'ajuste_pendente' and not usuario_somente_leitura_global %}
+                {% if r.pode_duplicar_na_listagem and not usuario_somente_leitura_global %}
                   <form method="post" action="{% url 'relatorios:relatorio_duplicate' r.pk %}" class="d-inline">
                     {% csrf_token %}
                     <button type="submit" class="btn btn-outline-secondary btn-sm" title="Duplicar">
@@ -213,8 +215,7 @@
                     <i class="bi bi-pencil"></i>
                   </a>
                 {% endif %}
-                {% if r.status == 'rascunho' and not usuario_somente_leitura_global %}
-                  {% if r.criado_por_id == request.user.id or request.user.is_superuser or permissoes_erp.administrativo %}
+                {% if r.pode_excluir_na_listagem and not usuario_somente_leitura_global %}
                     <form method="post"
                           action="{% url 'relatorios:relatorio_excluir_rascunho' r.pk %}"
                           class="d-inline"
@@ -224,7 +225,6 @@
                         <i class="bi bi-trash3"></i>
                       </button>
                     </form>
-                  {% endif %}
                 {% endif %}
               </div>
             </td>
