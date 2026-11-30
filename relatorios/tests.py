@@ -8764,6 +8764,21 @@ class PermissoesEtapa05DashboardManutencaoAjudaHistoricosTests(_RelatorioVisibil
         self.assertEqual(resposta.status_code, 200)
         self.assertTrue(resposta.json()["financeiro_disponivel"])
 
+    def test_dashboard_compartilha_leituras_de_overrides_sem_cache_entre_requests(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.client.force_login(self.piloto)
+        url = reverse("relatorios:dashboard")
+        with CaptureQueriesContext(connection) as consultas:
+            pagina = self.client.get(url)
+        self.assertEqual(pagina.status_code, 200)
+        self.assertFalse(pagina.context["dashboard_financeiro"])
+        leituras = sum("relatorios_permissaousuariooverride" in q["sql"] for q in consultas.captured_queries)
+        self.assertLessEqual(leituras, 10)
+        self._permitir(self.piloto, CodigoPermissao.FINANCEIRO_ACESSAR)
+        self.assertTrue(self.client.get(url).context["dashboard_financeiro"])
+
     def test_full_protegido_tem_capacidades_sem_override_e_lista_v1_expoe_toggles(self):
         for codigo in (
             CodigoPermissao.DASHBOARD_GLOBAL,

@@ -21,6 +21,7 @@ from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.http.multipartparser import MultiPartParserError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
+from django.template.response import TemplateResponse
 from django.urls import reverse
 from django.utils.text import get_valid_filename
 from django.utils import timezone
@@ -151,6 +152,7 @@ from .services.politica_manutencao_service import (
 from .services.permissoes_service import (
     CodigoPermissao,
     motor_central_ativo_para,
+    snapshot_overrides_para_consulta,
     usuario_pode_acessar_central_permissoes,
     usuario_pode_acessar_diretorio_usuarios,
     usuario_tem_full_access_erp,
@@ -3416,8 +3418,20 @@ def _avisos_financeiro(relatorio):
     return avisos
 
 
+class DashboardTemplateResponse(TemplateResponse):
+    @property
+    def rendered_content(self):
+        with snapshot_overrides_para_consulta(self._request.user):
+            return super().rendered_content
+
+
 class DashboardView(AcessoErpMixin, TemplateView):
     template_name = "dashboard/dashboard.html"
+    response_class = DashboardTemplateResponse
+
+    def dispatch(self, request, *args, **kwargs):
+        with snapshot_overrides_para_consulta(request.user):
+            return super().dispatch(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -3431,7 +3445,8 @@ class DashboardView(AcessoErpMixin, TemplateView):
 @exigir_acesso_erp
 def dashboard_dados_json(request):
     inicio = time.perf_counter()
-    dados = get_dashboard_data(request.user, request.GET)
+    with snapshot_overrides_para_consulta(request.user):
+        dados = get_dashboard_data(request.user, request.GET)
     duracao = time.perf_counter() - inicio
     if duracao > 2:
         logger.warning(

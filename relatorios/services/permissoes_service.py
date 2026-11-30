@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 import logging
 from typing import Callable
@@ -600,10 +602,32 @@ def usuario_tem_full_access_erp(usuario):
     return bool(full_users.intersection(_identidades_usuario(usuario)))
 
 
+_overrides_consulta = ContextVar("permissoes_overrides_consulta", default=None)
+
+
+@contextmanager
+def snapshot_overrides_para_consulta(usuario):
+    """Compartilha leituras de overrides apenas dentro de uma consulta do dashboard."""
+    token = _overrides_consulta.set((usuario, {}))
+    try:
+        yield
+    finally:
+        _overrides_consulta.reset(token)
+
+
 def _estado_override(usuario, codigo):
     if not getattr(usuario, "is_authenticated", False):
         return None
     from relatorios.models import PermissaoUsuarioOverride
+
+    escopo = _overrides_consulta.get()
+    if escopo is not None and escopo[0] is usuario and getattr(usuario, "pk", None) is not None:
+        cache = escopo[1]
+        if "estados" not in cache:
+            cache["estados"] = dict(
+                PermissaoUsuarioOverride.objects.filter(usuario=usuario).values_list("codigo", "estado")
+            )
+        return cache["estados"].get(codigo)
 
     override = (
         PermissaoUsuarioOverride.objects.filter(usuario=usuario, codigo=codigo)
