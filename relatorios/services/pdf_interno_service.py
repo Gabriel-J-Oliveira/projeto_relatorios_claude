@@ -22,6 +22,13 @@ def _money(valor):
     return Decimal(str(valor or "0.00")).quantize(Decimal("0.01"))
 
 
+def _first_present(dados, *keys, default=None):
+    for key in keys:
+        if key in dados and dados[key] is not None:
+            return dados[key]
+    return default
+
+
 def _date(valor):
     if not valor:
         return None
@@ -144,16 +151,30 @@ def _relatorio_snapshot(payload):
 
 def _totais_snapshot(payload):
     totais = payload.get("totais") or {}
-    return _ns(
+    aliases = {
+        "total_despesas_tecnico": ("total_despesas_reembolsaveis", "total_despesas_tecnico"),
+        "total_despesas_empresa": ("total_despesas_empresa",),
+        "km_total_cobrar_cliente": ("valor_km_cobrar_cliente",),
+        "km_reembolso_tecnico": ("total_km_reembolso_tecnico", "valor_km_ressarcir"),
+        "km_percorrido": ("total_km_percorrido",),
+        "km_reembolso_solicitado": ("total_km_reembolso_tecnico_solicitado",),
+        "total_a_reembolsar": ("total_a_reembolsar", "saldo_aprovado"),
+    }
+    values = {
+        name: _money(_first_present(totais, *keys)) if any(key in totais and totais[key] is not None for key in keys) else None
+        for name, keys in aliases.items()
+    }
+    values.update(
         total_solicitado=_money(totais.get("total_solicitado")),
         total_aprovado=_money(totais.get("total_aprovado")),
         diferenca_removida=_money(totais.get("diferenca_removida")),
         valor_removido_reembolso=_money(
-            totais.get("valor_removido_reembolso") or totais.get("diferenca_removida")
+            _first_present(totais, "valor_removido_reembolso", "diferenca_removida", default=0)
         ),
         valor_adiantamento=_money(totais.get("valor_adiantamento")),
-        saldo_aprovado=_money(totais.get("total_a_reembolsar") or totais.get("saldo_aprovado")),
+        saldo_aprovado=values["total_a_reembolsar"],
     )
+    return _ns(**values)
 
 
 def _distribuicao_snapshot(payload):
@@ -164,10 +185,13 @@ def _distribuicao_snapshot(payload):
             _ns(
                 cliente=cliente.get("nome") or "Não informado",
                 km_total=_money(item.get("km_total")),
+                valor_km_reembolso_tecnico=_money(item.get("valor_km_reembolso_tecnico")),
+                excesso_reducao_km=_money(item.get("excesso_reducao_km")),
                 despesas_solicitadas=_money(item.get("despesas_solicitadas")),
                 total_solicitado=_money(item.get("total_solicitado")),
                 total_aprovado=_money(item.get("total_aprovado")),
                 diferenca_removida=_money(item.get("diferenca_removida")),
+                itens_rejeitados=item.get("itens_rejeitados") or 0,
                 motivo_viagem=item.get("motivo_viagem")
                 or cliente.get("motivo_viagem")
                 or "",
@@ -182,7 +206,10 @@ def _despesas_snapshot(payload):
     linhas = []
     for despesa in payload.get("despesas") or []:
         rateios = despesa.get("rateios") or []
-        rejeitado = bool(despesa.get("rejeitado"))
+        rejeitado = _item_rejeitado(_ns(
+            rejeitado=despesa.get("rejeitado"),
+            status_financeiro=despesa.get("status_financeiro"),
+        ))
         solicitado = _money(despesa.get("valor_solicitado"))
         aprovado = Decimal("0.00") if rejeitado else (
             sum((_money(rateio.get("valor_final")) for rateio in rateios), Decimal("0.00"))
@@ -235,11 +262,14 @@ def _despesas_snapshot(payload):
 def _trechos_snapshot(payload):
     linhas = []
     for trecho in payload.get("trechos_km") or []:
-        rejeitado = bool(trecho.get("rejeitado"))
+        rejeitado = _item_rejeitado(_ns(
+            rejeitado=trecho.get("rejeitado"),
+            status_financeiro=trecho.get("status_financeiro"),
+        ))
         motivo = trecho.get("motivo_rejeicao") or trecho.get("motivo_recusa") or "-"
         rateios = trecho.get("rateios") or []
-        solicitado = _money(trecho.get("valor_cobranca_calculado") or trecho.get("valor_calculado"))
-        aprovado = Decimal("0.00") if rejeitado else _money(trecho.get("valor_cobranca_cliente") or trecho.get("valor_final"))
+        solicitado = _money(_first_present(trecho, "valor_cobranca_calculado", "valor_calculado", default=0))
+        aprovado = Decimal("0.00") if rejeitado else _money(_first_present(trecho, "valor_cobranca_cliente", "valor_final", default=0))
         status, badge = _item_status(rejeitado, solicitado, aprovado)
         linhas.append(
             _ns(
@@ -250,8 +280,12 @@ def _trechos_snapshot(payload):
                 km=_money(trecho.get("km")),
                 km_calculado_api=_money(trecho.get("km_calculado_api")),
                 solicitado=solicitado,
+                valor_km_reembolso_tecnico_unitario=(
+                    _money(trecho.get("valor_km_reembolso_tecnico"))
+                    if trecho.get("valor_km_reembolso_tecnico") is not None else None
+                ),
                 valor_reembolso_tecnico=_money(trecho.get("valor_reembolso_tecnico")),
-                excesso_reducao=_money(trecho.get("diferenca") or trecho.get("excesso_reducao")),
+                excesso_reducao=_money(_first_present(trecho, "diferenca", "excesso_reducao", default=0)),
                 total_final=_money(aprovado),
                 status=status,
                 badge=badge,
@@ -260,10 +294,15 @@ def _trechos_snapshot(payload):
                 rateios=[
                     _ns(
                         cliente=rateio.get("cliente_nome") or "-",
-                        km=_money(rateio.get("km_cliente") or rateio.get("km_final")),
-                        valor_km=Decimal(str(rateio.get("valor_km_cliente_contratual") or rateio.get("valor_km") or "0.00")),
-                        valor_original=_money(rateio.get("valor_cobranca_calculado") or rateio.get("valor_calculado")),
-                        valor_final=_money(rateio.get("valor_cobranca_cliente") or rateio.get("valor_final")),
+                        km=_money(_first_present(rateio, "km_cliente", "km_final", default=0)),
+                        valor_km=Decimal(str(_first_present(rateio, "valor_km_cliente_contratual", "valor_km", default="0.00"))),
+                        valor_km_control_sul=(
+                            _money(_first_present(rateio, "valor_km_control_sul", default=trecho.get("valor_km_reembolso_tecnico")))
+                            if _first_present(rateio, "valor_km_control_sul", default=trecho.get("valor_km_reembolso_tecnico")) is not None else None
+                        ),
+                        valor_reembolso_tecnico=_money(rateio.get("valor_reembolso_tecnico")),
+                        valor_original=_money(_first_present(rateio, "valor_cobranca_calculado", "valor_calculado", default=0)),
+                        valor_final=_money(_first_present(rateio, "valor_cobranca_cliente", "valor_final", default=0)),
                         status=rateio.get("status_label") or rateio.get("status") or "-",
                         motivo=rateio.get("motivo_ajuste") or "",
                     )
@@ -272,6 +311,35 @@ def _trechos_snapshot(payload):
             )
         )
     return linhas
+
+
+def _km_excedente_snapshot(payload):
+    dados = payload.get("km_excedente") or {}
+    rateios = []
+    for rateio in dados.get("rateios") or []:
+        rateios.append(
+            _ns(
+                cliente=rateio.get("cliente_nome") or (rateio.get("cliente") or {}).get("nome") or "-",
+                km=_money(rateio.get("km")),
+                valor_km=Decimal(str(_first_present(rateio, "valor_km_cliente_contratual", "valor_km", default=0))),
+                valor_km_control_sul=(
+                    _money(_first_present(rateio, "valor_km_control_sul", "valor_km_reembolso_tecnico"))
+                    if _first_present(rateio, "valor_km_control_sul", "valor_km_reembolso_tecnico") is not None else None
+                ),
+                valor_reembolso_tecnico=_money(rateio.get("valor_reembolso_tecnico")),
+                valor_calculado=_money(_first_present(rateio, "valor_cobranca_calculado", "valor_calculado", default=0)),
+                valor_final=_money(_first_present(rateio, "valor_cobranca_cliente", "valor_final", default=0)),
+                excesso_reducao=_money(_first_present(rateio, "excesso_reducao", "diferenca", default=0)),
+            )
+        )
+    return _ns(
+        km_total=_money(dados.get("km_total")),
+        observacao=dados.get("observacao") or "",
+        rateios=rateios,
+        total_reembolso_tecnico=sum((r.valor_reembolso_tecnico for r in rateios), Decimal("0.00")),
+        total_cliente=sum((r.valor_final for r in rateios), Decimal("0.00")),
+        total_excesso_reducao=sum((r.excesso_reducao for r in rateios), Decimal("0.00")),
+    )
 
 
 def _justificativas_snapshot(payload):
@@ -420,6 +488,13 @@ def _relatorio_vivo(relatorio):
 
 def _totais_vivos(relatorio):
     return _ns(
+        total_despesas_tecnico=relatorio.total_despesas_reembolsaveis,
+        total_despesas_empresa=relatorio.total_despesas_empresa,
+        km_total_cobrar_cliente=relatorio.valor_km_cobrar_cliente,
+        km_reembolso_tecnico=relatorio.total_km_reembolso_tecnico,
+        km_percorrido=relatorio.total_km_percorrido,
+        km_reembolso_solicitado=relatorio.total_km_reembolso_tecnico_solicitado,
+        total_a_reembolsar=relatorio.total_a_reembolsar,
         total_solicitado=relatorio.total_solicitado,
         total_aprovado=relatorio.total_aprovado,
         diferenca_removida=relatorio.diferenca_removida,
@@ -434,10 +509,13 @@ def _distribuicao_viva(relatorio):
         _ns(
             cliente=resumo.cliente.nome,
             km_total=resumo.km_total,
+            valor_km_reembolso_tecnico=resumo.valor_km_reembolso_tecnico,
+            excesso_reducao_km=resumo.excesso_reducao_km,
             despesas_solicitadas=resumo.despesas_solicitadas,
             total_solicitado=resumo.total_solicitado,
             total_aprovado=resumo.total_aprovado,
             diferenca_removida=resumo.diferenca_removida,
+            itens_rejeitados=resumo.itens_rejeitados,
             motivo_viagem=getattr(resumo, "motivo_viagem", "") or "",
             status_financeiro=resumo.status_financeiro,
             tem_divergencia=resumo.tem_divergencia,
@@ -516,6 +594,7 @@ def _trechos_vivos(relatorio):
                 km=trecho.km,
                 km_calculado_api=trecho.km_calculado_api or Decimal("0.00"),
                 solicitado=solicitado,
+                valor_km_reembolso_tecnico_unitario=trecho.valor_km_control_sul,
                 valor_reembolso_tecnico=_money(trecho.valor_reembolso_tecnico),
                 excesso_reducao=_money(trecho.excesso_reducao_km),
                 total_final=_money(aprovado),
@@ -528,6 +607,8 @@ def _trechos_vivos(relatorio):
                         cliente=rateio.cliente.nome,
                         km=_money(rateio.km_cliente),
                         valor_km=rateio.valor_km,
+                        valor_km_control_sul=rateio.valor_km_control_sul,
+                        valor_reembolso_tecnico=_money(rateio.valor_reembolso_tecnico),
                         valor_original=_money(rateio.valor_calculado),
                         valor_final=_money(rateio.valor_final),
                         status=rateio.get_status_display(),
@@ -538,6 +619,30 @@ def _trechos_vivos(relatorio):
             )
         )
     return linhas
+
+
+def _km_excedente_vivo(relatorio):
+    rateios = [
+        _ns(
+            cliente=linha["cliente"].nome,
+            km=_money(linha["km"]),
+            valor_km=Decimal(str(linha["valor_km"] or 0)),
+            valor_km_control_sul=_money(linha["valor_km_control_sul"]),
+            valor_reembolso_tecnico=_money(linha["valor_reembolso_tecnico"]),
+            valor_calculado=_money(linha["valor_calculado"]),
+            valor_final=_money(linha["valor_calculado"]),
+            excesso_reducao=_money(linha["excesso_reducao"]),
+        )
+        for linha in relatorio.rateio_km_excedente_clientes()
+    ]
+    return _ns(
+        km_total=_money(relatorio.km_excedente_interno),
+        observacao=relatorio.observacao_km_excedente or "",
+        rateios=rateios,
+        total_reembolso_tecnico=sum((r.valor_reembolso_tecnico for r in rateios), Decimal("0.00")),
+        total_cliente=sum((r.valor_final for r in rateios), Decimal("0.00")),
+        total_excesso_reducao=sum((r.excesso_reducao for r in rateios), Decimal("0.00")),
+    )
 
 
 def _justificativas_vivas(relatorio):
@@ -594,35 +699,123 @@ def _aplicar_visao_contabil(pdf):
         destino = "empresa" if getattr(despesa, "quem_pagou", "tecnico") == "empresa" else "tecnico"
         linha[destino] += _money(getattr(despesa, "aprovado", Decimal("0.00")))
 
-    trechos_aprovados = [t for t in pdf.trechos if not getattr(t, "rejeitado", False)]
-    km_total_reembolso = sum(
-        (_money(getattr(t, "km", 0)) for t in trechos_aprovados),
+    km_interno = _money(getattr(pdf.km_excedente, "km_total", 0))
+    km_rota = sum((_money(getattr(t, "km", 0)) for t in pdf.trechos), Decimal("0.00"))
+    km_rota_ressarcivel = sum(
+        (_money(getattr(t, "km", 0)) for t in pdf.trechos if not getattr(t, "rejeitado", False)),
         Decimal("0.00"),
     )
-    km_tecnico = sum(
-        (_money(getattr(t, "valor_reembolso_tecnico", 0)) for t in trechos_aprovados),
+    km_total_percorrido = pdf.totais.km_percorrido
+    if km_total_percorrido is None:
+        km_total_percorrido = km_rota + km_interno
+    km_ressarcivel = km_rota_ressarcivel + km_interno
+
+    km_tecnico = pdf.totais.km_reembolso_tecnico
+    if km_tecnico is None:
+        km_tecnico = sum(
+            (_money(getattr(t, "valor_reembolso_tecnico", 0)) for t in pdf.trechos),
+            Decimal("0.00"),
+        ) + sum(
+            (_money(getattr(r, "valor_reembolso_tecnico", 0)) for r in pdf.km_excedente.rateios),
+            Decimal("0.00"),
+        )
+    km_cliente_calculado = pdf.totais.km_total_cobrar_cliente
+    km_cliente_final = sum(
+        (_money(getattr(t, "total_final", 0)) for t in pdf.trechos),
+        Decimal("0.00"),
+    ) + sum(
+        (_money(getattr(r, "valor_final", 0)) for r in pdf.km_excedente.rateios),
         Decimal("0.00"),
     )
-    km_cliente = sum(
-        (_money(getattr(t, "total_final", 0)) for t in trechos_aprovados),
-        Decimal("0.00"),
+    if km_cliente_calculado is None:
+        km_cliente_calculado = km_cliente_final
+    km_cliente_final = _money(km_cliente_final)
+    km_cliente_calculado = _money(km_cliente_calculado)
+    tem_detalhe_km = bool(pdf.trechos or pdf.km_excedente.rateios)
+    km_cliente = km_cliente_final if tem_detalhe_km else km_cliente_calculado
+    km_tecnico = _money(km_tecnico)
+    km_cliente = _money(km_cliente)
+    km_interno_total_excesso = _money(
+        getattr(pdf.km_excedente, "total_excesso_reducao", 0)
     )
     if km_tecnico or km_cliente:
         linha = linha_categoria("Quilometragem")
         linha["tecnico"] += km_tecnico
         linha["empresa"] += Decimal("0.00")
-        pdf.total_km_cobrar_cliente = km_cliente
-    else:
-        pdf.total_km_cobrar_cliente = Decimal("0.00")
+    pdf.total_km_cobrar_cliente = _money(km_cliente)
+    pdf.total_km_cobrar_cliente_calculado = km_cliente_calculado
+    pdf.km_cliente_divergencia_aprovacao = km_cliente_calculado != pdf.total_km_cobrar_cliente
+    pdf.km_rota_percorrido = _money(km_rota)
+    pdf.km_interno_percorrido = km_interno
+    pdf.km_total_percorrido = _money(km_total_percorrido)
+    pdf.km_ressarcivel = _money(km_ressarcivel)
+    pdf.km_divergencia_ressarcivel = pdf.km_total_percorrido != pdf.km_ressarcivel
+    pdf.total_excesso_reducao_km = _money(
+        sum((_money(getattr(t, "excesso_reducao", 0)) for t in pdf.trechos), Decimal("0.00"))
+        + km_interno_total_excesso
+    )
+    pdf.total_despesas_tecnico_aprovadas = _money(
+        pdf.totais.total_despesas_tecnico
+        if pdf.totais.total_despesas_tecnico is not None
+        else sum((_money(d.aprovado) for d in pdf.despesas_tecnico), Decimal("0.00"))
+    )
+    pdf.total_despesas_empresa_aprovadas = _money(
+        sum((_money(d.aprovado) for d in pdf.despesas_empresa), Decimal("0.00"))
+    )
+    pdf.total_despesas_alocadas = _money(
+        sum((_money(d.aprovado) for d in despesas), Decimal("0.00"))
+    )
 
     pdf.total_pago_tecnico = sum((_money(d.aprovado) for d in pdf.despesas_tecnico), Decimal("0.00"))
     pdf.total_pago_empresa = sum((_money(d.aprovado) for d in pdf.despesas_empresa), Decimal("0.00"))
-    pdf.km_total_reembolso = _money(km_total_reembolso)
+    pdf.km_total_reembolso = _money(km_total_percorrido)
     pdf.total_km_reembolso_tecnico = _money(km_tecnico)
-    pdf.valor_km_reembolso_tecnico_unitario = _money(
-        km_tecnico / km_total_reembolso if km_total_reembolso > 0 else Decimal("1.35")
+    tarifa_reembolso = {
+        _money(t.valor_km_reembolso_tecnico_unitario)
+        for t in pdf.trechos
+        if not getattr(t, "rejeitado", False)
+        and getattr(t, "valor_km_reembolso_tecnico_unitario", None) is not None
+    }
+    tarifa_reembolso.update(
+        _money(r.valor_km_control_sul)
+        for r in pdf.km_excedente.rateios
+        if getattr(r, "valor_km_control_sul", None) is not None
     )
-    pdf.total_reembolso_tecnico = _money(pdf.totais.saldo_aprovado)
+    pdf.tarifa_km_uniforme = (
+        next(iter(tarifa_reembolso)) if len(tarifa_reembolso) == 1 else None
+    )
+    pdf.valor_km_reembolso_tecnico_unitario = pdf.tarifa_km_uniforme
+    total_reembolso = pdf.totais.total_a_reembolsar
+    if total_reembolso is None:
+        total_reembolso = (
+            pdf.total_despesas_tecnico_aprovadas
+            + pdf.total_km_reembolso_tecnico
+            - _money(pdf.totais.valor_adiantamento)
+        )
+    pdf.total_reembolso_tecnico = _money(total_reembolso)
+    if pdf.relatorio.tipo_reembolso == "nao_reembolsavel":
+        pdf.status_valor_beneficiario = "Custo da empresa responsável"
+    elif pdf.relatorio.status == StatusRelatorio.REJEITADO:
+        pdf.status_valor_beneficiario = "Relatório rejeitado — valor não liberado para pagamento"
+    elif pdf.relatorio.status == StatusRelatorio.APROVADO and pdf.total_reembolso_tecnico < 0:
+        pdf.status_valor_beneficiario = "Saldo a devolver à empresa"
+    elif pdf.relatorio.status == StatusRelatorio.APROVADO and pdf.total_reembolso_tecnico == 0:
+        pdf.status_valor_beneficiario = "Sem valor líquido a pagar"
+    elif pdf.relatorio.status == StatusRelatorio.APROVADO:
+        pdf.status_valor_beneficiario = "Valor aprovado para pagamento"
+    else:
+        pdf.status_valor_beneficiario = "Valor sujeito à conferência financeira"
+    pdf.exibe_cobranca_cliente = pdf.relatorio.tipo_reembolso != "nao_reembolsavel"
+    pdf.exibe_composicao_tarifa = (
+        pdf.tarifa_km_uniforme is not None
+        and pdf.km_divergencia_ressarcivel is False
+        and pdf.km_total_percorrido == pdf.km_ressarcivel
+        and _money(km_tecnico) == _money(pdf.km_ressarcivel * pdf.tarifa_km_uniforme)
+    )
+    pdf.km_composicao = (
+        f"{pdf.km_ressarcivel:.2f} km × R$ {pdf.tarifa_km_uniforme:.2f}/km = R$ {pdf.total_km_reembolso_tecnico:.2f}"
+        if pdf.exibe_composicao_tarifa else ""
+    )
     pdf.lancamentos_contabeis = [
         _ns(
             categoria=item["categoria"],
@@ -646,6 +839,7 @@ def montar_contexto_pdf_interno(relatorio, emitido_em, usuario_gerador=None, avi
             distribuicao_clientes=_distribuicao_snapshot(payload),
             despesas=_despesas_snapshot(payload),
             trechos=_trechos_snapshot(payload),
+            km_excedente=_km_excedente_snapshot(payload),
             avisos=_avisos_snapshot(payload),
             justificativas=_justificativas_snapshot(payload),
             historicos=_historico_snapshot(payload),
@@ -664,6 +858,7 @@ def montar_contexto_pdf_interno(relatorio, emitido_em, usuario_gerador=None, avi
             distribuicao_clientes=_distribuicao_viva(relatorio),
             despesas=_despesas_vivas(relatorio),
             trechos=_trechos_vivos(relatorio),
+            km_excedente=_km_excedente_vivo(relatorio),
             avisos=[aviso.get("mensagem") for aviso in (avisos_financeiro or [])],
             justificativas=_justificativas_vivas(relatorio),
             historicos=[

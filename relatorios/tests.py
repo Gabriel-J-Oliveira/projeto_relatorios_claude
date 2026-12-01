@@ -7703,7 +7703,9 @@ class RelatorioTecnicoFlowTests(TestCase):
         relatorio = self.criar_relatorio("RT-2026-016")
         relatorio.status = StatusRelatorio.APROVADO
         relatorio.motivo_rejeicao = "Ajuste solicitado para conferência interna."
-        relatorio.save(update_fields=["status", "motivo_rejeicao"])
+        relatorio.km_excedente_interno = Decimal("3.00")
+        relatorio.observacao_km_excedente = "Deslocamento interno para atendimento."
+        relatorio.save(update_fields=["status", "motivo_rejeicao", "km_excedente_interno", "observacao_km_excedente"])
         ItemDespesa.objects.create(
             relatorio=relatorio,
             ordem=0,
@@ -7760,6 +7762,8 @@ class RelatorioTecnicoFlowTests(TestCase):
         self.assertIn("Pedágio sem comprovante", FakeHTML.rendered_html)
         self.assertIn("REJEITADO", FakeHTML.rendered_html)
         self.assertIn("AJUSTADO", FakeHTML.rendered_html)
+        self.assertIn("Deslocamento interno para atendimento.", FakeHTML.rendered_html)
+        self.assertIn("KM total percorrido", FakeHTML.rendered_html)
         self.assertIn("Comprovante ausente.", FakeHTML.rendered_html)
         self.assertIn("CONTROLSUL GESTÃO EMPRESARIAL", FakeHTML.rendered_html)
 

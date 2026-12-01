@@ -71,58 +71,78 @@
   </section>
 
   <section class="beneficiario">
+    {% if pdf.relatorio.tipo_reembolso == "nao_reembolsavel" %}
+    <span class="label">Empresa responsável pelo custo</span>
+    <strong>{{ pdf.relatorio.empresa_grupo_label|default:"Não informado" }}</strong>
+    {% else %}
     <span class="label">Beneficiário do reembolso</span>
     <strong>{{ pdf.relatorio.tecnico_reembolso_nome|default:"Não informado" }}</strong>
     {% if pdf.relatorio.tecnico_reembolso_fallback_historico %}<small>Indicação histórica: único técnico participante.</small>{% endif %}
-    <small>{% if pdf.total_reembolso_tecnico < 0 %}Saldo a devolver à empresa{% elif pdf.total_reembolso_tecnico == 0 %}Saldo zerado{% else %}Valor sujeito à conferência financeira{% endif %}</small>
+    {% endif %}
+    <small>{{ pdf.status_valor_beneficiario }}</small>
   </section>
 
   <section class="section">
     <h2>Resumo contábil</h2>
-    <div class="summary-grid accounting-summary">
-      <div class="summary-card"><span>Pago pelo técnico</span><strong>R$ {{ pdf.total_pago_tecnico|floatformat:2 }}</strong></div>
-      <div class="summary-card"><span>Pago pela empresa</span><strong>R$ {{ pdf.total_pago_empresa|floatformat:2 }}</strong></div>
-      <div class="summary-card"><span>KM total</span><strong>{{ pdf.km_total_reembolso|floatformat:2 }} km</strong></div>
-      <div class="summary-card"><span>Valor/KM reembolso</span><strong>R$ {{ pdf.valor_km_reembolso_tecnico_unitario|floatformat:2 }}</strong></div>
-      <div class="summary-card"><span>KM a ressarcir técnico</span><strong>R$ {{ pdf.total_km_reembolso_tecnico|floatformat:2 }}</strong></div>
-      <div class="summary-card"><span>KM a cobrar cliente</span><strong>R$ {{ pdf.total_km_cobrar_cliente|floatformat:2 }}</strong></div>
-      <div class="summary-card"><span>Removido do reembolso</span><strong>R$ {{ pdf.totais.valor_removido_reembolso|floatformat:2 }}</strong></div>
-      <div class="summary-card"><span>Adiantamento</span><strong>R$ {{ pdf.totais.valor_adiantamento|floatformat:2 }}</strong></div>
-      <div class="summary-card balance"><span>Ressarcir técnico</span><strong>R$ {{ pdf.total_reembolso_tecnico|floatformat:2 }}</strong></div>
+    <div class="km-summary-grid">
+      <div class="summary-card"><span>KM em rota</span><strong>{{ pdf.km_rota_percorrido|floatformat:2 }} km</strong></div>
+      <div class="summary-card"><span>Deslocamento interno</span><strong>{{ pdf.km_interno_percorrido|floatformat:2 }} km</strong></div>
+      <div class="summary-card"><span>KM total percorrido</span><strong>{{ pdf.km_total_percorrido|floatformat:2 }} km</strong></div>
     </div>
+    {% if pdf.km_divergencia_ressarcivel %}<p class="accounting-note">KM percorrido e KM ressarcível diferem por rejeições ou ajustes. KM elegível ao ressarcimento: <strong>{{ pdf.km_ressarcivel|floatformat:2 }} km</strong>.</p>{% endif %}
+    <div class="financial-panels">
+      <div class="financial-panel reimbursement-panel">
+        <h3>{% if pdf.relatorio.tipo_reembolso == "nao_reembolsavel" %}Composição financeira do relatório{% else %}Reembolso ao técnico{% endif %}</h3>
+        {% if pdf.relatorio.tipo_reembolso != "nao_reembolsavel" %}<p class="panel-beneficiary"><span>Beneficiário</span><strong>{{ pdf.relatorio.tecnico_reembolso_nome|default:"Não informado" }}</strong></p>{% endif %}
+        <dl class="financial-breakdown">
+          <div><dt>Despesas aprovadas pagas pelo técnico</dt><dd>R$ {{ pdf.total_despesas_tecnico_aprovadas|floatformat:2 }}</dd></div>
+          <div><dt>{% if pdf.relatorio.tipo_reembolso == "nao_reembolsavel" %}Valor de KM atribuído ao técnico{% else %}Reembolso de quilometragem{% endif %}</dt><dd>R$ {{ pdf.total_km_reembolso_tecnico|floatformat:2 }}</dd></div>
+          <div><dt>Adiantamentos</dt><dd>− R$ {{ pdf.totais.valor_adiantamento|floatformat:2 }}</dd></div>
+          {% if pdf.totais.valor_removido_reembolso %}<div><dt>Valores removidos/ajustados</dt><dd>R$ {{ pdf.totais.valor_removido_reembolso|floatformat:2 }}</dd></div>{% endif %}
+          <div><dt>Despesas pagas pela empresa (fora do reembolso)</dt><dd>R$ {{ pdf.total_despesas_empresa_aprovadas|floatformat:2 }}</dd></div>
+        </dl>
+        <div class="net-balance"><span>{% if pdf.relatorio.tipo_reembolso == "nao_reembolsavel" %}Saldo contábil (não representa reembolso){% elif pdf.total_reembolso_tecnico < 0 %}Valor líquido a devolver à empresa{% elif pdf.total_reembolso_tecnico == 0 %}Valor líquido{% else %}Valor líquido a receber{% endif %}</span><strong>R$ {{ pdf.total_reembolso_tecnico|floatformat:2 }}</strong></div>
+      </div>
+      <div class="financial-panel client-panel">
+        {% if pdf.exibe_cobranca_cliente %}
+        <h3>Componentes relacionados ao cliente</h3>
+        <dl class="financial-breakdown">
+          <div><dt>KM final nos rateios após conferência</dt><dd>R$ {{ pdf.total_km_cobrar_cliente|floatformat:2 }}</dd></div>
+          {% if pdf.km_cliente_divergencia_aprovacao %}<div><dt>KM calculado pelas tarifas antes dos ajustes</dt><dd>R$ {{ pdf.total_km_cobrar_cliente_calculado|floatformat:2 }}</dd></div>{% endif %}
+          <div><dt>Despesas aprovadas alocadas ao relatório</dt><dd>R$ {{ pdf.total_despesas_alocadas|floatformat:2 }}</dd></div>
+        </dl>
+        <p class="accounting-note">O sistema não mantém um total consolidado de faturamento ao cliente. Os valores de KM e despesas são componentes da prestação de contas; a distribuição aprovada não representa, por si só, valor de nota ou cobrança.</p>
+        {% else %}
+        <h3>Custos da empresa responsável</h3>
+        <dl class="financial-breakdown">
+          <div><dt>KM conforme tarifa interna de referência</dt><dd>R$ {{ pdf.total_km_reembolso_tecnico|floatformat:2 }}</dd></div>
+          <div><dt>Despesas aprovadas pagas pela empresa</dt><dd>R$ {{ pdf.total_despesas_empresa_aprovadas|floatformat:2 }}</dd></div>
+        </dl>
+        <p class="accounting-note">Relatório não reembolsável. Estes valores representam custos internos e não indicam cobrança a cliente.</p>
+        {% endif %}
+      </div>
+    </div>
+    {% if pdf.exibe_composicao_tarifa %}<p class="km-composition">Composição do reembolso de KM: {{ pdf.km_composicao }}</p>{% elif pdf.km_divergencia_ressarcivel %}<p class="accounting-note">O reembolso de KM considera os trechos e ajustes elegíveis; não se aplica uma tarifa média aos quilômetros percorridos.</p>{% endif %}
   </section>
 
   <section class="section">
     <h2>Distribuição por cliente</h2>
-    <table class="data-table compact">
-      <thead>
-        <tr>
-          <th>Cliente</th>
-          <th class="amount">Despesas</th>
-          <th class="amount">KM</th>
-          <th class="amount">Aprovado</th>
-          <th class="amount">Diferença</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for resumo in pdf.distribuicao_clientes %}
-        <tr class="{% if resumo.tem_divergencia %}row-adjusted{% endif %}">
-          <td>
-            {{ resumo.cliente }}
-            {% if resumo.motivo_viagem %}
-              <small>Motivo: {{ resumo.motivo_viagem }}</small>
-            {% endif %}
-          </td>
-          <td class="amount">R$ {{ resumo.despesas_solicitadas|floatformat:2 }}</td>
-          <td class="amount">{{ resumo.km_total|floatformat:2 }}</td>
-          <td class="amount">R$ {{ resumo.total_aprovado|floatformat:2 }}</td>
-          <td class="amount">R$ {{ resumo.diferenca_removida|floatformat:2 }}</td>
-        </tr>
-        {% empty %}
-        <tr><td colspan="5" class="empty">Nenhum cliente consolidado.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    <p class="accounting-note">Valores para acompanhamento da prestação de contas; o total aprovado não representa necessariamente cobrança ou faturamento.</p>
+    {% for resumo in pdf.distribuicao_clientes %}
+    <div class="client-allocation {% if resumo.tem_divergencia %}allocation-adjusted{% endif %}">
+      <div class="allocation-heading"><div><h3>{{ resumo.cliente }}</h3>{% if resumo.motivo_viagem %}<p>Motivo: {{ resumo.motivo_viagem }}</p>{% endif %}</div><span class="badge {% if resumo.tem_divergencia %}badge-warning{% else %}badge-success{% endif %}">{{ resumo.status_financeiro }}</span></div>
+      <div class="allocation-grid">
+        <div><span>Quilometragem</span><strong>{{ resumo.km_total|floatformat:2 }} km</strong></div>
+        <div><span>Reembolso de KM ao técnico</span><strong>R$ {{ resumo.valor_km_reembolso_tecnico|floatformat:2 }}</strong></div>
+        <div><span>Excesso/redução de KM</span><strong>R$ {{ resumo.excesso_reducao_km|floatformat:2 }}</strong></div>
+        <div><span>Despesas solicitadas</span><strong>R$ {{ resumo.despesas_solicitadas|floatformat:2 }}</strong></div>
+        <div><span>Total solicitado</span><strong>R$ {{ resumo.total_solicitado|floatformat:2 }}</strong></div>
+        <div><span>Total aprovado</span><strong>R$ {{ resumo.total_aprovado|floatformat:2 }}</strong></div>
+        <div><span>Diferença</span><strong>R$ {{ resumo.diferenca_removida|floatformat:2 }}</strong></div>
+        <div><span>Itens rejeitados</span><strong>{{ resumo.itens_rejeitados }}</strong></div>
+      </div>
+    </div>
+    {% empty %}<p class="empty">Nenhum cliente consolidado.</p>{% endfor %}
   </section>
 
   <section class="section">
@@ -160,9 +180,15 @@
           <td class="amount">R$ {{ trecho.excesso_reducao|floatformat:2 }}</td>
           <td><span class="badge badge-{{ trecho.badge }}">{{ trecho.status }}</span></td>
         </tr>
+        {% if trecho.rateios %}<tr class="subrow"><td colspan="7"><strong>Rateios:</strong> {% for rateio in trecho.rateios %}{{ rateio.cliente }}: {{ rateio.km|floatformat:2 }} km, ressarcimento R$ {{ rateio.valor_reembolso_tecnico|floatformat:2 }}, cobrança calculada R$ {{ rateio.valor_final|floatformat:2 }}{% if not forloop.last %}; {% endif %}{% endfor %}</td></tr>{% endif %}
         {% empty %}
-        <tr><td colspan="7" class="empty">Nenhum trecho KM registrado.</td></tr>
+        {% if not pdf.km_excedente.km_total %}<tr><td colspan="7" class="empty">Nenhum deslocamento registrado.</td></tr>{% endif %}
         {% endfor %}
+        {% if pdf.km_excedente.km_total > 0 %}
+        <tr class="internal-km-row"><td>-</td><td><strong>Deslocamento interno</strong><small>{{ pdf.km_excedente.observacao|default:"Deslocamento interno" }}</small></td><td class="amount">{{ pdf.km_excedente.km_total|floatformat:2 }}</td><td class="amount">R$ {{ pdf.km_excedente.total_reembolso_tecnico|floatformat:2 }}</td><td class="amount">R$ {{ pdf.km_excedente.total_cliente|floatformat:2 }}</td><td class="amount">R$ {{ pdf.km_excedente.total_excesso_reducao|floatformat:2 }}</td><td><span class="badge badge-info">REGISTRADO</span></td></tr>
+        {% if pdf.km_excedente.rateios %}<tr class="subrow"><td colspan="7"><strong>Rateios:</strong> {% for rateio in pdf.km_excedente.rateios %}{{ rateio.cliente }}: {{ rateio.km|floatformat:2 }} km, ressarcimento R$ {{ rateio.valor_reembolso_tecnico|floatformat:2 }}, cobrança calculada R$ {{ rateio.valor_final|floatformat:2 }}{% if not forloop.last %}; {% endif %}{% endfor %}</td></tr>{% endif %}
+        {% endif %}
+        <tr class="table-total"><th colspan="2">Totais</th><th class="amount">{{ pdf.km_total_percorrido|floatformat:2 }} km</th><th class="amount">R$ {{ pdf.total_km_reembolso_tecnico|floatformat:2 }}</th><th class="amount">R$ {{ pdf.total_km_cobrar_cliente|floatformat:2 }}</th><th class="amount">R$ {{ pdf.total_excesso_reducao_km|floatformat:2 }}</th><th></th></tr>
       </tbody>
     </table>
   </section>
