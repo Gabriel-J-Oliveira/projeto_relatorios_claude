@@ -1,7 +1,7 @@
 :root {
   --rv-motion-fast: 150ms;
   --rv-motion-standard: 200ms;
-  --rv-motion-theme: 500ms;
+  --rv-motion-theme: 850ms;
   --rv-motion-ease: cubic-bezier(.25, .1, .25, 1);
   --rv-motion-reveal-ease: cubic-bezier(.42, 0, .25, 1);
   --rv-motion-lift: 4px;

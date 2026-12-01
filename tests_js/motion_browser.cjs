@@ -36,7 +36,7 @@ async function reveal(page, next, evidence, touch = false) {
   });
   assert.equal(transition.x, rect.x + rect.width / 2);
   assert.equal(transition.y, rect.y + rect.height / 2);
-  assert.equal(transition.time, 500);
+  assert.equal(transition.time, 850);
   assert.equal(transition.old, 'none');
   assert.ok(transition.icons, 'The existing moon and sun are animated');
   const currentRadius = Number(transition.clip.match(/^circle\(([\d.]+)px/)[1]);
@@ -110,6 +110,12 @@ async function menus(page, theme, mobile = false) {
     assert.equal(response.status(), 200);
     assert.equal(page.url(), url);
     assert.equal(await page.evaluate(() => window.bootstrap.Dropdown.VERSION), '5.3.3');
+    const favicon = await page.locator('link[rel="icon"]').getAttribute('href');
+    assert.match(favicon, /favicon\.ico(?:\?|$)/i);
+    const iconResponse = await page.request.get(new URL(favicon, page.url()).toString());
+    assert.equal(iconResponse.status(), 200);
+    const iconBytes = await iconResponse.body();
+    assert.deepEqual([...iconBytes.subarray(0, 4)], [0, 0, 1, 0]);
     return {context, page, errors};
   };
 
