@@ -99,6 +99,7 @@ class CodigoPermissao:
 
     CADASTROS_CLIENTES_GERENCIAR = "cadastros.clientes.gerenciar"
     CADASTROS_TECNICOS_CRIAR = "cadastros.tecnicos.criar"
+    CADASTROS_TECNICOS_EDITAR_LOCAL = "cadastros.tecnicos.editar_local"
     CADASTROS_TECNICOS_GERENCIAR = "cadastros.tecnicos.gerenciar"
     CADASTROS_ADIANTAMENTOS_GERENCIAR = "cadastros.adiantamentos.gerenciar"
     CADASTROS_GERENCIAR = "cadastros.gerenciar"
@@ -425,6 +426,17 @@ def _catalogo():
             CodigoPermissao.CADASTROS_TECNICOS_CRIAR,
             "Cadastrar técnico manualmente",
             "Cria um cadastro local de técnico, sem criar uma conta de acesso. Exclusivo de Full Access protegido.",
+            CategoriaPermissao.CADASTROS,
+            EscopoPermissao.GLOBAL,
+            _global(lambda usuario: usuario_tem_full_access_erp(usuario)),
+            regra_legada="Full Access protegido",
+            sensibilidade=SensibilidadePermissao.CRITICA,
+            exclusiva_full_access=True,
+        ),
+        CodigoPermissao.CADASTROS_TECNICOS_EDITAR_LOCAL: PermissaoTecnica(
+            CodigoPermissao.CADASTROS_TECNICOS_EDITAR_LOCAL,
+            "Editar técnico local",
+            "Edita cadastros locais sem vínculo com o AD ou com uma conta de acesso. Exclusivo de Full Access protegido.",
             CategoriaPermissao.CADASTROS,
             EscopoPermissao.GLOBAL,
             _global(lambda usuario: usuario_tem_full_access_erp(usuario)),
@@ -1084,6 +1096,10 @@ def definir_override_permissao(usuario, codigo, estado, alterado_por=None):
 
 def usuario_pode_cadastrar_tecnico(usuario):
     return usuario_tem_permissao(usuario, CodigoPermissao.CADASTROS_TECNICOS_CRIAR)
+
+
+def usuario_pode_editar_tecnico_local(usuario):
+    return usuario_tem_permissao(usuario, CodigoPermissao.CADASTROS_TECNICOS_EDITAR_LOCAL)
 
 
 def usuario_pode_acessar_central_permissoes(usuario):

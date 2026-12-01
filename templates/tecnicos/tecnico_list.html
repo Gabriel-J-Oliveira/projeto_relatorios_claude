@@ -86,7 +86,7 @@
             <td class="small text-muted">{{ t.setor.nome|default:"-" }}</td>
             <td class="small text-muted">{{ t.funcao_setor|default:"Usuário" }}</td>
             <td>
-              {% if t.origem_ad %}
+              {% if t.possui_vinculo_ad %}
                 <span class="badge bg-info-subtle text-info rounded-pill px-2">AD</span>
               {% else %}
                 <span class="badge bg-body-tertiary text-body-secondary rounded-pill px-2">Local</span>
@@ -110,6 +110,12 @@
                    class="btn btn-sm btn-outline-primary" title="Visualizar">
                   <i class="bi bi-eye"></i>
                 </a>
+                {% if pode_editar_tecnico_local and not t.possui_vinculo_ad and not t.possui_conta_acesso %}
+                  <a href="{% url 'relatorios:tecnico_update' t.pk %}" class="btn btn-sm btn-outline-primary"
+                     title="Editar técnico" aria-label="Editar {{ t.nome }}">
+                    <i class="bi bi-pencil" aria-hidden="true"></i>
+                  </a>
+                {% endif %}
               </div>
             </td>
           </tr>

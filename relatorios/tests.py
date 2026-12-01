@@ -1147,6 +1147,7 @@ def _permitir_entrada_erp_central(usuario, alterado_por=None):
 )
 class CadastroManualTecnicoTests(TestCase):
     codigo = CodigoPermissao.CADASTROS_TECNICOS_CRIAR
+    codigo_editar = CodigoPermissao.CADASTROS_TECNICOS_EDITAR_LOCAL
 
     def setUp(self):
         User = get_user_model()
@@ -1221,22 +1222,103 @@ class CadastroManualTecnicoTests(TestCase):
 
     def test_capacidade_aparece_na_central_mas_nao_pode_ser_delegada(self):
         for usuario, esperado in ((self.full, "Permitido"), (self.admin, "Negado")):
-            linha = next(
-                item for item in permissoes_usuario_para_ui(usuario, self.full)
-                if item.permissao.codigo == self.codigo
-            )
-            self.assertTrue(linha.readonly)
-            self.assertEqual(linha.estado_central, esperado)
-        with self.assertRaises(PermissaoCentralError):
-            salvar_override_central(
-                administrador=self.full, usuario_alvo=self.admin, codigo=self.codigo, estado="permitir"
-            )
-        with self.assertRaises(PermissaoCentralError):
-            preparar_preview_replicacao_permissoes(
-                administrador=self.full, usuario_fonte=self.admin,
-                destino_ids=[self.full.pk], codigos=[self.codigo], modo="exato",
-            )
-        self.assertFalse(PermissaoUsuarioOverride.objects.filter(codigo=self.codigo).exists())
+            linhas = {item.permissao.codigo: item for item in permissoes_usuario_para_ui(usuario, self.full)}
+            for codigo in (self.codigo, self.codigo_editar):
+                self.assertTrue(linhas[codigo].readonly)
+                self.assertEqual(linhas[codigo].estado_central, esperado)
+        for codigo in (self.codigo, self.codigo_editar):
+            with self.assertRaises(PermissaoCentralError):
+                salvar_override_central(
+                    administrador=self.full, usuario_alvo=self.admin, codigo=codigo, estado="permitir"
+                )
+            with self.assertRaises(PermissaoCentralError):
+                preparar_preview_replicacao_permissoes(
+                    administrador=self.full, usuario_fonte=self.admin,
+                    destino_ids=[self.full.pk], codigos=[codigo], modo="exato",
+                )
+            self.assertFalse(PermissaoUsuarioOverride.objects.filter(codigo=codigo).exists())
+
+    def test_full_edita_cadastro_local_existente_sem_criar_outro(self):
+        tecnico = Tecnico.objects.create(nome="Antes", email="local@example.com")
+        setor = Setor.objects.create(nome="Suporte", slug="suporte")
+        editar = reverse("relatorios:tecnico_update", args=[tecnico.pk])
+        detalhe = reverse("relatorios:tecnico_detail", args=[tecnico.pk])
+        self.client.force_login(self.full)
+        self.assertContains(self.client.get(self.lista), editar)
+        self.assertContains(self.client.get(detalhe), editar)
+        self.assertContains(self.client.get(editar), 'value="Antes"')
+        dados = {
+            "nome": "Depois", "email": "LOCAL@example.com", "telefone": "45999990000",
+            "setor": setor.pk, "funcao_setor": "Suporte técnico", "ad_username": "forjado", "origem_ad": "on",
+        }
+        with self.settings(PERMISSOES_CENTRAL_ENABLED=True):
+            self.assertRedirects(self.client.post(editar, dados), detalhe)
+        tecnico.refresh_from_db()
+        self.assertEqual(tecnico.nome, "Depois")
+        self.assertEqual(tecnico.email, "local@example.com")
+        self.assertEqual(tecnico.telefone, dados["telefone"])
+        self.assertEqual(tecnico.funcao_setor, dados["funcao_setor"])
+        self.assertEqual(tecnico.setor, setor)
+        self.assertTrue(tecnico.setor_confirmado)
+        self.assertEqual(tecnico.setor_atualizado_por, self.full)
+        self.assertFalse(tecnico.ativo)
+        self.assertFalse(tecnico.possui_vinculo_ad)
+        self.assertFalse(RelatorioTecnicoForm().fields["tecnicos_equipe"].queryset.filter(pk=tecnico.pk).exists())
+
+    def test_lista_e_endpoint_bloqueiam_vinculos_ad_ou_conta_de_acesso(self):
+        contas_protegidas = (
+            Tecnico.objects.create(nome="Importado", email="ad@example.com", origem_ad=True),
+            Tecnico.objects.create(nome="Login AD", email="login@example.com", ad_username="login.ad"),
+            Tecnico.objects.create(nome="Conta vinculada", email=self.admin.email.upper()),
+        )
+        self.client.force_login(self.full)
+        lista = self.client.get(self.lista)
+        for tecnico in contas_protegidas:
+            with self.subTest(tecnico=tecnico.pk):
+                editar = reverse("relatorios:tecnico_update", args=[tecnico.pk])
+                self.assertNotContains(lista, editar)
+                self.assertEqual(self.client.get(editar).status_code, 403)
+                self.assertEqual(self.client.post(editar, self.dados).status_code, 403)
+                tecnico.refresh_from_db()
+                self.assertNotEqual(tecnico.nome, self.dados["nome"])
+
+    def test_post_revalida_vinculo_ad_depois_de_abrir_formulario(self):
+        tecnico = Tecnico.objects.create(nome="Antes", email="local@example.com")
+        editar = reverse("relatorios:tecnico_update", args=[tecnico.pk])
+        self.client.force_login(self.full)
+        self.assertEqual(self.client.get(editar).status_code, 200)
+        Tecnico.objects.filter(pk=tecnico.pk).update(ad_sincronizado_em=timezone.now())
+        self.assertEqual(self.client.post(editar, self.dados).status_code, 403)
+        tecnico.refresh_from_db()
+        self.assertEqual(tecnico.nome, "Antes")
+
+    def test_nao_permite_editar_tecnico_para_email_de_outro_cadastro_ou_usuario(self):
+        tecnico = Tecnico.objects.create(nome="Antes", email="local@example.com")
+        outro = Tecnico.objects.create(nome="Outro", email="outro@example.com")
+        editar = reverse("relatorios:tecnico_update", args=[tecnico.pk])
+        self.client.force_login(self.full)
+        for email, erro in (
+            (outro.email.upper(), "Já existe um técnico cadastrado com este e-mail."),
+            (self.admin.email.upper(), "Este e-mail já está vinculado a uma conta de acesso."),
+        ):
+            with self.subTest(email=email):
+                self.assertContains(self.client.post(editar, {**self.dados, "email": email}), erro)
+                tecnico.refresh_from_db()
+                self.assertEqual(tecnico.email, "local@example.com")
+                self.assertEqual(tecnico.nome, "Antes")
+
+    def test_superuser_sem_full_nao_edita_por_url_nem_com_override(self):
+        tecnico = Tecnico.objects.create(nome="Antes", email="local@example.com")
+        editar = reverse("relatorios:tecnico_update", args=[tecnico.pk])
+        PermissaoUsuarioOverride.objects.create(usuario=self.admin, codigo=self.codigo_editar, estado="permitir")
+        self.client.force_login(self.admin)
+        for central in (False, True):
+            with self.subTest(central=central), self.settings(PERMISSOES_CENTRAL_ENABLED=central):
+                self.assertNotContains(self.client.get(self.lista), editar)
+                self.assertEqual(self.client.get(editar).status_code, 403)
+                self.assertEqual(self.client.post(editar, self.dados).status_code, 403)
+        tecnico.refresh_from_db()
+        self.assertEqual(tecnico.nome, "Antes")
 
 
 class RelatorioStatusAutorizacaoTests(SimpleTestCase):

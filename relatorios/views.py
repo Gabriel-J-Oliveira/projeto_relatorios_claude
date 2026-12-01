@@ -16,7 +16,7 @@ from django.core.paginator import Paginator
 from django.core.exceptions import PermissionDenied, RequestDataTooBig, SuspiciousOperation, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.utils import OperationalError, ProgrammingError
-from django.db.models import Q, Sum
+from django.db.models import Exists, OuterRef, Q, Sum
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.http.multipartparser import MultiPartParserError
 from django.shortcuts import get_object_or_404, redirect, render
@@ -157,6 +157,7 @@ from .services.permissoes_service import (
     usuario_pode_acessar_central_permissoes,
     usuario_pode_acessar_diretorio_usuarios,
     usuario_pode_cadastrar_tecnico,
+    usuario_pode_editar_tecnico_local,
     usuario_tem_full_access_erp,
     usuario_tem_perfil_somente_leitura_global,
     usuario_tem_permissao,
@@ -5936,6 +5937,11 @@ def relatorio_valores_financeiros_json(request, pk):
 # ─────────────────────────────────────────────
 
 
+def _tecnicos_com_vinculo_a_conta(queryset):
+    contas = get_user_model().objects.filter(email__iexact=OuterRef("email"))
+    return queryset.annotate(possui_conta_acesso=Exists(contas))
+
+
 class TecnicoListView(TecnicoGerenciarMixin, ListView):
     model = Tecnico
     template_name = "tecnicos/tecnico_list.html"
@@ -5943,7 +5949,7 @@ class TecnicoListView(TecnicoGerenciarMixin, ListView):
     paginate_by = 20
 
     def get_queryset(self):
-        qs = Tecnico.objects.select_related("setor").all()
+        qs = _tecnicos_com_vinculo_a_conta(Tecnico.objects.select_related("setor"))
         busca = self.request.GET.get("busca", "").strip()
         if busca:
             qs = qs.filter(
@@ -5963,13 +5969,14 @@ class TecnicoListView(TecnicoGerenciarMixin, ListView):
         ctx["tecnicos_total_filtrado"] = ctx["paginator"].count if ctx.get("paginator") else len(ctx.get("tecnicos", []))
         ctx["tecnicos_qtd_pagina"] = len(ctx.get("tecnicos", []))
         ctx["pode_cadastrar_tecnico"] = usuario_pode_cadastrar_tecnico(self.request.user)
+        ctx["pode_editar_tecnico_local"] = usuario_pode_editar_tecnico_local(self.request.user)
         return ctx
 
 
 @login_required
 @exigir_gerenciar_tecnicos
 def tecnico_detail_view(request, pk):
-    tecnico = get_object_or_404(Tecnico.objects.select_related("setor"), pk=pk)
+    tecnico = get_object_or_404(_tecnicos_com_vinculo_a_conta(Tecnico.objects.select_related("setor")), pk=pk)
     usuario = None
     if tecnico.email:
         from django.contrib.auth import get_user_model
@@ -5987,8 +5994,41 @@ def tecnico_detail_view(request, pk):
             "usuario_vinculado": usuario,
             "tipo_usuario": tipo_usuario,
             "titulo_pagina": "Detalhe do técnico",
+            "pode_editar_tecnico_local": usuario_pode_editar_tecnico_local(request.user),
         },
     )
+
+
+def _salvar_tecnico_local(form, usuario):
+    tecnico = form.save(commit=False)
+    criando = tecnico.pk is None
+    campos = set(form.changed_data)
+    if not criando and not campos:
+        return True
+
+    if (criando and tecnico.setor_id) or (not criando and campos & {"setor", "funcao_setor"}):
+        tecnico.setor_confirmado = bool(tecnico.setor_id)
+        tecnico.setor_origem = OrigemSetorUsuario.ADMIN
+        tecnico.setor_atualizado_em = timezone.now()
+        tecnico.setor_atualizado_por = usuario
+        campos.update(("setor_confirmado", "setor_origem", "setor_atualizado_em", "setor_atualizado_por"))
+
+    try:
+        with transaction.atomic():
+            tecnico.save(update_fields=None if criando else campos)
+    except IntegrityError:
+        if not Tecnico.objects.filter(email__iexact=tecnico.email).exclude(pk=tecnico.pk).exists():
+            raise
+        form.add_error("email", form.erro_email_duplicado)
+        return False
+
+    logger.info(
+        "Tecnico local %s. tecnico_id=%s ator_id=%s",
+        "cadastrado" if criando else "atualizado",
+        tecnico.pk,
+        usuario.pk,
+    )
+    return True
 
 
 @login_required
@@ -5998,33 +6038,35 @@ def tecnico_create_view(request):
         raise PermissionDenied("Sem permissão para cadastrar técnicos.")
 
     form = TecnicoForm(request.POST if request.method == "POST" else None)
-    if request.method == "POST" and form.is_valid():
-        tecnico = form.save(commit=False)
-        if tecnico.setor_id:
-            tecnico.setor_confirmado = True
-            tecnico.setor_origem = OrigemSetorUsuario.ADMIN
-            tecnico.setor_atualizado_em = timezone.now()
-            tecnico.setor_atualizado_por = request.user
-        try:
-            with transaction.atomic():
-                tecnico.save()
-        except IntegrityError:
-            if not Tecnico.objects.filter(email__iexact=tecnico.email).exists():
-                raise
-            form.add_error("email", form.erro_email_duplicado)
-        else:
-            logger.info("Tecnico local cadastrado. tecnico_id=%s ator_id=%s", tecnico.pk, request.user.pk)
-            messages.success(request, "Técnico cadastrado com sucesso.")
-            return redirect("relatorios:tecnico_list")
+    if request.method == "POST" and form.is_valid() and _salvar_tecnico_local(form, request.user):
+        messages.success(request, "Técnico cadastrado com sucesso.")
+        return redirect("relatorios:tecnico_list")
 
     return render(request, "tecnicos/tecnico_form.html", {"form": form, "titulo_pagina": "Novo técnico"})
 
 
 @login_required
-@exigir_gerenciar_tecnicos
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
 def tecnico_update_view(request, pk):
-    messages.info(request, "Esta tela é somente leitura. A edição manual não está disponível.")
-    return redirect("relatorios:tecnico_detail", pk=pk)
+    if not usuario_pode_editar_tecnico_local(request.user):
+        raise PermissionDenied("Sem permissão para editar técnicos locais.")
+
+    queryset = _tecnicos_com_vinculo_a_conta(Tecnico.objects.all())
+    if request.method == "POST":
+        queryset = queryset.select_for_update()
+    tecnico = get_object_or_404(queryset, pk=pk)
+    if tecnico.possui_vinculo_ad or tecnico.possui_conta_acesso:
+        raise PermissionDenied("Técnicos vinculados ao AD ou a uma conta de acesso não podem ser editados aqui.")
+
+    form = TecnicoForm(request.POST if request.method == "POST" else None, instance=tecnico)
+    if request.method == "POST" and form.is_valid() and _salvar_tecnico_local(form, request.user):
+        messages.success(request, "Técnico atualizado com sucesso.")
+        return redirect("relatorios:tecnico_detail", pk=pk)
+    return render(
+        request, "tecnicos/tecnico_form.html",
+        {"form": form, "titulo_pagina": "Editar técnico", "tecnico": tecnico},
+    )
 
 
 @login_required

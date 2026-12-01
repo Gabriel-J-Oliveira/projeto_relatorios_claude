@@ -401,6 +401,16 @@ class Tecnico(models.Model):
         verbose_name_plural = "Técnicos"
         ordering = ["nome"]
 
+    @property
+    def possui_vinculo_ad(self):
+        return bool(
+            self.origem_ad
+            or self.ad_username
+            or self.ad_user_principal_name
+            or self.ad_distinguished_name
+            or self.ad_sincronizado_em
+        )
+
     def __str__(self):
         return self.nome
 

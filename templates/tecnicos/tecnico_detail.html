@@ -14,6 +14,11 @@
 {% endblock %}
 
 {% block page_actions %}
+  {% if pode_editar_tecnico_local and not tecnico.possui_vinculo_ad and not tecnico.possui_conta_acesso %}
+    <a href="{% url 'relatorios:tecnico_update' tecnico.pk %}" class="btn btn-sm btn-primary">
+      <i class="bi bi-pencil me-1" aria-hidden="true"></i>Editar
+    </a>
+  {% endif %}
   <a href="{% url 'relatorios:tecnico_list' %}" class="btn btn-sm btn-outline-secondary">
     <i class="bi bi-arrow-left me-1"></i>Voltar
   </a>
@@ -71,7 +76,7 @@
           <div class="col-12 col-md-6">
             <div class="border rounded-2 p-3 h-100">
               <div class="text-muted small mb-1">Origem</div>
-              <div class="fw-semibold">{% if tecnico.origem_ad %}Active Directory{% else %}Local{% endif %}</div>
+              <div class="fw-semibold">{% if tecnico.possui_vinculo_ad %}Active Directory{% else %}Local{% endif %}</div>
             </div>
           </div>
           <div class="col-12 col-md-6">

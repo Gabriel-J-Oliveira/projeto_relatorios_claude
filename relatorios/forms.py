@@ -1350,6 +1350,8 @@ class TecnicoForm(BootstrapMixin, forms.ModelForm):
         email = self.cleaned_data["email"].lower()
         if Tecnico.objects.filter(email__iexact=email).exclude(pk=self.instance.pk).exists():
             raise forms.ValidationError(self.erro_email_duplicado)
+        if self.instance.pk and get_user_model().objects.filter(email__iexact=email).exists():
+            raise forms.ValidationError("Este e-mail já está vinculado a uma conta de acesso.")
         return email
 
 
