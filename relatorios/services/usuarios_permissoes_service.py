@@ -257,6 +257,9 @@ def _overrides_map(usuario):
 def _estado_efetivo_basico(usuario, codigo, overrides):
     if usuario_tem_full_access_erp(usuario):
         return codigo != CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL, "Full Access protegido"
+    permissao = obter_permissao(codigo)
+    if permissao and permissao.exclusiva_full_access:
+        return False, "Exclusiva de Full Access protegido"
     estado = overrides.get(codigo)
     if codigo == CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL:
         return estado == EstadoPermissaoUsuario.PERMITIR, "Restricao global somente leitura"
@@ -281,7 +284,8 @@ def permissoes_usuario_para_ui(usuario, administrador):
     overrides_admin = _overrides_map(administrador)
     central_ativa = motor_central_ativo_para(usuario)
     linhas = []
-    for codigo in CODIGOS_CENTRAL_USUARIOS_V1:
+    codigos_protegidos = tuple(p.codigo for p in listar_permissoes() if p.exclusiva_full_access)
+    for codigo in (*CODIGOS_CENTRAL_USUARIOS_V1, *codigos_protegidos):
         permissao = obter_permissao(codigo)
         if not permissao:
             continue
@@ -439,6 +443,8 @@ def _exigir_administrador(administrador):
 
 
 def _erros_delegacao(administrador, alvo, overrides_alvo, codigos, overrides_admin=None):
+    if any(obter_permissao(codigo).exclusiva_full_access for codigo in codigos):
+        return ["Permissao exclusiva de Full Access protegido nao aceita overrides."]
     if usuario_tem_full_access_erp(alvo):
         return ["Full Access protegido nao pode receber overrides."]
     if administrador.pk == alvo.pk:
@@ -480,6 +486,8 @@ def _usuarios_bloqueados(ids):
 def validar_alteracao_override(*, administrador, usuario_alvo, codigo, estado):
     _exigir_administrador(administrador)
     permissao = obter_permissao(codigo)
+    if permissao and permissao.exclusiva_full_access:
+        raise PermissaoCentralError("Permissao exclusiva de Full Access protegido nao aceita overrides.")
     if not permissao or codigo not in CODIGOS_CENTRAL_USUARIOS_V1:
         raise PermissaoCentralError("Codigo de permissao invalido para esta Central.")
     if estado not in ESTADOS_VALIDOS:

@@ -47,7 +47,7 @@
           <div class="col-12 col-md-6">
             <div class="border rounded-2 p-3 h-100">
               <div class="text-muted small mb-1">Usuário/login</div>
-              <div class="fw-semibold">{{ tecnico.ad_username|default:usuario_vinculado.username|default:"-" }}</div>
+              <div class="fw-semibold">{% firstof tecnico.ad_username usuario_vinculado.username "-" %}</div>
             </div>
           </div>
           <div class="col-12 col-md-6">

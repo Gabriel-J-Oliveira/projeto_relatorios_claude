@@ -10,7 +10,13 @@
   <li class="breadcrumb-item active">Técnicos</li>
 {% endblock %}
 
-{% block page_actions %}{% endblock %}
+{% block page_actions %}
+  {% if pode_cadastrar_tecnico %}
+    <a href="{% url 'relatorios:tecnico_create' %}" class="btn btn-primary d-flex align-items-center gap-1">
+      <i class="bi bi-plus-lg" aria-hidden="true"></i> Novo técnico
+    </a>
+  {% endif %}
+{% endblock %}
 
 {% block content %}
 

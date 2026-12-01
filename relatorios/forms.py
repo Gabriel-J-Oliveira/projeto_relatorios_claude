@@ -1340,9 +1340,17 @@ class RelatorioFiltroForm(BootstrapMixin, forms.Form):
 
 
 class TecnicoForm(BootstrapMixin, forms.ModelForm):
+    erro_email_duplicado = "Já existe um técnico cadastrado com este e-mail."
+
     class Meta:
         model = Tecnico
         fields = ["nome", "email", "telefone", "setor", "funcao_setor", "ativo"]
+
+    def clean_email(self):
+        email = self.cleaned_data["email"].lower()
+        if Tecnico.objects.filter(email__iexact=email).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError(self.erro_email_duplicado)
+        return email
 
 
 class ClienteForm(BootstrapMixin, forms.ModelForm):

@@ -98,6 +98,7 @@ class CodigoPermissao:
     FINANCEIRO_ALTERAR_ITENS = "financeiro.alterar_itens"
 
     CADASTROS_CLIENTES_GERENCIAR = "cadastros.clientes.gerenciar"
+    CADASTROS_TECNICOS_CRIAR = "cadastros.tecnicos.criar"
     CADASTROS_TECNICOS_GERENCIAR = "cadastros.tecnicos.gerenciar"
     CADASTROS_ADIANTAMENTOS_GERENCIAR = "cadastros.adiantamentos.gerenciar"
     CADASTROS_GERENCIAR = "cadastros.gerenciar"
@@ -128,6 +129,7 @@ class PermissaoTecnica:
     regra_legada: str = ""
     sensibilidade: str = SensibilidadePermissao.NORMAL
     natureza: str = NaturezaPermissao.MUTACAO
+    exclusiva_full_access: bool = False
 
 
 def _global(funcao):
@@ -418,6 +420,17 @@ def _catalogo():
             _global(usuario_eh_administrativo),
             regra_legada="usuario_eh_administrativo",
             sensibilidade=SensibilidadePermissao.SENSIVEL,
+        ),
+        CodigoPermissao.CADASTROS_TECNICOS_CRIAR: PermissaoTecnica(
+            CodigoPermissao.CADASTROS_TECNICOS_CRIAR,
+            "Cadastrar técnico manualmente",
+            "Cria um cadastro local de técnico, sem criar uma conta de acesso. Exclusivo de Full Access protegido.",
+            CategoriaPermissao.CADASTROS,
+            EscopoPermissao.GLOBAL,
+            _global(lambda usuario: usuario_tem_full_access_erp(usuario)),
+            regra_legada="Full Access protegido",
+            sensibilidade=SensibilidadePermissao.CRITICA,
+            exclusiva_full_access=True,
         ),
         CodigoPermissao.CADASTROS_TECNICOS_GERENCIAR: PermissaoTecnica(
             CodigoPermissao.CADASTROS_TECNICOS_GERENCIAR,
@@ -744,6 +757,8 @@ def _usuario_tem_permissao_central_impl(usuario, codigo, objeto=None):
         return False
     if not getattr(usuario, "is_authenticated", False) or not getattr(usuario, "is_active", True):
         return False
+    if permissao.exclusiva_full_access:
+        return usuario_tem_full_access_erp(usuario)
     # This legacy umbrella capability is intentionally non-operative in Central.
     if codigo in {
         CodigoPermissao.FINANCEIRO_ATUAR,
@@ -1019,6 +1034,8 @@ def definir_override_permissao(usuario, codigo, estado, alterado_por=None):
     permissao = obter_permissao(codigo)
     if permissao is None:
         raise ValueError("Código de permissão não cadastrado no registry.")
+    if permissao.exclusiva_full_access:
+        raise ValueError("Permissão exclusiva de Full Access protegido não aceita overrides.")
     if estado not in {
         None,
         "",
@@ -1063,6 +1080,10 @@ def definir_override_permissao(usuario, codigo, estado, alterado_por=None):
             estado_novo=estado_novo,
             alterado_por=alterado_por,
         )
+
+
+def usuario_pode_cadastrar_tecnico(usuario):
+    return usuario_tem_permissao(usuario, CodigoPermissao.CADASTROS_TECNICOS_CRIAR)
 
 
 def usuario_pode_acessar_central_permissoes(usuario):

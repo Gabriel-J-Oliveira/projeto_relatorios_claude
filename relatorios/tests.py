@@ -24,6 +24,7 @@ from django.test import RequestFactory, SimpleTestCase, TestCase, override_setti
 from django.urls import reverse
 from django.utils import timezone
 
+from .forms import RelatorioTecnicoForm
 from .models import (
     Adiantamento,
     AnexoRelatorio,
@@ -53,6 +54,7 @@ from .models import (
     RelatorioCliente,
     RelatorioTecnico,
     RelatorioTecnicoEquipe,
+    Setor,
     StatusFinanceiroItem,
     StatusRelatorio,
     Tecnico,
@@ -157,9 +159,14 @@ from .services.politica_valor_service import (
     valor_km_control_sul,
 )
 from .services.relatorio_performance_service import RelatorioPerformanceTracker
-from .services.usuarios_permissoes_service import preparar_preview_replicacao_permissoes
 from .services.dashboard_service import get_dashboard_data
-from .services.usuarios_permissoes_service import CODIGOS_CENTRAL_USUARIOS_V1
+from .services.usuarios_permissoes_service import (
+    CODIGOS_CENTRAL_USUARIOS_V1,
+    PermissaoCentralError,
+    permissoes_usuario_para_ui,
+    preparar_preview_replicacao_permissoes,
+    salvar_override_central,
+)
 from .services.notificacoes_service import obter_notificacoes_usuario
 from .services.workflow_service import aprovar_relatorio
 from .services.snapshot_service import criar_snapshot_financeiro
@@ -1131,6 +1138,105 @@ def _permitir_entrada_erp_central(usuario, alterado_por=None):
         EstadoPermissaoUsuario.PERMITIR,
         alterado_por=alterado_por,
     )
+
+
+@override_settings(
+    PERMISSOES_CENTRAL_ENABLED=False,
+    PERMISSOES_CENTRAL_PILOT_USERS=[],
+    ERP_FULL_ACCESS_USERS=["full.tecnicos"],
+)
+class CadastroManualTecnicoTests(TestCase):
+    codigo = CodigoPermissao.CADASTROS_TECNICOS_CRIAR
+
+    def setUp(self):
+        User = get_user_model()
+        self.full = User.objects.create_user(username="full.tecnicos", is_superuser=True, is_staff=True)
+        self.admin = User.objects.create_user(username="admin.tecnicos", is_superuser=True, is_staff=True)
+        for usuario in (self.full, self.admin):
+            _marcar_cadastro_usuario_completo(usuario)
+            _permitir_entrada_erp_central(usuario)
+        definir_override_permissao(self.admin, CodigoPermissao.CADASTROS_TECNICOS_GERENCIAR, "permitir")
+        self.lista = reverse("relatorios:tecnico_list")
+        self.novo = reverse("relatorios:tecnico_create")
+        self.django_admin = reverse("admin:relatorios_tecnico_add")
+        self.dados = {"nome": "Profissional local", "email": "Pessoa@Example.com", "ativo": "on"}
+
+    def test_full_cadastra_tecnico_local_sem_conta_de_acesso(self):
+        self.client.force_login(self.full)
+        self.assertContains(self.client.get(self.lista), self.novo)
+        form = self.client.get(self.novo)
+        self.assertContains(form, "csrfmiddlewaretoken")
+        for campo in ("nome", "email", "telefone", "setor", "funcao_setor", "ativo"):
+            self.assertContains(form, f'name="{campo}"')
+        setor = Setor.objects.create(nome="Operacional", slug="operacional")
+        usuarios_antes = get_user_model().objects.count()
+        dados_setor = {"setor": setor.pk, "telefone": "45999990000", "funcao_setor": "Técnico de campo"}
+        with self.settings(PERMISSOES_CENTRAL_ENABLED=True):
+            resposta = self.client.post(
+                self.novo, {**self.dados, **dados_setor, "ad_username": "forjado", "origem_ad": "on"}
+            )
+        self.assertRedirects(resposta, self.lista)
+        tecnico = Tecnico.objects.get(email="pessoa@example.com")
+        self.assertEqual(tecnico.setor, setor)
+        self.assertEqual(tecnico.funcao_setor, "Técnico de campo")
+        self.assertEqual(tecnico.telefone, "45999990000")
+        self.assertEqual(tecnico.setor_atualizado_por, self.full)
+        self.assertTrue(tecnico.ativo)
+        self.assertFalse(tecnico.origem_ad)
+        self.assertIsNone(tecnico.ad_username)
+        self.assertEqual(get_user_model().objects.count(), usuarios_antes)
+        self.assertContains(self.client.get(reverse("relatorios:tecnico_detail", args=[tecnico.pk])), "Local")
+        self.assertEqual(self.client.get(self.django_admin).status_code, 200)
+        form_relatorio = RelatorioTecnicoForm(usuario=self.admin)
+        for campo in ("tecnico_responsavel", "tecnicos_equipe", "tecnico_reembolso"):
+            self.assertTrue(form_relatorio.fields[campo].queryset.filter(pk=tecnico.pk).exists())
+
+    def test_post_sem_csrf_nao_cadastra_nem_para_full(self):
+        client = DjangoClient(enforce_csrf_checks=True)
+        client.force_login(self.full)
+        self.assertEqual(client.post(self.novo, self.dados).status_code, 403)
+        self.assertFalse(Tecnico.objects.filter(email__iexact=self.dados["email"]).exists())
+
+    def test_rejeita_email_duplicado_sem_sobrescrever_cadastro_ad(self):
+        original = Tecnico.objects.create(nome="Existente", email="PESSOA@example.com", origem_ad=True)
+        self.client.force_login(self.full)
+        resposta = self.client.post(self.novo, self.dados)
+        self.assertContains(resposta, "Já existe um técnico cadastrado com este e-mail.")
+        self.assertEqual(Tecnico.objects.filter(email__iexact=original.email).count(), 1)
+        original.refresh_from_db()
+        self.assertEqual(original.nome, "Existente")
+        self.assertTrue(original.origem_ad)
+
+    def test_superuser_sem_full_nao_cadastra_em_nenhum_motor(self):
+        PermissaoUsuarioOverride.objects.create(usuario=self.admin, codigo=self.codigo, estado="permitir")
+        self.client.force_login(self.admin)
+        for central in (False, True):
+            with self.subTest(central=central), self.settings(PERMISSOES_CENTRAL_ENABLED=central):
+                self.assertNotContains(self.client.get(self.lista), self.novo)
+                self.assertEqual(self.client.get(self.novo).status_code, 403)
+                self.assertEqual(self.client.post(self.novo, self.dados).status_code, 403)
+                self.assertEqual(self.client.get(self.django_admin).status_code, 403)
+                self.assertEqual(self.client.post(self.django_admin, self.dados).status_code, 403)
+        self.assertFalse(Tecnico.objects.filter(email__iexact=self.dados["email"]).exists())
+
+    def test_capacidade_aparece_na_central_mas_nao_pode_ser_delegada(self):
+        for usuario, esperado in ((self.full, "Permitido"), (self.admin, "Negado")):
+            linha = next(
+                item for item in permissoes_usuario_para_ui(usuario, self.full)
+                if item.permissao.codigo == self.codigo
+            )
+            self.assertTrue(linha.readonly)
+            self.assertEqual(linha.estado_central, esperado)
+        with self.assertRaises(PermissaoCentralError):
+            salvar_override_central(
+                administrador=self.full, usuario_alvo=self.admin, codigo=self.codigo, estado="permitir"
+            )
+        with self.assertRaises(PermissaoCentralError):
+            preparar_preview_replicacao_permissoes(
+                administrador=self.full, usuario_fonte=self.admin,
+                destino_ids=[self.full.pk], codigos=[self.codigo], modo="exato",
+            )
+        self.assertFalse(PermissaoUsuarioOverride.objects.filter(codigo=self.codigo).exists())
 
 
 class RelatorioStatusAutorizacaoTests(SimpleTestCase):

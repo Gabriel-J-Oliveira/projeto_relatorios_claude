@@ -86,8 +86,8 @@ urlpatterns = [
     # Técnicos
     path("tecnicos/", views.TecnicoListView.as_view(), name="tecnico_list"),
     path("tecnicos/<int:pk>/", views.tecnico_detail_view, name="tecnico_detail"),
-    path("tecnicos/novo/", views.tecnico_form_view, name="tecnico_create"),
-    path("tecnicos/<int:pk>/editar/", views.tecnico_form_view, name="tecnico_update"),
+    path("tecnicos/novo/", views.tecnico_create_view, name="tecnico_create"),
+    path("tecnicos/<int:pk>/editar/", views.tecnico_update_view, name="tecnico_update"),
     path("tecnicos/<int:pk>/excluir/", views.tecnico_delete_view, name="tecnico_delete"),
 
     # Clientes

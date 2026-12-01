@@ -27,7 +27,7 @@ from django.utils.text import get_valid_filename
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.http import content_disposition_header, url_has_allowed_host_and_scheme
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django.views.generic import ListView, TemplateView
 
 from .models import (
@@ -40,6 +40,7 @@ from .models import (
     Cliente,
     ItemDespesa,
     Municipio,
+    OrigemSetorUsuario,
     PerfilUsuario,
     PoliticaValor,
     RelatorioAutoSave,
@@ -155,6 +156,7 @@ from .services.permissoes_service import (
     snapshot_overrides_para_consulta,
     usuario_pode_acessar_central_permissoes,
     usuario_pode_acessar_diretorio_usuarios,
+    usuario_pode_cadastrar_tecnico,
     usuario_tem_full_access_erp,
     usuario_tem_perfil_somente_leitura_global,
     usuario_tem_permissao,
@@ -5960,6 +5962,7 @@ class TecnicoListView(TecnicoGerenciarMixin, ListView):
         ctx["busca"] = self.request.GET.get("busca", "")
         ctx["tecnicos_total_filtrado"] = ctx["paginator"].count if ctx.get("paginator") else len(ctx.get("tecnicos", []))
         ctx["tecnicos_qtd_pagina"] = len(ctx.get("tecnicos", []))
+        ctx["pode_cadastrar_tecnico"] = usuario_pode_cadastrar_tecnico(self.request.user)
         return ctx
 
 
@@ -5989,13 +5992,39 @@ def tecnico_detail_view(request, pk):
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
+def tecnico_create_view(request):
+    if not usuario_pode_cadastrar_tecnico(request.user):
+        raise PermissionDenied("Sem permissão para cadastrar técnicos.")
+
+    form = TecnicoForm(request.POST if request.method == "POST" else None)
+    if request.method == "POST" and form.is_valid():
+        tecnico = form.save(commit=False)
+        if tecnico.setor_id:
+            tecnico.setor_confirmado = True
+            tecnico.setor_origem = OrigemSetorUsuario.ADMIN
+            tecnico.setor_atualizado_em = timezone.now()
+            tecnico.setor_atualizado_por = request.user
+        try:
+            with transaction.atomic():
+                tecnico.save()
+        except IntegrityError:
+            if not Tecnico.objects.filter(email__iexact=tecnico.email).exists():
+                raise
+            form.add_error("email", form.erro_email_duplicado)
+        else:
+            logger.info("Tecnico local cadastrado. tecnico_id=%s ator_id=%s", tecnico.pk, request.user.pk)
+            messages.success(request, "Técnico cadastrado com sucesso.")
+            return redirect("relatorios:tecnico_list")
+
+    return render(request, "tecnicos/tecnico_form.html", {"form": form, "titulo_pagina": "Novo técnico"})
+
+
+@login_required
 @exigir_gerenciar_tecnicos
-def tecnico_form_view(request, pk=None):
-    if pk:
-        messages.info(request, "Os dados de técnicos são sincronizados pelo AD. Esta tela é somente leitura.")
-        return redirect("relatorios:tecnico_detail", pk=pk)
-    messages.warning(request, "O cadastro de técnicos é realizado automaticamente a partir do AD.")
-    return redirect("relatorios:tecnico_list")
+def tecnico_update_view(request, pk):
+    messages.info(request, "Esta tela é somente leitura. A edição manual não está disponível.")
+    return redirect("relatorios:tecnico_detail", pk=pk)
 
 
 @login_required

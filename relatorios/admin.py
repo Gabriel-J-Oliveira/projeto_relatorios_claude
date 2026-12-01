@@ -29,6 +29,7 @@ from .models import (
     DespesaLegada,
     KmLegado,
 )
+from .services.permissoes_service import usuario_pode_cadastrar_tecnico
 
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,9 @@ class TecnicoAdmin(admin.ModelAdmin):
     list_filter = ["ativo", "setor", "setor_confirmado", "setor_origem"]
     search_fields = ["nome", "email", "funcao_setor"]
     list_editable = ["ativo"]
+
+    def has_add_permission(self, request):
+        return usuario_pode_cadastrar_tecnico(request.user) and super().has_add_permission(request)
 
 
 # ─────────────────────────────────────────────
