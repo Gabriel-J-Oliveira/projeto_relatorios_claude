@@ -20,13 +20,15 @@
       <!-- Separador -->
       <div class="vr d-none d-lg-inline mx-1"></div>
 
-      <!-- Toggle tema claro/escuro -->
+      <!-- Notificações -->
       {% if request.user.is_authenticated %}
-      <div class="dropdown">
+      <div class="dropdown rv-notifications-dropdown">
         <button class="btn btn-sm btn-outline-secondary rounded-circle position-relative"
                 type="button"
                 data-bs-toggle="dropdown"
                 aria-expanded="false"
+                aria-controls="navbar-notifications"
+                aria-label="Notificações"
                 title="Notificações"
                 style="width: 34px; height: 34px;">
           <i class="bi bi-bell"></i>
@@ -37,9 +39,10 @@
             </span>
           {% endif %}
         </button>
-        <div class="dropdown-menu dropdown-menu-end shadow border-0 mt-2 p-0 overflow-hidden"
+        <div class="dropdown-menu dropdown-menu-end border-0 mt-2 p-0 overflow-hidden rv-motion-menu"
+             id="navbar-notifications"
              style="width:min(380px, calc(100vw - 1.5rem));">
-          <div class="px-3 py-2 border-bottom bg-body-tertiary d-flex align-items-center justify-content-between">
+          <div class="px-3 py-2 border-bottom d-flex align-items-center justify-content-between rv-notification-header">
             <span class="fw-semibold small">Notificações</span>
             {% if notificacoes_usuario_total %}
               <span class="badge text-bg-primary rounded-pill">{{ notificacoes_usuario_total }}</span>
@@ -87,9 +90,15 @@
       <!-- Toggle tema claro/escuro -->
       <button class="btn btn-sm btn-outline-secondary rounded-circle"
               id="theme-toggle"
+              type="button"
+              aria-label="Tema escuro"
+              aria-pressed="false"
               title="Alternar tema"
               style="width: 34px; height: 34px;">
-        <i class="bi bi-moon-stars-fill" id="theme-icon"></i>
+        <span id="theme-icon" aria-hidden="true">
+          <i class="bi bi-moon-stars-fill rv-theme-moon"></i>
+          <i class="bi bi-sun-fill rv-theme-sun"></i>
+        </span>
       </button>
 
       <!-- Avatar / usuário -->
@@ -98,6 +107,8 @@
                 type="button"
                 data-bs-toggle="dropdown"
                 aria-expanded="false"
+                aria-controls="navbar-profile"
+                aria-label="Menu do usuário"
                 style="padding: 4px 12px 4px 4px;">
           <div class="d-flex align-items-center justify-content-center rounded-circle bg-primary text-white fw-bold"
                style="width: 28px; height: 28px; font-size: .75rem;">
@@ -116,7 +127,7 @@
           </span>
           <i class="bi bi-chevron-down small text-muted"></i>
         </button>
-        <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-1">
+        <ul class="dropdown-menu dropdown-menu-end border-0 mt-1 rv-motion-menu" id="navbar-profile">
           {% if request.user.is_authenticated %}
           <li>
             <a class="dropdown-item d-flex align-items-center gap-2" href="{% url 'relatorios:perfil_usuario' %}">

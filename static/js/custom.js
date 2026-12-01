@@ -70,29 +70,6 @@ if (el) {
   });
 }
 
-// ── TOGGLE TEMA CLARO/ESCURO ──
-const themeToggle = document.getElementById('theme-toggle');
-const themeIcon = document.getElementById('theme-icon');
-const html = document.documentElement;
-
-const savedTheme = localStorage.getItem('theme') || 'light';
-html.setAttribute('data-bs-theme', savedTheme);
-if (themeIcon) {
-  themeIcon.className = savedTheme === 'dark' ? 'bi bi-sun-fill' : 'bi bi-moon-stars-fill';
-}
-
-if (themeToggle) {
-  themeToggle.addEventListener('click', () => {
-    const current = html.getAttribute('data-bs-theme');
-    const next = current === 'dark' ? 'light' : 'dark';
-    html.setAttribute('data-bs-theme', next);
-    localStorage.setItem('theme', next);
-    if (themeIcon) {
-      themeIcon.className = next === 'dark' ? 'bi bi-sun-fill' : 'bi bi-moon-stars-fill';
-    }
-  });
-}
-
 //Modal de confirmação de envio sem comprovante
 document.addEventListener("DOMContentLoaded", function () {
 
