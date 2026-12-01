@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
 
-from relatorios.models import StatusFinanceiroItem, StatusRelatorio
+from relatorios.models import StatusFinanceiroItem, StatusRelatorio, TipoEventoHistorico
+from relatorios.services.pdf_interno_layout import logo_controlsul_uri, montar_tabelas_pdf_interno
 from relatorios.services.resumo_cliente_service import resumo_financeiro_por_cliente
 from relatorios.services.snapshot_service import SnapshotError, validar_snapshot_payload
 
@@ -342,17 +343,73 @@ def _km_excedente_snapshot(payload):
     )
 
 
+def _justificativa(titulo, texto, chave=None):
+    return _ns(titulo=titulo, texto=texto, chave=chave, autor=None, data_hora=None, acao=None)
+
+
+def _justificativas_com_eventos(justificativas, eventos):
+    por_chave = {}
+    for evento in eventos:
+        dados = evento.get("dados_json")
+        if not isinstance(dados, dict) or not isinstance(dados.get("motivo"), str):
+            continue
+        motivo = dados["motivo"].strip()
+        tipo = evento.get("tipo_evento")
+        if not motivo:
+            continue
+        if tipo in {TipoEventoHistorico.AJUSTE_SOLICITADO, TipoEventoHistorico.REJEITADO}:
+            chave, titulo = ("relatorio",), "Justificativa financeira"
+        elif tipo == TipoEventoHistorico.ITEM_REJEITADO:
+            tipo_item, item_id = dados.get("tipo_item"), dados.get("item_id")
+            if tipo_item not in ("despesa", "trecho") or not str(item_id).isdecimal():
+                continue
+            chave = (tipo_item, str(item_id))
+            titulo = f"{'Despesa' if tipo_item == 'despesa' else 'Trecho KM'} {item_id}"
+        else:
+            continue
+        nota = _justificativa(titulo, motivo, chave)
+        usuario = evento.get("usuario") or {}
+        nota.autor = usuario.get("nome") or usuario.get("username")
+        nota.data_hora = _datetime(evento.get("data_hora"))
+        nota.acao = evento.get("tipo_evento_label") or TipoEventoHistorico(tipo).label
+        por_chave.setdefault((chave, motivo), []).append(nota)
+
+    resultado = []
+    for nota in justificativas:
+        correspondencias = por_chave.pop((nota.chave, nota.texto.strip()), [])
+        if correspondencias:
+            # Repeated reasons are separate recorded events, not a guess at the latest author.
+            for evento in correspondencias:
+                evento.titulo = nota.titulo
+                evento.texto = nota.texto
+            resultado.extend(correspondencias)
+        else:
+            resultado.append(nota)
+    resultado.extend(evento for grupo in por_chave.values() for evento in grupo)
+    return resultado
+
+
 def _justificativas_snapshot(payload):
     justificativas = []
+    titulos_itens = {
+        f"{prefixo} {item['id']}": (tipo, str(item["id"]))
+        for chave, tipo, prefixo in (
+            ("despesas", "despesa", "Despesa"), ("trechos_km", "trecho", "Trecho KM")
+        )
+        for item in payload.get(chave) or []
+        if item.get("id") is not None
+    }
     for obs in payload.get("observacoes") or []:
         texto = obs.get("texto")
         if texto:
-            justificativas.append(_ns(titulo=obs.get("titulo") or "Observação", texto=texto))
+            titulo = obs.get("titulo") or "Observação"
+            chave = ("relatorio",) if titulo == "Justificativa financeira" else titulos_itens.get(titulo)
+            justificativas.append(_justificativa(titulo, texto, chave))
     for despesa in payload.get("despesas") or []:
         for rateio in despesa.get("rateios") or []:
             if rateio.get("motivo_ajuste"):
                 justificativas.append(
-                    _ns(
+                    _justificativa(
                         titulo=f"Rateio despesa: {despesa.get('descricao') or despesa.get('id')}",
                         texto=rateio.get("motivo_ajuste"),
                     )
@@ -361,12 +418,12 @@ def _justificativas_snapshot(payload):
         for rateio in trecho.get("rateios") or []:
             if rateio.get("motivo_ajuste"):
                 justificativas.append(
-                    _ns(
+                    _justificativa(
                         titulo=f"Rateio KM: {trecho.get('descricao') or trecho.get('id')}",
                         texto=rateio.get("motivo_ajuste"),
                     )
                 )
-    return justificativas
+    return _justificativas_com_eventos(justificativas, payload.get("historico") or [])
 
 
 def _historico_snapshot(payload):
@@ -645,25 +702,35 @@ def _km_excedente_vivo(relatorio):
     )
 
 
-def _justificativas_vivas(relatorio):
+def _justificativas_vivas(relatorio, historicos):
     justificativas = []
     if relatorio.motivo_rejeicao:
-        justificativas.append(_ns(titulo="Justificativa do relatório", texto=relatorio.motivo_rejeicao))
+        justificativas.append(_justificativa("Justificativa do relatório", relatorio.motivo_rejeicao, ("relatorio",)))
     for despesa in relatorio.despesas.all():
         motivo = despesa.motivo_rejeicao or despesa.motivo_recusa
         if motivo:
-            justificativas.append(_ns(titulo=f"Despesa: {despesa.descricao}", texto=motivo))
+            justificativas.append(_justificativa(f"Despesa: {despesa.descricao}", motivo, ("despesa", str(despesa.pk))))
         for rateio in despesa.rateios.all():
             if rateio.motivo_ajuste:
-                justificativas.append(_ns(titulo=f"Rateio despesa: {despesa.descricao}", texto=rateio.motivo_ajuste))
+                justificativas.append(_justificativa(f"Rateio despesa: {despesa.descricao}", rateio.motivo_ajuste))
     for trecho in relatorio.trechos.all():
         motivo = trecho.motivo_rejeicao or trecho.motivo_recusa
         if motivo:
-            justificativas.append(_ns(titulo=f"Trecho KM: {trecho.origem} -> {trecho.destino}", texto=motivo))
+            justificativas.append(_justificativa(
+                f"Trecho KM: {trecho.origem} -> {trecho.destino}", motivo, ("trecho", str(trecho.pk))
+            ))
         for rateio in trecho.rateios.all():
             if rateio.motivo_ajuste:
-                justificativas.append(_ns(titulo=f"Rateio KM: {trecho.origem} -> {trecho.destino}", texto=rateio.motivo_ajuste))
-    return justificativas
+                justificativas.append(_justificativa(f"Rateio KM: {trecho.origem} -> {trecho.destino}", rateio.motivo_ajuste))
+    return _justificativas_com_eventos(justificativas, (
+        {
+            "tipo_evento": h.tipo_evento,
+            "data_hora": h.data_hora,
+            "dados_json": h.dados_json,
+            "usuario": {"nome": h.usuario.get_full_name() or h.usuario.username} if h.usuario else None,
+        }
+        for h in historicos
+    ))
 
 
 def _categoria_contabil(tipo):
@@ -851,6 +918,7 @@ def montar_contexto_pdf_interno(relatorio, emitido_em, usuario_gerador=None, avi
                 "PDF interno do relatorio finalizado %s gerado com dados vivos por ausencia de snapshot.",
                 relatorio.pk,
             )
+        historicos = list(relatorio.historicos.all())
         pdf = _ns(
             usa_snapshot=False,
             relatorio=_relatorio_vivo(relatorio),
@@ -860,14 +928,14 @@ def montar_contexto_pdf_interno(relatorio, emitido_em, usuario_gerador=None, avi
             trechos=_trechos_vivos(relatorio),
             km_excedente=_km_excedente_vivo(relatorio),
             avisos=[aviso.get("mensagem") for aviso in (avisos_financeiro or [])],
-            justificativas=_justificativas_vivas(relatorio),
+            justificativas=_justificativas_vivas(relatorio, historicos),
             historicos=[
                 _ns(
                     data_hora=historico.data_hora,
                     usuario=(historico.usuario.get_full_name() or historico.usuario.username) if historico.usuario else "Sistema",
                     acao=historico.acao,
                 )
-                for historico in relatorio.historicos.all()[:12]
+                for historico in historicos[:12]
             ],
             anexos=[
                 _ns(data=despesa.data, descricao=despesa.descricao, arquivo=despesa.comprovante.name)
@@ -878,4 +946,7 @@ def montar_contexto_pdf_interno(relatorio, emitido_em, usuario_gerador=None, avi
 
     pdf.emitido_em = emitido_em
     pdf.usuario_gerador = usuario_gerador
-    return _aplicar_visao_contabil(pdf)
+    _aplicar_visao_contabil(pdf)
+    pdf.logo_src = logo_controlsul_uri()
+    pdf.tabelas = montar_tabelas_pdf_interno(pdf)
+    return pdf

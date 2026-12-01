@@ -1,0 +1,5 @@
+{% for line in cell %}{% if line.style == "small" %}<small>{{ line.text }}</small>
+{% elif line.style == "strong" %}<strong>{{ line.text }}</strong>
+{% elif line.style == "money" %}<span class="cell-policy-value">{{ line.text }}</span>
+{% elif line.style %}<span class="badge {{ line.style }}">{{ line.text }}</span>
+{% else %}{{ line.text }}{% endif %}{% endfor %}

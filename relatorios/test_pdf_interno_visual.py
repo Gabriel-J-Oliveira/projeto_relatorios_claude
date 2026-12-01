@@ -1,19 +1,153 @@
+import gc
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock
-from decimal import Decimal
 
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase
+from django.utils.translation import override
 
+from .services.pdf_interno_layout import TABLE_WIDTH, logo_controlsul_uri, montar_tabelas_pdf_interno
 from .services.pdf_interno_service import (
     _aplicar_visao_contabil,
     _distribuicao_snapshot,
     _km_excedente_snapshot,
+    _justificativas_snapshot,
+    _justificativas_vivas,
     _relatorio_snapshot,
     _totais_snapshot,
     _trechos_snapshot,
     _relatorio_vivo,
 )
+from .services.pdf_table_layout import (
+    Column, Line, Row, _pango_modules, criar_medidor_texto, dimensionar_tabela,
+)
+
+
+def _medir_teste(text, size, bold):
+    return len(text) * size * (0.68 if bold else 0.60)
+
+
+class PdfInternoTabelasTests(SimpleTestCase):
+    def test_medidor_nativo_mantem_fontconfig_apos_coleta(self):
+        if _pango_modules() is None:
+            self.skipTest("Pango nativo indisponivel")
+        medir = criar_medidor_texto()
+        gc.collect()
+        self.assertGreater(medir("WWW", 10, False), medir("iii", 10, False))
+        self.assertGreater(medir("R$ 151,87", 10, True), 0)
+
+    def test_reserva_colunas_criticas_com_base_em_todas_as_linhas(self):
+        columns = (Column("ID", "id"), Column("Descrição", priority=1), Column("Total", "money"))
+        short = Row(((Line("#753"),), (Line("Alimentação"),), (Line("R$ 1,00"),)))
+        long = Row(((Line("#987654321"),), (Line("Despesa extensa " * 5),), (Line("R$ 1234567890,12"),)))
+        one = dimensionar_tabela(columns, (short,), 350, _medir_teste)
+        many = dimensionar_tabela(columns, (short,) * 49 + (long,), 350, _medir_teste)
+        reversed_rows = dimensionar_tabela(columns, (long,) + (short,) * 49, 350, _medir_teste)
+        widths = [float(width.removesuffix("px")) for width in many.widths]
+        self.assertEqual(many.widths, reversed_rows.widths)
+        self.assertLessEqual(sum(widths), 350)
+        self.assertGreaterEqual(widths[0], _medir_teste("#987654321", 10, False))
+        self.assertGreaterEqual(widths[2], _medir_teste("R$ 1234567890,12", 10, False))
+        self.assertGreater(widths[2], float(one.widths[2].removesuffix("px")))
+
+    def test_tenta_espacamento_e_fonte_antes_da_apresentacao_alternativa(self):
+        columns = (Column("ID", "id"), Column("Data", "date"))
+        rows = (Row(((Line("#123456789"),), (Line("25/11/2026"),))),)
+        self.assertEqual(dimensionar_tabela(columns, rows, 133, _medir_teste).density, "tight")
+        self.assertEqual(dimensionar_tabela(columns, rows, 125, _medir_teste).density, "small-type")
+        self.assertFalse(dimensionar_tabela(columns, rows, 100, _medir_teste).widths)
+
+    def test_registro_extremo_preserva_texto_e_rotulos_no_fallback(self):
+        text = "Documento" * 300
+        columns = (Column("Documento", "long", maximum=60), Column("Total", "money"))
+        rows = (Row(((Line(text),), (Line("R$ 1234567890,12"),))),)
+        # Restrict the document column with another flexible column present.
+        columns += (Column("Descrição", priority=1),)
+        rows = (Row(rows[0].cells + ((Line("Não truncar também."),),)),)
+        table = dimensionar_tabela(columns, rows, 300, _medir_teste)
+        html = render_to_string("relatorios/pdf/partials/_interno_data_table.html", {"table": table})
+        self.assertFalse(table.widths)
+        self.assertIn('<div class="table-records">', html)
+        self.assertIn("<dt>Documento</dt>", html)
+        self.assertIn(text, html)
+        self.assertIn("R$ 1234567890,12", html)
+
+    @override("pt-br")
+    def test_tabela_despesas_mede_e_renderiza_o_mesmo_conteudo(self):
+        despesas = [
+            SimpleNamespace(item_id=num, data=date(2026, 11, 25), descricao="Almoço e reunião com o cliente",
+                            numero_documento="ABC123" * 8, tipo="Material / Ferramentas", clientes_rateio="Cliente A; Cliente B",
+                            valor_politica=Decimal("120.00"), politica_descricao="Política de atendimento em município de fronteira",
+                            solicitado=Decimal("9876543210.99"), aprovado=Decimal("120.00"),
+                            rejeitado=False, badge="warning", status="AJUSTADO")
+            for num in (7, 753, 123456789)
+        ]
+        pdf = SimpleNamespace(despesas_tecnico=despesas, despesas_empresa=despesas[:1], trechos=[],
+                              km_excedente=SimpleNamespace(km_total=0), km_total_percorrido=0,
+                              total_km_reembolso_tecnico=0, total_km_cobrar_cliente=0,
+                              total_excesso_reducao_km=0, lancamentos_contabeis=[])
+        for table in montar_tabelas_pdf_interno(pdf, _medir_teste).values():
+            if table.rows:
+                self.assertTrue(table.widths)
+                self.assertLessEqual(sum(float(w.removesuffix("px")) for w in table.widths), TABLE_WIDTH)
+        table = montar_tabelas_pdf_interno(pdf, _medir_teste)["tecnico"]
+        html = render_to_string("relatorios/pdf/partials/_interno_data_table.html", {"table": table})
+        self.assertEqual(html.count("<col style="), 9)
+        self.assertIn('class="cell-id">#753', html)
+        self.assertIn('class="cell-date">25/11/2026', html)
+        self.assertIn('class="cell-money">R$ 9876543210,99', html)
+        self.assertIn("Política de atendimento em município de fronteira", html)
+        self.assertIn("ABC123" * 8, html)
+
+
+class PdfInternoJustificativasTests(SimpleTestCase):
+    def test_snapshot_preserva_eventos_distintos_e_so_atribui_metadados_registrados(self):
+        quando = "2026-11-30T16:43:00-03:00"
+        payload = {
+            "observacoes": [
+                {"titulo": "Justificativa financeira", "texto": "Ajustar técnicos nas refeições."},
+                {"titulo": "Despesa 753", "texto": "Mesmo motivo de outro item."},
+                {"titulo": "Observações gerais", "texto": "Texto histórico sem vínculo."},
+            ],
+            "despesas": [{"id": 753, "rateios": [{"motivo_ajuste": "Ajuste sem evento correspondente."}]}],
+            "historico": [
+                {"tipo_evento": "ajuste_solicitado", "data_hora": quando, "usuario": {"nome": "João Exemplo"},
+                 "dados_json": {"motivo": "Ajustar técnicos nas refeições."}},
+                {"tipo_evento": "item_rejeitado", "data_hora": quando, "usuario": {"nome": "Outra pessoa"},
+                 "dados_json": {"motivo": "Mesmo motivo de outro item.", "tipo_item": "trecho", "item_id": 753}},
+                {"tipo_evento": "ajuste_solicitado", "data_hora": quando,
+                 "dados_json": {"motivo": "Primeira devolução do relatório."}},
+            ],
+        }
+        notes = _justificativas_snapshot(payload)
+        self.assertEqual(len(notes), 6)
+        self.assertEqual(notes[0].autor, "João Exemplo")
+        self.assertEqual(notes[0].data_hora.isoformat(), quando)
+        self.assertEqual(notes[0].acao, "Financeiro solicitou ajustes")
+        self.assertIsNone(notes[1].autor)
+        self.assertIsNone(notes[2].data_hora)
+        self.assertIsNone(notes[3].acao)
+        self.assertEqual(notes[4].titulo, "Trecho KM 753")
+        self.assertIsNone(notes[5].autor)
+        html = render_to_string("relatorios/pdf/interno.html", {"pdf": {"justificativas": notes}})
+        self.assertIn("Por: João Exemplo", html)
+        self.assertIn("Ajuste sem evento correspondente.", html)
+
+    def test_sem_snapshot_nao_inventa_autoria_e_mantem_repeticoes_registradas(self):
+        relatorio = Mock(motivo_rejeicao="Ajuste recorrente.")
+        relatorio.despesas.all.return_value = []
+        relatorio.trechos.all.return_value = []
+        eventos = [SimpleNamespace(
+            tipo_evento="ajuste_solicitado", data_hora=datetime(2026, 11, 30, h, tzinfo=timezone.utc),
+            dados_json={"motivo": "Ajuste recorrente."}, usuario=None,
+        ) for h in (18, 19)]
+        notes = _justificativas_vivas(relatorio, eventos)
+        self.assertEqual(len(notes), 2)
+        self.assertNotEqual(notes[0].data_hora, notes[1].data_hora)
+        self.assertTrue(all(n.autor is None for n in notes))
+        self.assertTrue(all(n.texto == "Ajuste recorrente." for n in notes))
 
 
 class PdfInternoVisualTests(SimpleTestCase):
@@ -287,6 +421,17 @@ class PdfInternoVisualTests(SimpleTestCase):
         self.assertIn("Beneficiário do reembolso", html)
         self.assertIn("Sem valor líquido a pagar", html)
         self.assertIn("CONTROLSUL GESTÃO EMPRESARIAL", html)
+
+    def test_cabecalho_usa_marca_local_e_lista_extensa_sem_limite(self):
+        nomes = [f"Técnico {i:02}: Ângela Gonçalves de Albuquerque e Sá" for i in range(1, 81)]
+        relatorio = _relatorio_snapshot({"tecnicos": [{"nome": n} for n in nomes]})
+        logo_src = logo_controlsul_uri()
+        html = render_to_string("relatorios/pdf/interno.html", {"pdf": {"relatorio": relatorio, "logo_src": logo_src}})
+        self.assertTrue(logo_src.startswith("file:"))
+        self.assertIn(f'src="{logo_src}"', html)
+        self.assertNotIn('class="brand-mark"', html)
+        self.assertEqual(html.count("<td>Técnico "), len(nomes))
+        self.assertIn(nomes[-1], html)
 
     def test_fallback_vivo_unico_tecnico_e_multiplos(self):
         relatorio = Mock()

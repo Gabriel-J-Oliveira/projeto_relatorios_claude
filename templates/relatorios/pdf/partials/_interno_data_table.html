@@ -1,0 +1,29 @@
+{% if not table.rows %}
+<p class="empty">{{ empty_text }}</p>
+{% elif table.widths %}
+<table class="data-table {{ table.density }}">
+  <colgroup>{% for width in table.widths %}<col style="width: {{ width }}">{% endfor %}</colgroup>
+  <thead><tr>{% for column in table.columns %}<th scope="col" class="cell-{{ column.kind }}">{{ column.label }}</th>{% endfor %}</tr></thead>
+  {% for row, fields in table.records %}
+  <tbody>
+    <tr class="{{ row.css_class }}">
+      {% for column, cell in fields %}
+      <td class="cell-{{ column.kind }}">{% include "relatorios/pdf/partials/_interno_cell.html" with cell=cell only %}</td>
+      {% endfor %}
+    </tr>
+    {% if row.note %}<tr class="subrow"><td colspan="{{ table.columns|length }}"><strong>Rateios:</strong> {{ row.note }}</td></tr>{% endif %}
+  </tbody>
+  {% endfor %}
+</table>
+{% else %}
+<div class="table-records">
+  {% for row, fields in table.records %}
+  <dl class="table-record {{ row.css_class }}">
+    {% for column, cell in fields %}
+    <div><dt>{{ column.label }}</dt><dd>{% include "relatorios/pdf/partials/_interno_cell.html" with cell=cell only %}</dd></div>
+    {% endfor %}
+    {% if row.note %}<div><dt>Rateios</dt><dd>{{ row.note }}</dd></div>{% endif %}
+  </dl>
+  {% endfor %}
+</div>
+{% endif %}

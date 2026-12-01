@@ -7,7 +7,7 @@
 <body>
   <header class="pdf-header">
     <div class="brand">
-      <div class="brand-mark">CS</div>
+      {% if pdf.logo_src %}<img class="brand-logo" src="{{ pdf.logo_src }}" alt="Controlsul">{% endif %}
       <div>
         <div class="company">{{ empresa }}</div>
         <h1>Relatório de Despesa de Viagem</h1>
@@ -21,9 +21,10 @@
     </div>
   </header>
 
-  <section class="section">
+  <section class="section section-open">
     <h2>Dados do relatório</h2>
-    <div class="meta-grid">
+    <div class="report-metadata">
+    <div class="meta-card meta-grid">
       <div>
         {% if pdf.relatorio.tipo_reembolso == "nao_reembolsavel" %}
           <span class="label">Empresa responsável pelo custo</span>
@@ -35,10 +36,6 @@
           <small>{% for cliente in pdf.relatorio.clientes %}{{ cliente.nome }}{% if not forloop.last %}, {% endif %}{% endfor %}</small>
           {% endif %}
         {% endif %}
-      </div>
-      <div>
-        <span class="label">Técnicos participantes</span>
-        {% for tecnico in pdf.relatorio.tecnicos %}<strong class="tecnico-participante">{{ tecnico.nome }}</strong>{% empty %}<strong>Não informado</strong>{% endfor %}
       </div>
       <div>
         <span class="label">Cidade(s)</span>
@@ -68,6 +65,15 @@
         <strong>{{ pdf.relatorio.aprovado_em|date:"d/m/Y H:i"|default:"-" }}</strong>
       </div>
     </div>
+    <div class="meta-card participant-card">
+      <table class="participants">
+        <thead><tr><th scope="col">Técnicos participantes</th></tr></thead>
+        <tbody>
+          {% for tecnico in pdf.relatorio.tecnicos %}<tr><td>{{ tecnico.nome }}</td></tr>{% empty %}<tr><td>Não informado</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+    </div>
   </section>
 
   <section class="beneficiario">
@@ -82,7 +88,7 @@
     <small>{{ pdf.status_valor_beneficiario }}</small>
   </section>
 
-  <section class="section">
+  <section class="section section-open">
     <h2>Resumo contábil</h2>
     <div class="km-summary-grid">
       <div class="summary-card"><span>KM em rota</span><strong>{{ pdf.km_rota_percorrido|floatformat:2 }} km</strong></div>
@@ -122,10 +128,10 @@
         {% endif %}
       </div>
     </div>
-    {% if pdf.exibe_composicao_tarifa %}<p class="km-composition">Composição do reembolso de KM: {{ pdf.km_composicao }}</p>{% elif pdf.km_divergencia_ressarcivel %}<p class="accounting-note">O reembolso de KM considera os trechos e ajustes elegíveis; não se aplica uma tarifa média aos quilômetros percorridos.</p>{% endif %}
+    {% if pdf.exibe_composicao_tarifa %}<p class="km-composition">Composição do reembolso de KM: <strong>{{ pdf.km_composicao }}</strong></p>{% elif pdf.km_divergencia_ressarcivel %}<p class="accounting-note">O reembolso de KM considera os trechos e ajustes elegíveis; não se aplica uma tarifa média aos quilômetros percorridos.</p>{% endif %}
   </section>
 
-  <section class="section">
+  <section class="section section-open">
     <h2>Distribuição por cliente</h2>
     <p class="accounting-note">Valores para acompanhamento da prestação de contas; o total aprovado não representa necessariamente cobrança ou faturamento.</p>
     {% for resumo in pdf.distribuicao_clientes %}
@@ -145,87 +151,34 @@
     {% empty %}<p class="empty">Nenhum cliente consolidado.</p>{% endfor %}
   </section>
 
-  <section class="section">
-    <h2>Despesas pagas pelo técnico</h2>
-    {% include "relatorios/pdf/partials/_interno_despesas_table.html" with despesas=pdf.despesas_tecnico empty_text="Nenhuma despesa paga pelo técnico." %}
-  </section>
-
-  <section class="section">
-    <h2>Despesas pagas pela empresa</h2>
-    {% include "relatorios/pdf/partials/_interno_despesas_table.html" with despesas=pdf.despesas_empresa empty_text="Nenhuma despesa paga pela empresa." %}
-  </section>
+  {% include "relatorios/pdf/partials/_interno_despesas_table.html" with title="Despesas pagas pelo técnico" table=pdf.tabelas.tecnico empty_text="Nenhuma despesa paga pelo técnico." only %}
+  {% include "relatorios/pdf/partials/_interno_despesas_table.html" with title="Despesas pagas pela empresa" table=pdf.tabelas.empresa empty_text="Nenhuma despesa paga pela empresa." only %}
 
   <section class="section">
     <h2>Quilometragem</h2>
-    <table class="data-table">
-      <thead>
-        <tr>
-          <th>Data</th>
-          <th>Trecho</th>
-          <th class="amount">KM</th>
-          <th class="amount">Pagar técnico</th>
-          <th class="amount">Cobrar cliente</th>
-          <th class="amount">Excesso/redução</th>
-          <th>Status</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for trecho in pdf.trechos %}
-        <tr class="{% if trecho.rejeitado %}row-rejected{% elif trecho.badge == 'warning' %}row-adjusted{% endif %}">
-          <td>{{ trecho.data|date:"d/m/Y"|default:"-" }}</td>
-          <td>{{ trecho.origem }} -> {{ trecho.destino }}</td>
-          <td class="amount">{{ trecho.km|floatformat:2 }}</td>
-          <td class="amount">R$ {{ trecho.valor_reembolso_tecnico|floatformat:2 }}</td>
-          <td class="amount">R$ {{ trecho.total_final|floatformat:2 }}</td>
-          <td class="amount">R$ {{ trecho.excesso_reducao|floatformat:2 }}</td>
-          <td><span class="badge badge-{{ trecho.badge }}">{{ trecho.status }}</span></td>
-        </tr>
-        {% if trecho.rateios %}<tr class="subrow"><td colspan="7"><strong>Rateios:</strong> {% for rateio in trecho.rateios %}{{ rateio.cliente }}: {{ rateio.km|floatformat:2 }} km, ressarcimento R$ {{ rateio.valor_reembolso_tecnico|floatformat:2 }}, cobrança calculada R$ {{ rateio.valor_final|floatformat:2 }}{% if not forloop.last %}; {% endif %}{% endfor %}</td></tr>{% endif %}
-        {% empty %}
-        {% if not pdf.km_excedente.km_total %}<tr><td colspan="7" class="empty">Nenhum deslocamento registrado.</td></tr>{% endif %}
-        {% endfor %}
-        {% if pdf.km_excedente.km_total > 0 %}
-        <tr class="internal-km-row"><td>-</td><td><strong>Deslocamento interno</strong><small>{{ pdf.km_excedente.observacao|default:"Deslocamento interno" }}</small></td><td class="amount">{{ pdf.km_excedente.km_total|floatformat:2 }}</td><td class="amount">R$ {{ pdf.km_excedente.total_reembolso_tecnico|floatformat:2 }}</td><td class="amount">R$ {{ pdf.km_excedente.total_cliente|floatformat:2 }}</td><td class="amount">R$ {{ pdf.km_excedente.total_excesso_reducao|floatformat:2 }}</td><td><span class="badge badge-info">REGISTRADO</span></td></tr>
-        {% if pdf.km_excedente.rateios %}<tr class="subrow"><td colspan="7"><strong>Rateios:</strong> {% for rateio in pdf.km_excedente.rateios %}{{ rateio.cliente }}: {{ rateio.km|floatformat:2 }} km, ressarcimento R$ {{ rateio.valor_reembolso_tecnico|floatformat:2 }}, cobrança calculada R$ {{ rateio.valor_final|floatformat:2 }}{% if not forloop.last %}; {% endif %}{% endfor %}</td></tr>{% endif %}
-        {% endif %}
-        <tr class="table-total"><th colspan="2">Totais</th><th class="amount">{{ pdf.km_total_percorrido|floatformat:2 }} km</th><th class="amount">R$ {{ pdf.total_km_reembolso_tecnico|floatformat:2 }}</th><th class="amount">R$ {{ pdf.total_km_cobrar_cliente|floatformat:2 }}</th><th class="amount">R$ {{ pdf.total_excesso_reducao_km|floatformat:2 }}</th><th></th></tr>
-      </tbody>
-    </table>
+    {% if not pdf.trechos and not pdf.km_excedente.km_total %}<p class="empty">Nenhum deslocamento registrado.</p>{% endif %}
+    {% include "relatorios/pdf/partials/_interno_data_table.html" with table=pdf.tabelas.km only %}
   </section>
 
-  <section class="section page-break-avoid">
+  <section class="section">
     <h2>Lançamento contábil por categoria</h2>
-    <table class="data-table compact">
-      <thead>
-        <tr>
-          <th>Categoria</th>
-          <th class="amount">Pago técnico</th>
-          <th class="amount">Pago empresa</th>
-          <th class="amount">Total</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for linha in pdf.lancamentos_contabeis %}
-        <tr>
-          <td>{{ linha.categoria }}</td>
-          <td class="amount">R$ {{ linha.tecnico|floatformat:2 }}</td>
-          <td class="amount">R$ {{ linha.empresa|floatformat:2 }}</td>
-          <td class="amount">R$ {{ linha.total|floatformat:2 }}</td>
-        </tr>
-        {% empty %}
-        <tr><td colspan="4" class="empty">Nenhum lançamento contábil.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    {% include "relatorios/pdf/partials/_interno_data_table.html" with table=pdf.tabelas.categorias empty_text="Nenhum lançamento contábil." only %}
   </section>
 
-  <section class="section page-break-avoid">
+  <section class="section">
     <h2>Justificativas importantes</h2>
-    <div class="note-grid">
+    <div class="justificativas">
       {% for justificativa in pdf.justificativas %}
-      <div class="note">
-        <strong>{{ justificativa.titulo }}</strong>
+      <div class="justificativa">
+        <h3>{{ justificativa.titulo }}</h3>
         <p>{{ justificativa.texto }}</p>
+        {% if justificativa.autor or justificativa.data_hora or justificativa.acao %}
+        <div class="justificativa-meta">
+          {% if justificativa.autor %}<span>Por: {{ justificativa.autor }}</span>{% endif %}
+          {% if justificativa.data_hora %}<span>{{ justificativa.data_hora|date:"d/m/Y" }} às {{ justificativa.data_hora|date:"H:i" }}</span>{% endif %}
+          {% if justificativa.acao %}<span>{{ justificativa.acao }}</span>{% endif %}
+        </div>
+        {% endif %}
       </div>
       {% empty %}
       <p class="empty">Nenhuma justificativa financeira registrada.</p>
@@ -233,7 +186,8 @@
     </div>
   </section>
 
-  <section class="section page-break-avoid signature-section">
+  <div class="pdf-closing page-break-avoid">
+  <section class="section signature-section">
     <p>Declaro que o valor a ressarcir ao técnico constante neste relatório corresponde aos gastos aprovados conforme conferência financeira.</p>
     <div class="signature-grid">
       <div><span></span><strong>Técnico / colaborador</strong></div>
@@ -247,5 +201,6 @@
     <div>Gerado por {% if pdf.usuario_gerador %}{{ pdf.usuario_gerador.get_full_name|default:pdf.usuario_gerador.username }}{% else %}Sistema{% endif %}</div>
     <div>{{ empresa }}</div>
   </footer>
+  </div>
 </body>
 </html>
