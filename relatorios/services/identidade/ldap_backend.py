@@ -3,6 +3,7 @@ from dataclasses import replace
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.auth.backends import ModelBackend
 from django.core.exceptions import PermissionDenied
 from django.test import override_settings
 
@@ -54,6 +55,10 @@ class ActiveDirectoryBackend:
         if not getattr(settings, "LDAP_AUTH_ENABLED", False):
             return None
 
+        if request is not None:
+            request._erp_ldap_unavailable = False
+            request._erp_contingency_identity_absent = False
+
         if not username or not password:
             return None
 
@@ -65,7 +70,11 @@ class ActiveDirectoryBackend:
         user = self._autenticar_em_dcs(request, username, username_ldap, password, **kwargs)
 
         if user is None:
-            usuario_existe_no_ad = self._usuario_existe_no_ad(username_ldap)
+            contingencia = self._login_contingencia_configurado(username_ldap)
+            usuario_existe_no_ad = self._usuario_existe_no_ad(
+                username_ldap,
+                force_directory_check=contingencia,
+            )
             logger.info("Autenticacao LDAP recusada para usuario %s.", username)
             registrar_evento_identidade(
                 "ldap_login_falha",
@@ -76,11 +85,23 @@ class ActiveDirectoryBackend:
                 },
             )
             if usuario_existe_no_ad is True:
+                if (
+                    request is not None
+                    and getattr(request, "_erp_ldap_unavailable", False)
+                    and self._login_contingencia_configurado(username_ldap)
+                ):
+                    return None
                 logger.warning(
                     "Fallback local bloqueado para %s porque o usuario existe no AD.",
                     username_ldap,
                 )
                 raise PermissionDenied("Usuario AD deve autenticar pelo Active Directory.")
+            if (
+                usuario_existe_no_ad is False
+                and contingencia
+                and request is not None
+            ):
+                request._erp_contingency_identity_absent = True
             return None
 
         try:
@@ -112,6 +133,7 @@ class ActiveDirectoryBackend:
             return None
 
         ultimo_erro = None
+        servidor_respondeu = False
         for uri in _ldap_server_uris():
             try:
                 backend = self._criar_backend_ldap()
@@ -123,6 +145,7 @@ class ActiveDirectoryBackend:
                         password=password,
                         **kwargs,
                     )
+                servidor_respondeu = True
                 if user is not None:
                     logger.info("Bind/autenticacao LDAP OK para %s em %s.", username_ldap, uri)
                     return user
@@ -134,12 +157,22 @@ class ActiveDirectoryBackend:
                 self._registrar_falha_dc(username_original, uri, exc)
                 return None
 
-        if ultimo_erro is not None:
+        if ultimo_erro is not None and not servidor_respondeu:
             logger.warning("Todos os DCs LDAP falharam para usuario %s.", username_original)
+            if request is not None:
+                request._erp_ldap_unavailable = True
         return None
 
-    def _usuario_existe_no_ad(self, username_ldap):
-        usuario_em_cache = obter_usuario_existe_ad(username_ldap)
+    @staticmethod
+    def _login_contingencia_configurado(username):
+        configurados = getattr(settings, "ERP_LOCAL_CONTINGENCY_USERS", []) or []
+        if isinstance(configurados, str):
+            configurados = configurados.split(",")
+        login = str(username or "").strip().casefold()
+        return bool(login and login in {str(item).strip().casefold() for item in configurados})
+
+    def _usuario_existe_no_ad(self, username_ldap, force_directory_check=False):
+        usuario_em_cache = None if force_directory_check else obter_usuario_existe_ad(username_ldap)
         if usuario_em_cache is not None:
             logger.info(
                 "Busca preventiva AD para usuario %s atendida por cache: %s.",
@@ -159,6 +192,8 @@ class ActiveDirectoryBackend:
         }
         atributos = ["sAMAccountName"]
         ultimo_erro = None
+        servidor_respondeu = False
+        algum_erro = False
 
         for uri in _ldap_server_uris():
             try:
@@ -180,16 +215,19 @@ class ActiveDirectoryBackend:
                     atributos,
                 )
                 existe = any(dn and isinstance(attrs, dict) for dn, attrs in resultados)
+                servidor_respondeu = True
                 logger.info(
                     "Busca preventiva AD para usuario %s em %s: %s.",
                     username_ldap,
                     uri,
                     "encontrado" if existe else "nao_encontrado",
                 )
-                gravar_usuario_existe_ad(username_ldap, existe)
-                return existe
+                if existe:
+                    gravar_usuario_existe_ad(username_ldap, True)
+                    return True
             except (ldap.TIMEOUT, ldap.SERVER_DOWN, ldap.CONNECT_ERROR) as exc:
                 ultimo_erro = exc
+                algum_erro = True
                 logger.warning(
                     "Falha temporaria na busca preventiva AD de %s em %s: %s.",
                     username_ldap,
@@ -202,6 +240,7 @@ class ActiveDirectoryBackend:
                 return None
             except ldap.LDAPError as exc:
                 ultimo_erro = exc
+                algum_erro = True
                 logger.warning(
                     "Falha LDAP na busca preventiva AD de %s em %s: %s.",
                     username_ldap,
@@ -209,6 +248,10 @@ class ActiveDirectoryBackend:
                     exc.__class__.__name__,
                 )
                 continue
+
+        if servidor_respondeu and not algum_erro:
+            gravar_usuario_existe_ad(username_ldap, False)
+            return False
 
         logger.warning(
             "Nao foi possivel confirmar existencia AD de %s; fallback local sera preservado. ultimo_erro=%s",
@@ -363,3 +406,32 @@ class ActiveDirectoryBackend:
                 "grupos_removidos": resultado.grupos_removidos,
             },
         )
+
+
+class LocalContingencyBackend(ModelBackend):
+    """Model login fallback, restricted to an allowlisted identity during AD outage."""
+
+    def authenticate(self, request, username=None, password=None, **kwargs):
+        if not getattr(settings, "LDAP_AUTH_ENABLED", False):
+            return super().authenticate(request, username=username, password=password, **kwargs)
+
+        if (
+            request is None
+            or not (
+                getattr(request, "_erp_ldap_unavailable", False)
+                or getattr(request, "_erp_contingency_identity_absent", False)
+            )
+            or not ActiveDirectoryBackend._login_contingencia_configurado(username)
+            or not username
+            or not password
+        ):
+            return None
+
+        User = get_user_model()
+        matches = list(User.objects.filter(username__iexact=username).order_by("pk")[:2])
+        if len(matches) != 1:
+            return None
+        user = matches[0]
+        if not self.user_can_authenticate(user) or not user.check_password(password):
+            return None
+        return user

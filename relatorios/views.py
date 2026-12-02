@@ -98,6 +98,7 @@ from .services.autorizacao_service import (
     usuario_eh_administrativo,
     usuario_pode_acessar_erp,
     usuario_pode_acessar_financeiro,
+    usuario_pode_ver_dados_financeiros_relatorio,
     usuario_pode_alterar_itens_financeiros,
     usuario_pode_alterar_rateios_financeiros,
     usuario_pode_alterar_valores_financeiros,
@@ -4739,6 +4740,9 @@ def relatorio_detail_view(request, pk):
     )
     distribuicao_clientes = resumo_financeiro_por_cliente(relatorio)
     pode_acessar_financeiro = usuario_pode_acessar_financeiro(request.user)
+    exibir_dados_financeiros = usuario_pode_ver_dados_financeiros_relatorio(
+        request.user, relatorio
+    )
     pode_aprovar_relatorio = usuario_pode_aprovar_relatorio(request.user, relatorio)
     pode_rejeitar_relatorio = usuario_pode_rejeitar_relatorio(request.user, relatorio)
     pode_devolver_ajuste = usuario_pode_devolver_relatorio_ajuste(request.user, relatorio)
@@ -4766,6 +4770,7 @@ def relatorio_detail_view(request, pk):
                 else []
             ),
             "pode_acessar_financeiro": pode_acessar_financeiro,
+            "exibir_dados_financeiros": exibir_dados_financeiros,
             "pode_aprovar_relatorio": pode_aprovar_relatorio and not usuario_somente_leitura_global,
             "pode_rejeitar_relatorio": pode_rejeitar_relatorio and not usuario_somente_leitura_global,
             "pode_devolver_ajuste": pode_devolver_ajuste and not usuario_somente_leitura_global,
@@ -4845,6 +4850,9 @@ def relatorio_consulta_view(request, pk):
                 request.user, relatorio
             ),
             "pode_gerar_pdf_cliente": usuario_pode_gerar_pdf_cliente(
+                request.user, relatorio
+            ),
+            "exibir_dados_financeiros": usuario_pode_ver_dados_financeiros_relatorio(
                 request.user, relatorio
             ),
             "pode_reabrir_relatorio": (

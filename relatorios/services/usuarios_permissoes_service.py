@@ -48,6 +48,7 @@ CODIGOS_CENTRAL_USUARIOS_V1 = (
     CodigoPermissao.RELATORIOS_REJEITAR,
     CodigoPermissao.RELATORIOS_DEVOLVER_AJUSTE,
     CodigoPermissao.RELATORIOS_MUDAR_STATUS_FINANCEIRO,
+    CodigoPermissao.RELATORIOS_ALTERAR_STATUS_ADMIN,
     CodigoPermissao.FINANCEIRO_ALTERAR_VALORES,
     CodigoPermissao.FINANCEIRO_ALTERAR_ITENS,
     CodigoPermissao.FINANCEIRO_ALTERAR_RATEIOS,
@@ -255,6 +256,8 @@ def _overrides_map(usuario):
 
 
 def _estado_efetivo_basico(usuario, codigo, overrides):
+    if codigo == CodigoPermissao.RELATORIOS_ALTERAR_STATUS_ADMIN:
+        return False, "Capacidade administrativa desativada"
     if usuario_tem_full_access_erp(usuario):
         return codigo != CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL, "Full Access protegido"
     permissao = obter_permissao(codigo)
@@ -492,6 +495,8 @@ def validar_alteracao_override(*, administrador, usuario_alvo, codigo, estado):
         raise PermissaoCentralError("Codigo de permissao invalido para esta Central.")
     if estado not in ESTADOS_VALIDOS:
         raise PermissaoCentralError("Estado de permissao invalido.")
+    if codigo == CodigoPermissao.RELATORIOS_ALTERAR_STATUS_ADMIN and estado == EstadoPermissaoUsuario.PERMITIR:
+        raise PermissaoCentralError("A permissao administrativa de status permanece desativada.")
     overrides = _overrides_map(usuario_alvo)
     erros = _erros_delegacao(administrador, usuario_alvo, overrides, (codigo,))
     finais = dict(overrides)
@@ -629,7 +634,7 @@ def preparar_preview_replicacao_permissoes(
     total_alteracoes = 0
     total_iguais = 0
     criados = 0
-    alterados = 0
+    total_substituidos = 0
     removidos = 0
     criticas = 0
     erros_gerais = []
@@ -677,13 +682,15 @@ def preparar_preview_replicacao_permissoes(
             elif estado_atual != EstadoHistoricoPermissao.HERDAR and estado_novo == EstadoHistoricoPermissao.HERDAR:
                 removidos += 1
             else:
-                alterados += 1
+                total_substituidos += 1
             if getattr(permissao, "sensibilidade", "") == SensibilidadePermissao.CRITICA:
                 criticas += 1
 
-        alterados = {alteracao.codigo for alteracao in alteracoes}
-        erros.extend(_erros_delegacao(administrador, destino, overrides_finais, alterados, admin_overrides))
-        erros.extend(_validar_dependencias_estado_final(destino, destino_overrides, overrides_finais, alterados))
+        codigos_alterados = {alteracao.codigo for alteracao in alteracoes}
+        if overrides_finais.get(CodigoPermissao.RELATORIOS_ALTERAR_STATUS_ADMIN) == EstadoPermissaoUsuario.PERMITIR:
+            erros.append("A permissao administrativa de status permanece desativada.")
+        erros.extend(_erros_delegacao(administrador, destino, overrides_finais, codigos_alterados, admin_overrides))
+        erros.extend(_validar_dependencias_estado_final(destino, destino_overrides, overrides_finais, codigos_alterados))
         total_alteracoes += len(alteracoes)
         total_iguais += len(mantidas)
         previews.append(
@@ -706,7 +713,7 @@ def preparar_preview_replicacao_permissoes(
         total_alteracoes=total_alteracoes,
         total_iguais=total_iguais,
         criados=criados,
-        alterados=alterados,
+        alterados=total_substituidos,
         removidos=removidos,
         criticas=criticas,
         erros=tuple(erros_gerais),

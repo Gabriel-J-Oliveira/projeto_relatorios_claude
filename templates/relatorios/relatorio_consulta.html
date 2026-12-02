@@ -160,6 +160,7 @@
         </div>
       </div>
     </div>
+    {% if exibir_dados_financeiros %}
     <div class="consulta-status-panel">
       <span class="text-muted small">Resultado financeiro</span>
       <div class="mt-3">
@@ -178,10 +179,14 @@
       <small class="text-warning d-block mt-2">Saldo negativo: o adiantamento supera o valor a ressarcir.</small>
       {% endif %}
     </div>
+    {% else %}
+    <div class="consulta-status-panel"><span class="text-muted small">Resultado financeiro</span><p class="mb-0 mt-3">Os valores financeiros deste relatório não estão disponíveis para seu perfil.</p></div>
+    {% endif %}
   </div>
 </section>
 
 <section class="consulta-kpis mb-4">
+  {% if exibir_dados_financeiros %}
   <div class="col-12 col-sm-6 col-xl-2">
     <div class="consulta-kpi">
       <span>Despesas reembolsaveis</span>
@@ -218,6 +223,7 @@
       <strong data-testid="adiantamento">R$ {{ consulta.totais.valor_adiantamento|floatformat:2 }}</strong>
     </div>
   </div>
+  {% endif %}
   <div class="col-12 col-sm-6 col-xl-2">
     <div class="consulta-kpi">
       <span>KM total</span>
@@ -228,6 +234,7 @@
 
 {{ mapa_trechos_json|json_script:"mapa-trechos-consulta-data" }}
 
+{% if exibir_dados_financeiros %}
 <section class="card border-0 shadow-sm mb-4">
   <div class="card-header bg-transparent border-bottom">
     <h6 class="mb-0 fw-semibold">Despesas originais e rateio</h6>
@@ -294,7 +301,17 @@
     </div>
   </div>
 </section>
+{% else %}
+<section class="card border-0 shadow-sm mb-4">
+  <div class="card-header bg-transparent border-bottom"><h6 class="mb-0 fw-semibold">Despesas do relatório</h6></div>
+  <div class="card-body p-0"><div class="table-responsive"><table class="table table-sm align-middle mb-0">
+    <thead><tr><th>Data</th><th>Tipo</th><th>Descrição</th></tr></thead>
+    <tbody>{% for despesa in consulta.despesas_internas %}<tr><td>{{ despesa.data|date:"d/m/Y"|default:"-" }}</td><td>{{ despesa.tipo }}</td><td>{{ despesa.descricao }}</td></tr>{% empty %}<tr><td colspan="3" class="text-center text-muted py-4">Nenhuma despesa registrada.</td></tr>{% endfor %}</tbody>
+  </table></div></div>
+</section>
+{% endif %}
 
+{% if exibir_dados_financeiros %}
 <section class="card border-0 shadow-sm mb-4">
   <div class="card-header bg-transparent border-bottom">
     <h6 class="mb-0 fw-semibold">Trechos KM originais e cálculo por cliente</h6>
@@ -348,6 +365,15 @@
     </div>
   </div>
 </section>
+{% else %}
+<section class="card border-0 shadow-sm mb-4">
+  <div class="card-header bg-transparent border-bottom"><h6 class="mb-0 fw-semibold">Trechos KM</h6></div>
+  <div class="card-body p-0"><div class="table-responsive"><table class="table table-sm align-middle mb-0">
+    <thead><tr><th>Data</th><th>Origem / destino</th><th class="text-end">KM</th></tr></thead>
+    <tbody>{% for trecho in consulta.trechos_internos %}<tr><td>{{ trecho.data|date:"d/m/Y"|default:"-" }}</td><td>{{ trecho.origem }} -> {{ trecho.destino }}</td><td class="text-end">{{ trecho.km|floatformat:2 }}</td></tr>{% empty %}<tr><td colspan="3" class="text-center text-muted py-4">Nenhum trecho KM registrado.</td></tr>{% endfor %}</tbody>
+  </table></div></div>
+</section>
+{% endif %}
 
 <section class="card border-0 shadow-sm mb-4">
   <div class="card-header bg-transparent border-bottom d-flex justify-content-between align-items-center">
@@ -367,7 +393,7 @@
   </div>
 </section>
 
-{% if consulta.km_excedente.km_total > 0 %}
+{% if exibir_dados_financeiros and consulta.km_excedente.km_total > 0 %}
 <section class="card border-0 shadow-sm mb-4">
   <div class="card-header bg-transparent border-bottom">
     <h6 class="mb-0 fw-semibold">
@@ -416,6 +442,7 @@
 {% endif %}
 
 <div class="row g-4 mb-4">
+  {% if exibir_dados_financeiros %}
   <div class="col-12 col-xl-5">
     <section class="card border-0 shadow-sm h-100">
       <div class="card-header bg-transparent border-bottom d-flex justify-content-between align-items-center">
@@ -472,7 +499,8 @@
     </section>
   </div>
 
-  <div class="col-12 col-xl-7">
+  {% endif %}
+  <div class="col-12 {% if exibir_dados_financeiros %}col-xl-7{% endif %}">
     <section class="card border-0 shadow-sm h-100">
       <div class="card-header bg-transparent border-bottom">
         <h6 class="mb-0 fw-semibold">Histórico do relatório</h6>
@@ -503,6 +531,7 @@
   </div>
 </div>
 
+{% if exibir_dados_financeiros %}
 <section class="card border-0 shadow-sm mb-4">
   <div class="card-header bg-transparent border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
     <div>
@@ -546,6 +575,7 @@
     </div>
   </div>
 </section>
+{% endif %}
 
 <div class="row g-4">
   <div class="col-12 col-xl-6">

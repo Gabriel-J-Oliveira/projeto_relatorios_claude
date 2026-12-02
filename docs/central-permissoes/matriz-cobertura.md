@@ -99,3 +99,19 @@ Baseline da auditoria: SHA `863b5c4` e producao observada em 27/11/2026. As etap
 - Editar proprio: propriedade estrita `criado_por_id == user.pk` + status; sem toggle individual no evaluator.
 - Full: somente `ERP_FULL_ACCESS_USERS`, com status/objeto mantidos quando regra exige.
 - RO: classificador `LEITURA/MUTACAO`; mutacao e default. Capacidade mutavel negada antes de owner/override. Perfil RO concede globalmente as capabilities de leitura, mantendo os checks de objeto/status.
+
+## Adendo 07E.4 - consulta por vinculo operacional
+
+- Para `relatorios.visualizar` no motor Central, o escopo individual passa a incluir criador, tecnico responsavel, membro da equipe, participante de despesa e beneficiario, se o login possuir correspondencia unica canonica `User.username` ↔ `Tecnico.ad_username`. Nome, e-mail, campos livres e JSON legado nao servem como identidade. `relatorios.visualizar=NEGAR` continua prevalecendo.
+- `queryset_relatorios_visiveis` aplica o mesmo escopo com joins e `distinct()`, usado pelas listagens/pesquisas e dashboard; as views por objeto continuam consultando o helper. Nenhuma mudanca no ramo Legado.
+- O vinculo so concede leitura. Editar/enviar/excluir continuam exigindo criador ou permissao propria para editar alheios, alem dos estados. Duplicar e PDF cliente agora exigem criador ou Universal + a capability propria e status, impedindo que a visibilidade vinculada os conceda incidentalmente. Acesso financeiro, PDFs e workflow permanecem grants independentes.
+- `RelatorioLegado` permanece restrito a `tecnico_vinculado` canonico ou Universal; os 59 candidatos por coincidencia nominal continuam sem acesso individual ate regularizacao. Ver [`auditoria-07e4-visibilidade-contingencia-joao-20261201.md`](auditoria-07e4-visibilidade-contingencia-joao-20261201.md).
+- Para Joao Martins, o override RO existente oferece `erp.acessar`, leitura universal, dashboard global e `financeiro.acessar` em modo somente leitura quando o motor Central for escolhido. `dashboard.global` nao habilita escrita financeira. Como PDFs sao capabilities de leitura independentes, negar explicitamente `relatorios.pdf_cliente` e `relatorios.pdf_interno` e pre-requisito antes de ativar Joao; esses overrides nao foram aplicados. As demais capabilities financeiras/admin mutaveis permanecem negadas pelo perfil RO.
+- `ERP_LOCAL_CONTINGENCY_USERS` controla fallback local restrito durante indisponibilidade comprovada de todos os DCs. Default vazio; nao enfraquece login AD nem permite fallback quando um DC respondeu. Configuracao produtiva e inclusao do segundo Full Access aguardam aprovacao.
+- Detalhe/consulta final agora condicionam valores, beneficiario, rateios, politicas monetarias e totais financeiros a `financeiro.acessar` para usuarios Central; usuarios Legado preservam a renderizacao anterior. A leitura operacional vinculada nao concede PDF nem dados financeiros. Teste HTTP de detalhe, consulta e PDF cliente cobre esse limite.
+
+### Complemento 07F - fronteira de leitura financeira
+
+- No motor Central, a leitura dos valores do detalhe/consulta e permitida a quem possui `financeiro.acessar`, ao criador do proprio relatorio ou ao beneficiario canonico (`User.username` ↔ `Tecnico.ad_username`, correspondencia unica). Isso permite ao perfil operacional consultar o proprio relatorio e o proprio reembolso sem abrir o modulo administrativo financeiro.
+- Um participante/responsavel que nao criou o relatorio, nao e beneficiario e nao possui `financeiro.acessar` continua com acesso aos dados operacionais autorizados, mas nao recebe valores consolidados, beneficiario, rateios, valores aprovados/adiantamento ou politicas monetarias de terceiros.
+- Essa leitura nao concede edicao, aprovacao, PDF, dashboard financeiro global nem qualquer endpoint mutavel; cada capacidade segue independente. O legado nao muda.

@@ -155,7 +155,7 @@
 </div>
 {% endif %}
 
-{% if inconsistencias_rateio %}
+{% if exibir_dados_financeiros and inconsistencias_rateio %}
 <div class="alert alert-danger border-0 shadow-sm mb-4">
   <div class="d-flex align-items-center mb-2">
     <i class="bi bi-exclamation-octagon-fill me-2"></i>
@@ -199,8 +199,10 @@
 <form method="post"
       id="form-valores-aprovados-financeiro"
       data-save-url="{% url 'relatorios:relatorio_valores_financeiros' relatorio.pk %}"
+      {% if exibir_dados_financeiros %}
       data-total-solicitado="{{ relatorio.total_solicitado|unlocalize }}"
       data-adiantamento="{{ relatorio.valor_adiantamento|unlocalize }}"
+      {% endif %}
       data-tipo-reembolso="{{ relatorio.tipo_reembolso }}">
   {% csrf_token %}
   <div id="feedback-valores-financeiros"
@@ -276,12 +278,14 @@
             {% endwith %}
           </dd>
 
+          {% if exibir_dados_financeiros %}
           <dt class="col-sm-4 text-muted fw-medium">Técnico reembolsado</dt>
           <dd class="col-sm-8 fw-semibold">
             {% with tecnico_reembolso=relatorio.tecnico_reembolso_exibicao %}
               {{ tecnico_reembolso.nome|default:"Não informado" }}
             {% endwith %}
           </dd>
+          {% endif %}
 
           <dt class="col-sm-4 text-muted fw-medium">Local</dt>
           <dd class="col-sm-8">
@@ -336,7 +340,8 @@
       </div>
     </div>
 
-    <!-- Tabela de despesas -->
+    {% if exibir_dados_financeiros %}
+    <!-- Tabela financeira completa de despesas -->
     <div class="card border-0 shadow-sm mb-3" data-tour="detail-despesas">
       <div class="card-header bg-transparent border-bottom py-3 d-flex align-items-center gap-2">
         <i class="bi bi-receipt text-primary"></i>
@@ -638,8 +643,26 @@
       </div>
     </div>
 
+    {% else %}
+    <div class="card border-0 shadow-sm mb-3" data-tour="detail-despesas">
+      <div class="card-header bg-transparent border-bottom py-3"><h6 class="mb-0 fw-semibold">Despesas Itemizadas <span class="badge bg-primary-subtle text-primary ms-1">{{ relatorio.despesas.count }}</span></h6></div>
+      <div class="card-body p-0">
+        {% if relatorio.despesas.exists %}
+        <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+          <thead><tr><th>Data</th><th>Tipo</th><th>Descrição</th><th>Comprovantes</th></tr></thead>
+          <tbody>{% for d in relatorio.despesas.all %}<tr>
+            <td>{{ d.data|date:"d/m/Y"|default:"A preencher" }}</td><td>{{ d.get_tipo_display }}</td><td>{{ d.descricao }}</td>
+            <td>{% if d.comprovante or d.anexos.all %}<span class="text-muted">Disponível</span>{% else %}<span class="text-muted">-</span>{% endif %}</td>
+          </tr>{% endfor %}</tbody>
+        </table></div>
+        {% else %}<div class="text-center py-4 text-muted small">Nenhuma despesa lançada.</div>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+
     <!-- Tabela de KM -->
     {% if relatorio.trechos.exists %}
+    {% if exibir_dados_financeiros %}
     <div class="card border-0 shadow-sm" data-tour="detail-km">
       <div class="card-header bg-transparent border-bottom py-3 d-flex align-items-center gap-2">
         <i class="bi bi-geo-alt text-primary"></i>
@@ -843,7 +866,17 @@
       </div>
     </div>
 
-    {% if relatorio.km_excedente_interno > 0 %}
+    {% else %}
+    <div class="card border-0 shadow-sm" data-tour="detail-km">
+      <div class="card-header bg-transparent border-bottom py-3"><h6 class="mb-0 fw-semibold">Deslocamento / KM</h6></div>
+      <div class="card-body p-0"><div class="table-responsive"><table class="table table-sm align-middle mb-0">
+        <thead><tr><th>Data</th><th>Origem</th><th>Destino</th><th>KM</th></tr></thead>
+        <tbody>{% for t in relatorio.trechos.all %}<tr><td>{{ t.data|date:"d/m/Y"|default:"A preencher" }}</td><td>{{ t.origem }}</td><td>{{ t.destino }}</td><td>{{ t.km }} km</td></tr>{% endfor %}</tbody>
+      </table></div></div>
+    </div>
+    {% endif %}
+
+    {% if exibir_dados_financeiros and relatorio.km_excedente_interno > 0 %}
     <div class="card border-0 shadow-sm mb-3" data-tour="detail-km-excedente">
       <div class="card-header bg-transparent border-bottom py-3 d-flex align-items-center gap-2">
         <i class="bi bi-signpost-split text-info"></i>
@@ -903,6 +936,7 @@
   <!-- COLUNA LATERAL — RESUMO FINANCEIRO -->
   <div class="col-12 col-xl-4">
 
+    {% if exibir_dados_financeiros %}
     <!-- Card financeiro -->
     <div class="card border-0 shadow-sm mb-3" data-tour="detail-resumo-global">
       <div class="card-header bg-transparent border-bottom py-3">
@@ -1124,6 +1158,7 @@
       </div>
     </div>
     {% endif %}
+    {% endif %}
 
     <!-- Auditoria -->
     <div class="card border-0 shadow-sm mb-3">
@@ -1202,6 +1237,7 @@
 
 </form>
 
+{% if exibir_dados_financeiros %}
 {% for d in relatorio.despesas.all %}
 <div class="modal fade rateio-modal"
      id="modal-rateio-despesa-{{ d.pk }}"
@@ -1451,6 +1487,7 @@
       </div>
     </div>
   {% endfor %}
+{% endif %}
 {% endif %}
 
 {% if relatorio.status == 'conferencia_pendente' and pode_devolver_ajuste %}

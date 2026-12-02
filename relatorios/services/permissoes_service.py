@@ -12,7 +12,9 @@ from relatorios.models import (
     EstadoHistoricoPermissao,
     EstadoPermissaoUsuario,
     RelatorioLegado,
+    RelatorioTecnico,
     StatusRelatorio,
+    Tecnico,
 )
 from relatorios.services.autorizacao_service import (
     _normalizar_login_usuario,
@@ -339,8 +341,8 @@ def _catalogo():
         ),
         CodigoPermissao.RELATORIOS_ALTERAR_STATUS_ADMIN: PermissaoTecnica(
             CodigoPermissao.RELATORIOS_ALTERAR_STATUS_ADMIN,
-            "Alterar status administrativamente",
-            "Capacidade futura critica para alteracao administrativa de status.",
+            "Status administrativo (desativado)",
+            "Capacidade sem fluxo geral ativo; mantida para preservar overrides de negacao e nunca concede acesso.",
             CategoriaPermissao.ADMINISTRACAO,
             EscopoPermissao.OBJETO_STATUS,
             lambda usuario, objeto=None: False,
@@ -708,6 +710,53 @@ def _usuario_eh_dono(usuario, relatorio):
     )
 
 
+def tecnico_canonico_id_usuario(usuario):
+    """Resolve identidade AD sincronizada sem recorrer a nome ou e-mail."""
+    if not getattr(usuario, "is_authenticated", False) or not getattr(usuario, "is_active", True):
+        return None
+    login = (getattr(usuario, "username", "") or "").strip()
+    if not login or getattr(usuario, "pk", None) is None:
+        return None
+    users = list(
+        get_user_model().objects.filter(username__iexact=login)
+        .values_list("pk", flat=True)[:2]
+    )
+    if len(users) != 1 or users[0] != usuario.pk:
+        return None
+    tecnicos = list(
+        Tecnico.objects.filter(ad_username__iexact=login)
+        .values_list("pk", flat=True)[:2]
+    )
+    return tecnicos[0] if len(tecnicos) == 1 else None
+
+
+def _usuario_tem_vinculo_relatorio(usuario, relatorio):
+    if not isinstance(relatorio, RelatorioTecnico):
+        return False
+    tecnico_id = tecnico_canonico_id_usuario(usuario)
+    if tecnico_id is None:
+        return False
+    return bool(
+        relatorio.tecnico_responsavel_id == tecnico_id
+        or relatorio.tecnico_reembolso_id == tecnico_id
+        or relatorio.equipe.filter(tecnico_id=tecnico_id).exists()
+        or relatorio.despesas.filter(
+            tecnicos_vinculados__tecnico_id=tecnico_id
+        ).exists()
+    )
+
+
+def _relatorio_proprio_ou_universal(usuario, relatorio):
+    return bool(
+        usuario_tem_full_access_erp(usuario)
+        or _usuario_eh_dono(usuario, relatorio)
+        or _capacidade_global_central(
+            usuario,
+            CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS,
+        )
+    )
+
+
 def _status_relatorio(relatorio):
     return getattr(relatorio, "status", None)
 
@@ -722,6 +771,8 @@ def _relatorio_visivel_central(usuario, relatorio):
     if usuario_tem_full_access_erp(usuario):
         return True
     if _usuario_eh_dono(usuario, relatorio):
+        return True
+    if _usuario_tem_vinculo_relatorio(usuario, relatorio):
         return True
     if isinstance(relatorio, RelatorioLegado) and _tecnico_legado_vinculado_ao_usuario(
         usuario,
@@ -833,7 +884,7 @@ def _usuario_tem_permissao_central_impl(usuario, codigo, objeto=None):
             or not _capacidade_global_central(usuario, codigo)
         ):
             return False
-        return _relatorio_visivel_central(usuario, objeto)
+        return _relatorio_proprio_ou_universal(usuario, objeto)
     if codigo == CodigoPermissao.RELATORIOS_EXCLUIR_RASCUNHO:
         if (
             objeto is None
@@ -852,7 +903,7 @@ def _usuario_tem_permissao_central_impl(usuario, codigo, objeto=None):
         return bool(
             objeto is not None
             and _status_relatorio(objeto) == StatusRelatorio.APROVADO
-            and _relatorio_visivel_central(usuario, objeto)
+            and _relatorio_proprio_ou_universal(usuario, objeto)
             and _capacidade_global_central(usuario, codigo)
         )
     if codigo == CodigoPermissao.FINANCEIRO_ACESSAR:

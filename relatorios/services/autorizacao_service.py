@@ -253,6 +253,28 @@ def usuario_pode_acessar_financeiro(user):
     )
 
 
+def usuario_pode_ver_dados_financeiros_relatorio(user, relatorio):
+    """Permite leitura financeira no proprio relatorio sem abrir o modulo financeiro."""
+    if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", True):
+        return False
+    from relatorios.services.permissoes_service import (
+        motor_central_ativo_para,
+        tecnico_canonico_id_usuario,
+    )
+
+    if not motor_central_ativo_para(user):
+        return True
+    if usuario_pode_acessar_financeiro(user):
+        return True
+    if getattr(relatorio, "criado_por_id", None) == getattr(user, "pk", None):
+        return True
+    tecnico_id = tecnico_canonico_id_usuario(user)
+    return bool(
+        tecnico_id is not None
+        and getattr(relatorio, "tecnico_reembolso_id", None) == tecnico_id
+    )
+
+
 def _usuario_pode_capacidade_financeira(user, relatorio, codigo):
     from relatorios.services.permissoes_service import avaliar_permissao_cutover
 
@@ -870,10 +892,13 @@ def queryset_relatorios_visiveis_legado(user, queryset):
 
 
 def queryset_relatorios_visiveis(user, queryset):
+    from django.db.models import Q
+
     from relatorios.services.permissoes_service import (
         CodigoPermissao,
         avaliar_permissao_cutover,
         motor_central_ativo_para,
+        tecnico_canonico_id_usuario,
         usuario_tem_full_access_erp,
         usuario_tem_negacao_central,
         usuario_tem_permissao_central,
@@ -896,7 +921,16 @@ def queryset_relatorios_visiveis(user, queryset):
         CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS,
     ):
         return queryset
-    return queryset.filter(criado_por=user)
+    tecnico_id = tecnico_canonico_id_usuario(user)
+    escopo = Q(criado_por=user)
+    if tecnico_id is not None:
+        escopo |= (
+            Q(tecnico_responsavel_id=tecnico_id)
+            | Q(tecnico_reembolso_id=tecnico_id)
+            | Q(equipe__tecnico_id=tecnico_id)
+            | Q(despesas__tecnicos_vinculados__tecnico_id=tecnico_id)
+        )
+    return queryset.filter(escopo).distinct()
 
 
 def permissoes_usuario(user):

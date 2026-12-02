@@ -44,6 +44,7 @@ from .models import (
     HistoricoPermissaoUsuario,
     ItemDespesa,
     DespesaTecnico,
+    Municipio,
     QuemPagou,
     PermissaoUsuarioOverride,
     PerfilUsuario,
@@ -71,6 +72,7 @@ from .services.identidade.grupo_mapping_service import (
     validar_mapeamento_grupos_ad,
 )
 from .services.identidade.ldap_backend import ActiveDirectoryBackend
+from .services.identidade.ldap_backend import LocalContingencyBackend
 from .services.identidade.ldap_utils import (
     conta_ad_bloqueada,
     conta_ad_desativada,
@@ -2508,6 +2510,9 @@ class PermissoesCutoverFinanceiroWorkflowFlagOnTests(_PermissoesWorkflowFinancei
             CSS=lambda **kwargs: object(),
         )
         with patch.dict(sys.modules, {"weasyprint": fake_weasyprint}), patch(
+            "relatorios.services.pdf_table_layout._pango_modules",
+            return_value=None,
+        ), patch(
             "relatorios.views.render_to_string", return_value="<html></html>"
         ):
             permitida = self.client.get(
@@ -3658,6 +3663,82 @@ class CentralUsuariosPermissoesViewsTests(TestCase):
         self.assertFalse(PermissaoUsuarioOverride.objects.filter(usuario=destino).exists())
         self.assertEqual(HistoricoPermissaoUsuario.objects.filter(usuario_afetado=destino).count(), 0)
         self.assertContains(response, "Preview da replicacao")
+
+    def test_preview_conta_substituicoes_em_multiplos_destinos_e_serializavel(self):
+        destinos = [
+            self.User.objects.create_user(username="destino.status.admin.1"),
+            self.User.objects.create_user(username="destino.status.admin.2"),
+        ]
+        codigo = CodigoPermissao.RELATORIOS_ALTERAR_STATUS_ADMIN
+        definir_override_permissao(
+            self.alvo,
+            codigo,
+            EstadoPermissaoUsuario.NEGAR,
+            alterado_por=self.full,
+        )
+        for destino in destinos:
+            definir_override_permissao(
+                destino,
+                codigo,
+                EstadoPermissaoUsuario.PERMITIR,
+                alterado_por=self.full,
+            )
+
+        preview = preparar_preview_replicacao_permissoes(
+            administrador=self.full,
+            usuario_fonte=self.alvo,
+            destino_ids=[destino.pk for destino in destinos],
+            codigos=[codigo],
+            modo="exato",
+        )
+
+        self.assertEqual(preview.alterados, 2)
+        self.assertEqual(preview.criados, 0)
+        self.assertEqual(preview.removidos, 0)
+        self.assertEqual(preview.total_alteracoes, 2)
+        self.assertEqual(
+            preview.total_alteracoes,
+            preview.criados + preview.alterados + preview.removidos,
+        )
+        self.assertEqual(sum(len(destino.alteracoes) for destino in preview.destinos), 2)
+        self.assertTrue(all(not destino.erros for destino in preview.destinos))
+        self.assertEqual(
+            json.dumps({"alterados": preview.alterados}),
+            '{"alterados": 2}',
+        )
+        self.assertTrue(
+            all(
+                destino.alteracoes[0].estado_novo == "NEGAR"
+                for destino in preview.destinos
+            )
+        )
+
+    def test_permissao_administrativa_descontinuada_nao_pode_ser_concedida(self):
+        with self.assertRaises(PermissaoCentralError):
+            salvar_override_central(
+                administrador=self.full,
+                usuario_alvo=self.comum,
+                codigo=CodigoPermissao.RELATORIOS_ALTERAR_STATUS_ADMIN,
+                estado=EstadoPermissaoUsuario.PERMITIR,
+            )
+
+        self.assertFalse(
+            PermissaoUsuarioOverride.objects.filter(
+                usuario=self.comum,
+                codigo=CodigoPermissao.RELATORIOS_ALTERAR_STATUS_ADMIN,
+            ).exists()
+        )
+        PermissaoUsuarioOverride.objects.create(
+            usuario=self.comum,
+            codigo=CodigoPermissao.RELATORIOS_ALTERAR_STATUS_ADMIN,
+            estado=EstadoPermissaoUsuario.PERMITIR,
+        )
+        self.assertFalse(
+            usuario_tem_permissao_central(
+                self.comum,
+                CodigoPermissao.RELATORIOS_ALTERAR_STATUS_ADMIN,
+            )
+        )
 
     def test_usuario_comum_nao_replica_permissoes(self):
         destino = self.User.objects.create_user(username="destino.negado")
@@ -5347,6 +5428,14 @@ class RelatorioTecnicoFlowTests(TestCase):
             nome="Tecnico Teste",
             email="tecnico@example.com",
         )
+        self.municipio = Municipio.objects.create(
+            codigo_ibge="4106902",
+            nome="Curitiba",
+            nome_normalizado="curitiba",
+            uf="PR",
+            uf_nome="Parana",
+            eh_capital=True,
+        )
         self.usuario_financeiro = get_user_model().objects.create_user(
             username="financeiro",
             password="senha-teste",
@@ -5378,6 +5467,12 @@ class RelatorioTecnicoFlowTests(TestCase):
             "numero": "RT-2026-001",
             "cliente": str(self.cliente.pk),
             "tecnico_responsavel": str(self.tecnico.pk),
+            "tipo_relatorio": "operacional",
+            "tipo_reembolso": "reembolsavel",
+            "clientes_relatorio": str(self.cliente.pk),
+            "tecnico_reembolso": str(self.tecnico.pk),
+            "tecnicos_equipe": [],
+            "municipio_atendimento": str(self.municipio.pk),
             "cidade_atendimento": "Curitiba",
             "uf_atendimento": "PR",
             "tipo_localidade": "interior",
@@ -5388,6 +5483,8 @@ class RelatorioTecnicoFlowTests(TestCase):
             "valor_adiantamento": "100.00",
             "observacoes": "",
         }
+        dados.update(self.dados_formsets_vazios())
+        dados[f"motivo_cliente_{self.cliente.pk}"] = "Motivo de viagem para teste"
         dados.update(extra)
         return dados
 
@@ -5405,6 +5502,22 @@ class RelatorioTecnicoFlowTests(TestCase):
             "trechos-INITIAL_FORMS": "0",
             "trechos-MIN_NUM_FORMS": "0",
             "trechos-MAX_NUM_FORMS": "1000",
+        }
+
+    def dados_cidade_oficial(self):
+        return {
+            "cidades-TOTAL_FORMS": "1",
+            "cidades-INITIAL_FORMS": "0",
+            "cidades-MIN_NUM_FORMS": "0",
+            "cidades-MAX_NUM_FORMS": "1000",
+            "cidades-0-id": "",
+            "cidades-0-municipio": str(self.municipio.pk),
+            "cidades-0-cidade": "Curitiba",
+            "cidades-0-uf": "PR",
+            "cidades-0-tipo_localidade": "capital",
+            "cidades-0-endereco": "",
+            "cidades-0-ordem": "0",
+            "cidades-0-observacao": "",
         }
 
     def dados_relatorio_com_despesa(self, **extra):
@@ -6071,6 +6184,7 @@ class RelatorioTecnicoFlowTests(TestCase):
 
     def test_cria_relatorio_com_despesa_e_trecho_em_conferencia(self):
         dados = self.dados_relatorio(acao="enviar")
+        dados.update(self.dados_cidade_oficial())
         dados.update(
             {
                 "despesas-TOTAL_FORMS": "1",
@@ -6110,7 +6224,7 @@ class RelatorioTecnicoFlowTests(TestCase):
         self.assertEqual(relatorio.status, StatusRelatorio.CONFERENCIA)
         self.assertEqual(relatorio.despesas.count(), 1)
         self.assertEqual(relatorio.trechos.count(), 1)
-        self.assertEqual(relatorio.total_despesas, Decimal("300.00"))
+        self.assertEqual(relatorio.total_despesas, Decimal("185.00"))
         self.assertEqual(relatorio.numero, "1")
         self.assertTrue(
             HistoricoRelatorio.objects.filter(
@@ -6132,6 +6246,7 @@ class RelatorioTecnicoFlowTests(TestCase):
             data_fim="03/05/2026",
             motivo="Atendimento com datas pt-br",
         )
+        dados.update(self.dados_cidade_oficial())
         dados.update(
             {
                 "despesas-TOTAL_FORMS": "1",
@@ -6175,12 +6290,10 @@ class RelatorioTecnicoFlowTests(TestCase):
 
     def test_numero_manual_do_post_e_ignorado_no_cadastro(self):
         self.criar_relatorio("10")
-        dados = self.dados_relatorio(
+        dados = self.dados_relatorio_com_despesa(
             numero="999",
-            acao="rascunho",
             motivo="Cadastro com numero automatico",
         )
-        dados.update(self.dados_formsets_vazios())
 
         response = self.client.post(reverse("relatorios:relatorio_create"), dados)
 
@@ -6221,6 +6334,7 @@ class RelatorioTecnicoFlowTests(TestCase):
                 "trechos-MAX_NUM_FORMS": "1000",
             }
         )
+        dados.update(self.dados_cidade_oficial())
 
         response = self.client.post(reverse("relatorios:relatorio_create"), dados)
 
@@ -6394,29 +6508,18 @@ class RelatorioTecnicoFlowTests(TestCase):
         self.assertNotIn("observacao", payload["trechos"][0])
 
     def test_linha_vazia_adicionada_nao_cria_despesa_em_rascunho(self):
-        dados = self.dados_relatorio(numero="RT-2026-003", acao="rascunho")
+        dados = self.dados_relatorio_com_despesa(numero="RT-2026-003")
         dados.update(
             {
-                "despesas-TOTAL_FORMS": "1",
-                "despesas-INITIAL_FORMS": "0",
-                "despesas-MIN_NUM_FORMS": "0",
-                "despesas-MAX_NUM_FORMS": "1000",
-                "despesas-0-id": "",
-                "despesas-0-ordem": "0",
-                "despesas-0-data": "",
-                "despesas-0-tipo": "",
-                "despesas-0-descricao": "",
-                "despesas-0-valor": "",
-                "despesas-0-quem_pagou": "tecnico",
-                "despesas-0-observacoes": "",
-            }
-        )
-        dados.update(
-            {
-                "trechos-TOTAL_FORMS": "0",
-                "trechos-INITIAL_FORMS": "0",
-                "trechos-MIN_NUM_FORMS": "0",
-                "trechos-MAX_NUM_FORMS": "1000",
+                "despesas-TOTAL_FORMS": "2",
+                "despesas-1-id": "",
+                "despesas-1-ordem": "1",
+                "despesas-1-data": "",
+                "despesas-1-tipo": "",
+                "despesas-1-descricao": "",
+                "despesas-1-valor": "",
+                "despesas-1-quem_pagou": "tecnico",
+                "despesas-1-observacoes": "",
             }
         )
 
@@ -6428,7 +6531,8 @@ class RelatorioTecnicoFlowTests(TestCase):
             reverse("relatorios:relatorio_detail", kwargs={"pk": relatorio.pk}),
         )
         self.assertEqual(relatorio.status, StatusRelatorio.RASCUNHO)
-        self.assertEqual(relatorio.despesas.count(), 0)
+        self.assertEqual(relatorio.despesas.count(), 1)
+        self.assertEqual(relatorio.despesas.get().descricao, "Almoco")
 
     def test_delete_do_formset_remove_despesa_existente(self):
         relatorio = self.criar_relatorio("RT-2026-004")
@@ -8187,6 +8291,406 @@ class IdentidadeAdUtilitariosTests(SimpleTestCase):
 
         self.assertEqual(ldap_backend._ldap_server_uris(), ["ldap://dc01", "ldap://dc02"])
 
+
+@override_settings(
+    PERMISSOES_CENTRAL_ENABLED=True,
+    PERMISSOES_CENTRAL_PILOT_USERS=[],
+    ERP_FULL_ACCESS_USERS=["CONTROL\\gabriel.oliveira", "gabriel.postgres"],
+    ERP_LOCAL_CONTINGENCY_USERS=["gabriel.postgres"],
+    EXTRA_ADMIN_USERS=[],
+    LDAP_AUTH_ENABLED=False,
+)
+class PermissoesEtapa07E4VisibilidadeContingenciaTests(_RelatorioVisibilidadeMixin, TestCase):
+    def setUp(self):
+        self.User = get_user_model()
+        self.full_principal = self.User.objects.create_user(username="CONTROL\\gabriel.oliveira")
+        self.full_contingencia = self.User.objects.create_user(
+            username="gabriel.postgres",
+            password="local-secret",
+        )
+        self.owner = self.User.objects.create_user(username="owner.07e4")
+        self.participante = self.User.objects.create_user(username="participante.07e4")
+        self.beneficiario = self.User.objects.create_user(username="beneficiario.07e4")
+        self.sem_vinculo = self.User.objects.create_user(username="sem.vinculo.07e4")
+        for user in (
+            self.full_principal,
+            self.full_contingencia,
+            self.owner,
+            self.participante,
+            self.beneficiario,
+            self.sem_vinculo,
+        ):
+            _marcar_cadastro_usuario_completo(user)
+        self.cliente = Cliente.objects.create(nome="Cliente 07E4", cidade="Cascavel", uf="PR")
+        self.tecnico = Tecnico.objects.create(
+            nome="Técnico responsável 07E4",
+            email="responsavel.07e4@example.com",
+            ad_username="responsavel.07e4",
+        )
+        self.tecnico_participante = Tecnico.objects.create(
+            nome="Técnico participante 07E4",
+            email="participante.07e4@example.com",
+            ad_username=self.participante.username,
+        )
+        self.tecnico_beneficiario = Tecnico.objects.create(
+            nome="Técnico beneficiário 07E4",
+            email="beneficiario.07e4@example.com",
+            ad_username=self.beneficiario.username,
+        )
+        self.relatorio = self.criar_relatorio_visibilidade(99741, self.owner, self.tecnico)
+        RelatorioTecnicoEquipe.objects.create(
+            relatorio=self.relatorio,
+            tecnico=self.tecnico_participante,
+        )
+        self.relatorio.tecnico_reembolso = self.tecnico_beneficiario
+        self.relatorio.save(update_fields=["tecnico_reembolso"])
+        self.relatorio_aprovado = self.criar_relatorio_visibilidade(
+            99742,
+            self.owner,
+            self.tecnico,
+            status=StatusRelatorio.APROVADO,
+        )
+        RelatorioTecnicoEquipe.objects.create(
+            relatorio=self.relatorio_aprovado,
+            tecnico=self.tecnico_participante,
+        )
+        self.relatorio_aprovado.tecnico_reembolso = self.tecnico_beneficiario
+        self.relatorio_aprovado.save(update_fields=["tecnico_reembolso"])
+
+    def _grant(self, user, code, state=EstadoPermissaoUsuario.PERMITIR):
+        definir_override_permissao(user, code, state, alterado_por=self.full_principal)
+
+    def test_criador_participante_e_beneficiario_consultam_sem_trocar_propriedade(self):
+        for user in (self.owner, self.participante, self.beneficiario):
+            self._grant(user, CodigoPermissao.RELATORIOS_VISUALIZAR)
+            self._grant(user, CodigoPermissao.RELATORIOS_EDITAR)
+        self._grant(self.sem_vinculo, CodigoPermissao.RELATORIOS_VISUALIZAR)
+
+        self.assertEqual(self.relatorio.criado_por_id, self.owner.pk)
+        for user in (self.owner, self.participante, self.beneficiario):
+            with self.subTest(user=user.username):
+                self.assertTrue(usuario_pode_visualizar_relatorio(user, self.relatorio))
+                self.assertIn(
+                    self.relatorio.pk,
+                    queryset_relatorios_visiveis(user, RelatorioTecnico.objects.all()).values_list("pk", flat=True),
+                )
+        self.assertFalse(usuario_pode_visualizar_relatorio(self.sem_vinculo, self.relatorio))
+        self.assertFalse(
+            queryset_relatorios_visiveis(
+                self.sem_vinculo,
+                RelatorioTecnico.objects.filter(pk=self.relatorio.pk),
+            ).exists()
+        )
+
+    def test_responsavel_e_participante_de_despesa_usam_vinculo_canonico(self):
+        responsavel = self.User.objects.create_user(username="responsavel.07e4")
+        participante_despesa = self.User.objects.create_user(username="despesa.07e4")
+        _marcar_cadastro_usuario_completo(responsavel)
+        _marcar_cadastro_usuario_completo(participante_despesa)
+        tecnico_despesa = Tecnico.objects.create(
+            nome="Técnico da despesa 07E4",
+            email="despesa.07e4@example.com",
+            ad_username=participante_despesa.username,
+        )
+        despesa = ItemDespesa.objects.create(
+            relatorio=self.relatorio,
+            tipo=TipoDespesa.ALIMENTACAO,
+            descricao="Refeição de teste 07E4",
+            valor=Decimal("25.00"),
+        )
+        DespesaTecnico.objects.create(despesa=despesa, tecnico=tecnico_despesa)
+
+        for user in (responsavel, participante_despesa):
+            self._grant(user, CodigoPermissao.RELATORIOS_VISUALIZAR)
+            with self.subTest(username=user.username):
+                self.assertTrue(usuario_pode_visualizar_relatorio(user, self.relatorio))
+                self.assertIn(
+                    self.relatorio.pk,
+                    queryset_relatorios_visiveis(
+                        user,
+                        RelatorioTecnico.objects.filter(pk=self.relatorio.pk),
+                    ).values_list("pk", flat=True),
+                )
+                self.assertFalse(usuario_pode_editar_relatorio(user, self.relatorio))
+
+    def test_participante_e_beneficiario_nao_recebem_edicao_ou_duplicacao_alheia(self):
+        for user in (self.participante, self.beneficiario):
+            self._grant(user, CodigoPermissao.RELATORIOS_VISUALIZAR)
+            self._grant(user, CodigoPermissao.RELATORIOS_EDITAR)
+            self._grant(user, CodigoPermissao.RELATORIOS_DUPLICAR)
+            self._grant(user, CodigoPermissao.RELATORIOS_PDF_CLIENTE)
+            self.assertTrue(usuario_pode_visualizar_relatorio(user, self.relatorio))
+            self.assertFalse(usuario_pode_editar_relatorio(user, self.relatorio))
+            self.assertFalse(usuario_pode_duplicar_relatorio(user, self.relatorio))
+            self.assertFalse(usuario_pode_gerar_pdf_cliente(user, self.relatorio_aprovado))
+            self._grant(user, CodigoPermissao.FINANCEIRO_ACESSAR)
+            self.assertFalse(usuario_pode_alterar_valores_financeiros(user, self.relatorio))
+
+    def test_identidade_ambigua_por_case_nao_herda_vinculo_tecnico(self):
+        self._grant(self.participante, CodigoPermissao.RELATORIOS_VISUALIZAR)
+        self.User.objects.create_user(username="PARTICIPANTE.07E4")
+        self.assertFalse(usuario_pode_visualizar_relatorio(self.participante, self.relatorio))
+        self.assertFalse(
+            queryset_relatorios_visiveis(
+                self.participante,
+                RelatorioTecnico.objects.filter(pk=self.relatorio.pk),
+            ).exists()
+        )
+
+    def test_detalhe_por_url_usa_vinculo_e_nao_concede_acesso_a_intruso(self):
+        self._grant(self.participante, CodigoPermissao.ERP_ACESSAR)
+        self._grant(self.participante, CodigoPermissao.RELATORIOS_VISUALIZAR)
+        self._grant(self.sem_vinculo, CodigoPermissao.ERP_ACESSAR)
+        self._grant(self.sem_vinculo, CodigoPermissao.RELATORIOS_VISUALIZAR)
+        self.client.force_login(self.participante)
+        self.assertEqual(
+            self.client.get(reverse("relatorios:relatorio_detail", args=[self.relatorio.pk])).status_code,
+            200,
+        )
+        self._grant(self.participante, CodigoPermissao.RELATORIOS_PDF_CLIENTE)
+        self._grant(self.beneficiario, CodigoPermissao.ERP_ACESSAR)
+        self._grant(self.beneficiario, CodigoPermissao.RELATORIOS_VISUALIZAR)
+        self.client.force_login(self.beneficiario)
+        self.assertEqual(
+            self.client.get(reverse("relatorios:relatorio_consulta", args=[self.relatorio_aprovado.pk])).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("relatorios:relatorio_clientes_pdf", args=[self.relatorio_aprovado.pk])
+            ).status_code,
+            403,
+        )
+        self.client.force_login(self.sem_vinculo)
+        self.assertEqual(
+            self.client.get(reverse("relatorios:relatorio_detail", args=[self.relatorio.pk])).status_code,
+            404,
+        )
+
+    def test_vinculo_de_leitura_nao_expoe_dados_financeiros_nas_telas(self):
+        self._grant(self.participante, CodigoPermissao.ERP_ACESSAR)
+        self._grant(self.participante, CodigoPermissao.RELATORIOS_VISUALIZAR)
+        self.client.force_login(self.participante)
+
+        detalhe = self.client.get(
+            reverse("relatorios:relatorio_detail", args=[self.relatorio.pk])
+        )
+        self.assertEqual(detalhe.status_code, 200)
+        self.assertFalse(detalhe.context["exibir_dados_financeiros"])
+        self.assertNotContains(detalhe, "Resumo Financeiro")
+        self.assertNotContains(detalhe, "Técnico reembolsado")
+        self.assertNotContains(detalhe, "Valor Aprovado")
+
+        consulta = self.client.get(
+            reverse("relatorios:relatorio_consulta", args=[self.relatorio_aprovado.pk])
+        )
+        self.assertEqual(consulta.status_code, 200)
+        self.assertFalse(consulta.context["exibir_dados_financeiros"])
+        self.assertNotContains(consulta, "Beneficiário do reembolso")
+        self.assertNotContains(consulta, "Despesas originais e rateio")
+        self.assertNotContains(consulta, "Resultado final consolidado por cliente")
+        self.assertNotContains(consulta, "R$")
+
+    def test_criador_e_beneficiario_veem_financeiro_do_relatorio_sem_ganhar_edicao_financeira(self):
+        self._grant(self.owner, CodigoPermissao.ERP_ACESSAR)
+        self._grant(self.owner, CodigoPermissao.RELATORIOS_VISUALIZAR)
+        self._grant(self.beneficiario, CodigoPermissao.ERP_ACESSAR)
+        self._grant(self.beneficiario, CodigoPermissao.RELATORIOS_VISUALIZAR)
+
+        for user, report in (
+            (self.owner, self.relatorio),
+            (self.beneficiario, self.relatorio_aprovado),
+        ):
+            with self.subTest(username=user.username, report=report.pk):
+                self.client.force_login(user)
+                url = (
+                    reverse("relatorios:relatorio_consulta", args=[report.pk])
+                    if report.status == StatusRelatorio.APROVADO
+                    else reverse("relatorios:relatorio_detail", args=[report.pk])
+                )
+                response = self.client.get(
+                    url
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.context["exibir_dados_financeiros"])
+                self.assertFalse(usuario_pode_alterar_valores_financeiros(user, report))
+                self.assertFalse(usuario_pode_alterar_itens_financeiros(user, report))
+                self.assertFalse(usuario_pode_alterar_rateios_financeiros(user, report))
+
+        self.client.force_login(self.beneficiario)
+        consulta = self.client.get(
+            reverse("relatorios:relatorio_consulta", args=[self.relatorio_aprovado.pk])
+        )
+        self.assertEqual(consulta.status_code, 200)
+        self.assertTrue(consulta.context["exibir_dados_financeiros"])
+
+    def test_joao_ro_tem_leitura_global_financeira_sem_exportacao_ou_mutacao(self):
+        joao = self.User.objects.create_user(username="joao.martins")
+        _marcar_cadastro_usuario_completo(joao)
+        self._grant(joao, CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL)
+        self._grant(joao, CodigoPermissao.RELATORIOS_PDF_CLIENTE, EstadoPermissaoUsuario.NEGAR)
+        self._grant(joao, CodigoPermissao.RELATORIOS_PDF_INTERNO, EstadoPermissaoUsuario.NEGAR)
+
+        status_extra = (
+            StatusRelatorio.AJUSTE,
+            StatusRelatorio.CONFERENCIA,
+            StatusRelatorio.REJEITADO,
+        )
+        relatorios = [self.relatorio, self.relatorio_aprovado]
+        relatorios.extend(
+            self.criar_relatorio_visibilidade(99743 + index, self.owner, self.tecnico, status=status)
+            for index, status in enumerate(status_extra)
+        )
+        for relatorio in relatorios:
+            self.assertTrue(usuario_pode_visualizar_relatorio(joao, relatorio))
+            self.assertIn(
+                relatorio.pk,
+                queryset_relatorios_visiveis(joao, RelatorioTecnico.objects.all()).values_list("pk", flat=True),
+            )
+        self.assertTrue(usuario_tem_permissao_central(joao, CodigoPermissao.DASHBOARD_GLOBAL))
+        self.assertTrue(usuario_tem_permissao_central(joao, CodigoPermissao.FINANCEIRO_ACESSAR))
+        self.assertFalse(usuario_tem_permissao_central(joao, CodigoPermissao.RELATORIOS_CRIAR))
+        self.assertFalse(usuario_pode_editar_relatorio(joao, self.relatorio))
+        self.assertFalse(usuario_pode_gerar_pdf_cliente(joao, self.relatorio_aprovado))
+        self.assertFalse(
+            usuario_pode_gerar_pdf_interno(joao, self.relatorio_aprovado)
+        )
+        self.client.force_login(joao)
+        dashboard = self.client.get(reverse("relatorios:dashboard_dados"))
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertEqual(dashboard.json()["escopo"], "global")
+        self.assertTrue(dashboard.json()["financeiro_disponivel"])
+        self.assertEqual(
+            self.client.post(reverse("relatorios:relatorio_autosave"), {}).status_code,
+            403,
+        )
+
+    def test_as_duas_identidades_full_access_nao_entram_na_replicacao(self):
+        from relatorios.services.usuarios_permissoes_service import usuarios_disponiveis_replicacao
+
+        linhas = usuarios_disponiveis_replicacao(self.owner, self.full_principal)
+        logins = {linha.usuario.username for linha in linhas}
+        self.assertNotIn(self.full_principal.username, logins)
+        self.assertNotIn(self.full_contingencia.username, logins)
+        self.assertTrue(usuario_tem_full_access_erp(self.full_principal))
+        self.assertTrue(usuario_tem_full_access_erp(self.full_contingencia))
+
+    def test_fallback_local_e_restrito_a_conta_configurada_durante_indisponibilidade_ad(self):
+        class TimeoutBackend:
+            def authenticate(self, *args, **kwargs):
+                raise TimeoutError("simulated directory outage")
+
+        request = RequestFactory().post("/login/")
+        ad = ActiveDirectoryBackend()
+        with (
+            override_settings(LDAP_AUTH_ENABLED=True, ERP_LOCAL_CONTINGENCY_USERS=["gabriel.postgres"]),
+            patch("relatorios.services.identidade.ldap_backend._ldap_server_uris", return_value=["dc-a", "dc-b"]),
+            patch.object(ad, "_criar_backend_ldap", return_value=TimeoutBackend()),
+            patch.object(ad, "_erro_permite_failover", return_value=True),
+            patch.object(ad, "_usuario_existe_no_ad", return_value=True),
+            patch.dict(sys.modules, {"django_auth_ldap": object()}),
+        ):
+            self.assertIsNone(ad.authenticate(request, username="gabriel.postgres", password="local-secret"))
+            self.assertTrue(request._erp_ldap_unavailable)
+            local = LocalContingencyBackend()
+            self.assertEqual(
+                local.authenticate(request, username="gabriel.postgres", password="local-secret"),
+                self.full_contingencia,
+            )
+            self.assertIsNone(
+                local.authenticate(request, username="owner.07e4", password="local-secret")
+            )
+            self.assertIsNone(
+                local.authenticate(request, username="gabriel.postgres", password="wrong")
+            )
+
+    def test_local_fallback_nao_esta_disponivel_quando_ad_responde(self):
+        request = RequestFactory().post("/login/")
+        request._erp_ldap_unavailable = False
+        backend = LocalContingencyBackend()
+        with override_settings(LDAP_AUTH_ENABLED=True, ERP_LOCAL_CONTINGENCY_USERS=["gabriel.postgres"]):
+            self.assertIsNone(
+                backend.authenticate(request, username="gabriel.postgres", password="local-secret")
+            )
+
+    def test_contingencia_local_funciona_se_ad_confirma_identidade_inexistente(self):
+        request = RequestFactory().post("/login/")
+        ad = ActiveDirectoryBackend()
+        with (
+            override_settings(LDAP_AUTH_ENABLED=True, ERP_LOCAL_CONTINGENCY_USERS=["gabriel.postgres"]),
+            patch.object(ad, "_autenticar_em_dcs", return_value=None),
+            patch.object(ad, "_usuario_existe_no_ad", return_value=False) as lookup,
+        ):
+            self.assertIsNone(
+                ad.authenticate(request, username="gabriel.postgres", password="local-secret")
+            )
+            lookup.assert_called_once_with("gabriel.postgres", force_directory_check=True)
+            self.assertTrue(request._erp_contingency_identity_absent)
+            self.assertEqual(
+                LocalContingencyBackend().authenticate(
+                    request,
+                    username="gabriel.postgres",
+                    password="local-secret",
+                ),
+                self.full_contingencia,
+            )
+            self.assertIsNone(
+                LocalContingencyBackend().authenticate(
+                    request,
+                    username="gabriel.postgres",
+                    password="wrong",
+                )
+            )
+
+    def test_identidade_allowlisted_existente_no_ad_nao_usa_cache_negativo(self):
+        request = RequestFactory().post("/login/")
+        ad = ActiveDirectoryBackend()
+        with (
+            override_settings(LDAP_AUTH_ENABLED=True, ERP_LOCAL_CONTINGENCY_USERS=["gabriel.postgres"]),
+            patch.object(ad, "_autenticar_em_dcs", return_value=None),
+            patch.object(ad, "_usuario_existe_no_ad", return_value=True) as lookup,
+        ):
+            with self.assertRaises(PermissionDenied):
+                ad.authenticate(request, username="gabriel.postgres", password="local-secret")
+            lookup.assert_called_once_with("gabriel.postgres", force_directory_check=True)
+            self.assertFalse(request._erp_contingency_identity_absent)
+            self.assertIsNone(
+                LocalContingencyBackend().authenticate(
+                    request,
+                    username="gabriel.postgres",
+                    password="local-secret",
+                )
+            )
+
+    def test_dc_que_responde_impede_fallback_mesmo_com_outro_dc_indisponivel(self):
+        class TimeoutBackend:
+            def authenticate(self, *args, **kwargs):
+                raise TimeoutError("first directory unavailable")
+
+        class RejectingBackend:
+            def authenticate(self, *args, **kwargs):
+                return None
+
+        request = RequestFactory().post("/login/")
+        ad = ActiveDirectoryBackend()
+        with (
+            override_settings(LDAP_AUTH_ENABLED=True, ERP_LOCAL_CONTINGENCY_USERS=["gabriel.postgres"]),
+            patch("relatorios.services.identidade.ldap_backend._ldap_server_uris", return_value=["dc-a", "dc-b"]),
+            patch.object(ad, "_criar_backend_ldap", side_effect=[TimeoutBackend(), RejectingBackend()]),
+            patch.object(ad, "_erro_permite_failover", return_value=True),
+            patch.object(ad, "_usuario_existe_no_ad", return_value=True),
+            patch.dict(sys.modules, {"django_auth_ldap": object()}),
+        ):
+            with self.assertRaises(PermissionDenied):
+                ad.authenticate(request, username="gabriel.postgres", password="local-secret")
+            self.assertFalse(request._erp_ldap_unavailable)
+            self.assertIsNone(
+                LocalContingencyBackend().authenticate(
+                    request,
+                    username="gabriel.postgres",
+                    password="local-secret",
+                )
+            )
 
 class CompletarCadastroUsuarioTests(TestCase):
     def setUp(self):

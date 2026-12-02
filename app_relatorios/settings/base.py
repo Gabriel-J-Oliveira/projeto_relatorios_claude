@@ -297,8 +297,13 @@ AD_USERS_FILTER = config(
 # LDAP_AUTH_ENABLED=True. Com a flag desligada, o login local Django segue igual.
 AUTHENTICATION_BACKENDS = [
     "relatorios.services.identidade.ldap_backend.ActiveDirectoryBackend",
-    "django.contrib.auth.backends.ModelBackend",
+    "relatorios.services.identidade.ldap_backend.LocalContingencyBackend",
 ]
+ERP_LOCAL_CONTINGENCY_USERS = config(
+    "ERP_LOCAL_CONTINGENCY_USERS",
+    default="",
+    cast=lambda v: [item.strip().casefold() for item in str(v or "").split(",") if item.strip()],
+)
 
 LDAP_AUTH_ENABLED = config("LDAP_AUTH_ENABLED", default=False, cast=bool)
 LDAP_SERVER_URI = config("LDAP_SERVER_URI", default="")
