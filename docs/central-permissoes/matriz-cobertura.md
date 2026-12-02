@@ -115,3 +115,11 @@ Baseline da auditoria: SHA `863b5c4` e producao observada em 27/11/2026. As etap
 - No motor Central, a leitura dos valores do detalhe/consulta e permitida a quem possui `financeiro.acessar`, ao criador do proprio relatorio ou ao beneficiario canonico (`User.username` ↔ `Tecnico.ad_username`, correspondencia unica). Isso permite ao perfil operacional consultar o proprio relatorio e o proprio reembolso sem abrir o modulo administrativo financeiro.
 - Um participante/responsavel que nao criou o relatorio, nao e beneficiario e nao possui `financeiro.acessar` continua com acesso aos dados operacionais autorizados, mas nao recebe valores consolidados, beneficiario, rateios, valores aprovados/adiantamento ou politicas monetarias de terceiros.
 - Essa leitura nao concede edicao, aprovacao, PDF, dashboard financeiro global nem qualquer endpoint mutavel; cada capacidade segue independente. O legado nao muda.
+
+## Estado operacional 07F (01/12/2026)
+
+- Publicado em `0afeff47e8749a214bfe5a7f42cb54352c241203`; flag global permanece OFF e os unicos pilotos sao `gustavo.cordeiro` e `maria.teodoro`.
+- Full Access protegido: `gabriel.oliveira` e `gabriel.postgres`. O segundo e allowlisted para fallback local somente em indisponibilidade confirmada do AD ou ausencia confirmada da identidade AD.
+- Joao tem RO global e negacoes explicitas para os dois PDFs. Central ON em simulacao: ERP, Universal, dashboard e leitura financeira permitidos; escrita, atuacao financeira, administracao e PDFs negados.
+- Preview oficial atual: 40 Operacional + 2 Financeiro; 1.180 adicoes pendentes, 206 overrides iguais, nenhum conflito. As duas negacoes de Joao ja foram aplicadas separadamente pelos servicos oficiais e nao entram nos destinos em massa.
+- A aplicacao em massa segue bloqueada porque a consulta forcada no AD foi inconclusiva: um DC respondeu ausencia e outro estava indisponivel. Nao aplicar perfil com identidade potencialmente ambigua ou sem contingencia validada.
