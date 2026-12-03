@@ -22,6 +22,18 @@ async function run(){
       const c=echarts.getInstanceByDom(document.getElementById(i)), o=c.getOption();
       return {width:c.getWidth(),height:c.getHeight(),series:o.series,axes:o.yAxis,tooltip:o.tooltip};
     },id);
+    const compositionLayout=()=>page.locator('#composition-panel').evaluate(panel=>{
+      const canvas=panel.querySelector('#composition'), legend=panel.querySelector('#composition-legend');
+      const ring=canvas.getBoundingClientRect(), labels=legend.getBoundingClientRect();
+      const pie=echarts.getInstanceByDom(canvas).getModel().getSeriesByIndex(0).getData().getItemLayout(0);
+      return {diameter:pie.r*2,sideBySide:labels.left>=ring.right,below:labels.top>=ring.bottom,
+        overflow:panel.scrollWidth>panel.clientWidth,percentages:[...legend.querySelectorAll('small')].every(el=>el.getClientRects().length),
+        wordsIntact:[...legend.querySelectorAll('span')].filter(el=>!el.textContent.includes(' ')).every(el=>{
+          const word=document.createRange();
+          word.selectNodeContents(el);
+          return word.getClientRects().length===1;
+        })};
+    });
     async function shot(name,locator,fullPage=false){
       if(!out)return;
       await page.waitForTimeout(850);
@@ -40,7 +52,13 @@ async function run(){
     assert.ok(JSON.stringify(fills[3]).includes('#15815a'));
     assert.ok(JSON.stringify(fills[4]).includes('#bc3d50'));
     assert.equal((await option('geo-chart')).series[0].layoutSize,'93%');
-    assert.ok((await option('geo-chart')).height>=500);
+    assert.equal((await option('geo-chart')).series[0].aspectScale,1);
+    assert.ok((await option('geo-chart')).height>=600);
+    const mapShare=await page.locator('#geo-chart').evaluate(el=>el.clientWidth/el.closest('.map-body').clientWidth);
+    assert.ok(mapShare>=.63);
+    const desktopPie=await compositionLayout();
+    assert.ok(desktopPie.diameter>=195&&desktopPie.sideBySide&&desktopPie.percentages&&!desktopPie.overflow);
+    await shot('12-composicao-claro','#composition-panel');
     await shot('08-mapa-nacional','#territory');
     await page.locator('#geo-state').selectOption('41');
     await page.waitForFunction(()=>document.querySelector('#geo-chart').dataset.mapState==='41');
@@ -144,6 +162,10 @@ async function run(){
       if(preset==='finance'){
         await page.setViewportSize({width:1366,height:768});
         await page.locator('#theme').click();
+        const compactPie=await compositionLayout();
+        assert.ok(compactPie.diameter>=150&&compactPie.sideBySide&&compactPie.percentages&&compactPie.wordsIntact&&!compactPie.overflow);
+        await shot('13-composicao-escuro','#composition-panel');
+        await shot('15-mapa-ampliado-1366','#territory');
         await shot('11-soft-finance-1366-escuro',undefined,true);
         await page.locator('#theme').click();
         await page.setViewportSize({width:1920,height:1080});
@@ -182,12 +204,27 @@ async function run(){
     await page.locator('#more').click();
     await page.locator('[data-action="filter:reportCents"]').click();
     await page.waitForFunction(()=>window.filterFinished===true);
+    const toggle=page.locator('[data-action="filter:reportCents"]');
+    assert.equal(await toggle.getAttribute('aria-pressed'),'true');
     const frames=await page.evaluate(()=>filterFrames);
     assert.ok(frames.length>=5);
     assert.ok(new Set(frames.map(f=>f[3])).size>2);
     assert.equal(new Set(frames.map(f=>f[1]+'x'+f[2])).size,1);
-    await page.setViewportSize({width:390,height:844});
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-pressed'),'false');
+    assert.equal(await page.locator('#filter-reportCents-min').count(),0);
+    assert.equal(await page.locator('#filter-dialog').isVisible(),true);
+    await shot('16-popup-filtros','#filter-dialog');
+    await page.keyboard.press('Escape');
     await page.emulateMedia({reducedMotion:'reduce'});
+    await page.setViewportSize({width:768,height:900});
+    const tabletMapShare=await page.locator('#geo-chart').evaluate(el=>el.clientWidth/el.closest('.map-body').clientWidth);
+    assert.ok(tabletMapShare>=.92);
+    await page.setViewportSize({width:360,height:844});
+    await page.waitForFunction(()=>echarts.getInstanceByDom(document.querySelector('#composition')).getWidth()<=248);
+    const mobilePie=await compositionLayout();
+    assert.ok(mobilePie.diameter>=175&&mobilePie.below&&mobilePie.percentages&&!mobilePie.overflow);
+    await shot('14-composicao-mobile','#composition-panel');
     await open();
     await click('family:vertical');
     assert.equal(await page.locator('#chart-studio').evaluate(el=>el.scrollWidth-el.clientWidth),0);

@@ -277,6 +277,7 @@ export function mapChart(id,mesh,features,selected,mode,metric,choose){
   const region=(f)=>({name:f.code,value:f.value==null?NaN:f.value,selected:f.code===selected,
     itemStyle:f.value==null?{areaColor:muted}:f.value===0?{areaColor:theme('accent-soft')}:undefined});
   const common={map:mesh,left:'center',top:16,bottom:33,layoutCenter:['50%','48%'],layoutSize:overview&&mesh==='ibge-br'?'93%':'89%',
+    ...(overview?{aspectScale:1}:{}),
     roam:true,scaleLimit:{min:1,max:6},itemStyle:{areaColor:muted,borderColor:line,borderWidth:1},
     emphasis:{label:{show:false},itemStyle:{areaColor:tint,borderColor:text}},select:{label:{show:false},itemStyle:{areaColor:colors()[1],borderColor:text}},selectedMode:'single'};
   chart(id,{

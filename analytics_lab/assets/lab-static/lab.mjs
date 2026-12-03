@@ -153,8 +153,19 @@ function positionFilters(){
 }
 function showFilterDialog(){
   filterArrival?.progress(1);
-  $('filter-dialog').innerHTML='<div class="panel-head"><h2>Adicionar filtro global</h2>'+btn('close:filter-dialog','x','Fechar')+'</div><div class="design-grid">'+extras.map(k=>'<button class="button filter-choice" data-action="filter:'+k+'">'+icon(state.extra.has(k)?'minus':'plus')+'<span>'+filterLabels[k]+'<small>'+filterLevel(k)+'</small></span></button>').join('')+'</div>';
-  $('filter-dialog').showModal();positionFilters();icons();
+  const dialog=$('filter-dialog');
+  dialog.innerHTML='<div class="panel-head"><h2 id="filter-dialog-title">Adicionar filtro global</h2>'+btn('close:filter-dialog','x','Fechar')+'</div><div class="design-grid">'+extras.map(k=>'<button class="button filter-choice" aria-pressed="false" data-action="filter:'+k+'">'+icon('plus')+'<span>'+filterLabels[k]+'<small>'+filterLevel(k)+'</small></span></button>').join('')+'</div>';
+  syncFilterChoices();
+  dialog.showModal();positionFilters();
+}
+function syncFilterChoices(){
+  for(const choice of $('filter-dialog').querySelectorAll('.filter-choice')){
+    const active=state.extra.has(choice.dataset.action.split(':')[1]);
+    if(choice.getAttribute('aria-pressed')===String(active))continue;
+    choice.setAttribute('aria-pressed',String(active));
+    choice.firstElementChild.outerHTML=icon(active?'minus':'plus');
+  }
+  icons();
 }
 addEventListener('resize',()=>{positionFilters();filterArrival?.progress(1)});
 function reset(){
@@ -862,24 +873,19 @@ function changeFilter(el,k){
   const before=motion()&&siblings.length?Flip.getState(siblings):null;
   if(shouldAdd){state.extra.add(k);if(k==='city')state.extra.add('state')}
   else{state.extra.delete(k);delete state.filters[k];delete state.ranges[k];}
-  mountExtras();$('filter-dialog').close();
+  mountExtras();syncFilterChoices();
   if(before)Flip.from(before,{targets:siblings.filter(x=>x.isConnected),duration:.69,ease:'sine.inOut',scale:true});
   if(!shouldAdd){update();return}
   const dest=$('extra-filters').querySelector('[data-filter="'+k+'"]');
-  const focus=()=>{
-    if(!dest.isConnected)return;
-    if(filterWidgets.has(k)){const widget=filterWidgets.get(k);widget.focus();widget.open()}
-    else dest.querySelector('input')?.focus();
-  };
   const end=dest.getBoundingClientRect();
-  if(!motion()||!start.width||!end.width){focus();update();return}
+  if(!motion()||!start.width||!end.width){update();return}
   const ghost=document.createElement('div');
   ghost.className='filter-flight';ghost.setAttribute('aria-hidden','true');
   ghost.innerHTML='<strong>'+esc(filterLabels[k])+'</strong><span>'+esc(rangeLabels[k]?'Mínimo · Máximo':'Todos')+'</span>';
   Object.assign(ghost.style,{left:end.left+'px',top:end.top+'px',width:end.width+'px',height:end.height+'px'});
   document.body.append(ghost);dest.classList.add('filter-arriving');
   const finish=()=>{
-    ghost.remove();dest.classList.remove('filter-arriving');filterArrival=null;focus();update();
+    ghost.remove();dest.classList.remove('filter-arriving');filterArrival=null;update();
   };
   filterArrival=gsap.timeline({defaults:{ease:'sine.inOut'},onComplete:finish});
   filterArrival.fromTo(ghost,{x:start.left-end.left,y:start.top-end.top,scaleX:start.width/end.width,scaleY:start.height/end.height},
