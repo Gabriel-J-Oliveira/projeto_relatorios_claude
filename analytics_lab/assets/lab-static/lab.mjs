@@ -1,5 +1,7 @@
 import {START,END,days,iso,generate,dimensions,metrics,format,number,filtered,comparison,value,groups,alignedTrend,periodOf,categories,statuses,reportTypes,rangeLabels,setReportTotals} from './data.mjs';
-import {chart,dispose,spark,trend,grouped,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,motion,colors} from './charts.mjs';
+import {chart,dispose,spark,trend,grouped,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs';
+import {alpha,statusPalette} from './chart-styles.mjs';
+import {createStudio} from './chart-studio.mjs';
 
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -41,6 +43,13 @@ const chartNames={bar:'Barras',line:'Linha',area:'Área',donut:'Donut',treemap:'
 const kpiKeys=['total','average','reports','km'], kpiIcons=['wallet','receipt-text','files','route'];
 let geo=[], rows=[], labels={}, current=[], previous=[], previousDates=null, cityByState={}, datasetFilters={};
 let filterWidgets=new Map(), calculation=0, mapJob=0, schedule, dates={}, scope={};
+let filterArrival;
+const studio=createStudio({dialog:$('chart-studio'),rows:()=>rows,icons,onApply:()=>{
+  setOverviewStyle(studio.settings(),state.page==='overview');
+  if(state.page==='overview'&&$('content').dataset.page==='overview'){
+    renderKpis();renderOverview();refreshMap();icons();
+  }
+}});
 const geoAsset=name=>new URL('geo/'+name,import.meta.url);
 const label=x=>labels[x]||x;
 const niceDate=d=>d.split('-').reverse().join('/');
@@ -53,6 +62,7 @@ function applyPrefs(){
   style.setProperty('--space',prefs.density+'px');
   style.setProperty('--radius',prefs.radius+'px');
   style.setProperty('--shadow',prefs.shadow===0?'none':prefs.shadow===2?'0 6px 19px #15233b1a':'0 2px 4px #192b4210');
+  statusPalette[prefs.theme==='dark'?'dark':'light'].forEach((color,i)=>style.setProperty('--report-color-'+i,color));
   document.documentElement.classList.toggle('tonal',prefs.surface==='tonal');
   $('theme').innerHTML=icon(prefs.theme==='dark'?'sun':'moon');
   local.set('design',prefs);setChartDesign(prefs);icons();
@@ -142,10 +152,11 @@ function positionFilters(){
   dialog.style.top=Math.max(12,Math.min(innerHeight-rect.height-12,at.bottom+8))+'px';
 }
 function showFilterDialog(){
+  filterArrival?.progress(1);
   $('filter-dialog').innerHTML='<div class="panel-head"><h2>Adicionar filtro global</h2>'+btn('close:filter-dialog','x','Fechar')+'</div><div class="design-grid">'+extras.map(k=>'<button class="button filter-choice" data-action="filter:'+k+'">'+icon(state.extra.has(k)?'minus':'plus')+'<span>'+filterLabels[k]+'<small>'+filterLevel(k)+'</small></span></button>').join('')+'</div>';
   $('filter-dialog').showModal();positionFilters();icons();
 }
-addEventListener('resize',positionFilters);
+addEventListener('resize',()=>{positionFilters();filterArrival?.progress(1)});
 function reset(){
   state.filters={};state.ranges={};state.cross={};state.range=null;state.sim='';state.geo.applied=null;
   state.extra.clear();mountExtras();
@@ -194,6 +205,7 @@ function update({refresh=false}={}){
   $('content').classList.add('busy');$('content').setAttribute('aria-busy','true');
   schedule=setTimeout(()=>{
     if(job!==calculation)return;
+    setOverviewStyle(studio.settings(),state.page==='overview');
     aggregate();chips();renderKpis();renderSpot();renderPage(refresh);
     $('content').classList.remove('busy');$('content').setAttribute('aria-busy','false');
     $('status').textContent=number.format(current.length)+' despesas na seleção.';
@@ -235,7 +247,8 @@ function renderKpis(replay=false){
   kpiKeys.forEach((key,i)=>{
     const node=$('kpi-'+key), val=value(current,key), prev=value(previous,key);
     const overview=state.page==='overview';
-    node.className='kpi'+(i===0?' hero '+prefs.hero:'')+(overview?' kpi-overview':'');node.setAttribute('aria-pressed',String(state.spot===key));
+    node.className='kpi'+(i===0?' hero '+prefs.hero:'')+(overview?' kpi-overview':'');node.setAttribute('aria-pressed',String(state.spot===key||state.kpiFocus===key));
+    node.setAttribute('aria-controls',overview&&key==='reports'?'report-volume-panel':'spotlight');
     const cats=scope.category||[];
     $('kpi-title-'+key).textContent=overview&&key==='total'?'Despesas · Total solicitado':overview&&key==='average'&&cats.length===1?
       'Valor médio por despesa de '+cats[0].toLocaleLowerCase('pt-BR'):names(key);
@@ -254,7 +267,7 @@ function renderKpis(replay=false){
     metricCount($('value-'+key),key,val);spark('spark-'+key,groups(current,'date',key,'week'),i===0&&prefs.hero!=='soft-hero');
   });
 }
-const kpiTarget={total:'evolution-panel',average:'category-avg-panel',reports:'report-status-panel',km:'km-trend-panel'};
+const kpiTarget={total:'evolution-panel',average:'category-avg-panel',reports:'report-volume-panel',km:'km-trend-panel'};
 const spotInitial={total:'delta',average:'distribution',reports:'type',km:'state'};
 const spotChoices={
   total:{delta:'Variação por categoria',category:'Composição por categoria',date:'Evolução financeira'},
@@ -336,10 +349,16 @@ function geoScope(){
   const {state:s,city}=state.geo;
   return current.filter(r=>(!s||r.state===s)&&(!city||r.city===city));
 }
-function ranking(g,k,cmd){
+function ranking(g,k,cmd,territorial=false,ref=new Map()){
   if(!g.length)return '<p class="meta">Nenhum registro nesta seleção.</p>';
-  const highest=Math.max(1,...g.map(x=>x.value));
-  return '<ol class="rank">'+g.map((p,i)=>'<li><button data-action="'+cmd+'" data-index="'+i+'"><small>'+String(i+1).padStart(2,'0')+'</small><strong>'+esc(label(p.name))+'</strong><span>'+esc(format(k,p.value))+'</span><span class="track" style="width:'+Math.max(0,Math.min(70,70*p.value/highest))+'%"></span></button></li>').join('')+'</ol>';
+  const v=territorial?visual('territory','horizontal'):null, style=v?.style.style||'classic',bullet=style==='bullet';
+  const highest=Math.max(1,...g.map(x=>x.value),...(bullet?g.map(x=>ref.get(x.name)||0):[]));
+  return '<ol class="rank rank-'+style+'" style="--rank-color:'+(v?.color||'var(--accent)')+';--rank-fade:'+alpha(v?.color||'#5578ed',1-(v?.style.gradient||0)*.75)+'">'+g.map((p,i)=>{
+    const target=bullet?ref.get(p.name):null;
+    return '<li><button data-action="'+cmd+'" data-index="'+i+'"'+(target==null?'':' title="Período comparado: '+esc(format(k,target))+'"')+'><small>'+String(i+1).padStart(2,'0')+'</small><strong>'+
+      esc(label(p.name))+'</strong><span>'+esc(format(k,p.value))+'</span><span class="rank-rail"><span class="track" style="width:'+Math.max(0,100*p.value/highest)+'%"></span>'+
+      (target==null?'':'<span class="rank-reference" style="left:'+100*target/highest+'%"></span>')+'</span></button></li>';
+  }).join('')+'</ol>'+(bullet&&g.some(p=>ref.has(p.name))?'<p class="meta rank-key">│ Período comparado</p>':'');
 }
 function geoPick(code){
   if(!state.geo.state){state.geo.state=code;state.geo.city=''}
@@ -373,10 +392,11 @@ async function refreshMap(animateMap=false){
   const ranked=groups(geoRows,s?'city':'state',metric).slice(0,6);
   const clients=city?groups(geoRows,'client','visits').slice(0,4):[];
   const techs=city?groups(geoRows,'tech','visits').slice(0,4):[];
+  const reference=(dim,k)=>new Map(groups(previous.filter(r=>(!s||r.state===s)&&(!city||r.city===city)),dim,k).map(g=>[g.name,g.value]));
   $('geo-aside').innerHTML='<h3>'+esc(city?label(city):s?label(s):'Brasil')+'</h3>'+
     '<div class="mini-grid">'+['visits','clients','techs','total','tripAvg','km'].map(k=>'<div class="mini"><span>'+esc(names(k))+'</span><strong>'+esc(format(k,value(geoRows,k)))+'</strong></div>').join('')+'</div>'+
-    (city?'<div class="municipal-ranks"><div><h3>Clientes visitados</h3>'+ranking(clients,'visits','geo-clients')+'</div><div><h3>Técnicos em campo</h3>'+ranking(techs,'visits','geo-techs')+'</div></div>':
-      '<div class="analysis-bar"><h3>Principais '+(s?'municípios':'estados')+'</h3></div>'+ranking(ranked,metric,'geo-rank-pick'))+
+    (city?'<div class="municipal-ranks"><div><h3>Clientes visitados</h3>'+ranking(clients,'visits','geo-clients',true,reference('client','visits'))+'</div><div><h3>Técnicos em campo</h3>'+ranking(techs,'visits','geo-techs',true,reference('tech','visits'))+'</div></div>':
+      '<div class="analysis-bar"><h3>Principais '+(s?'municípios':'estados')+'</h3></div>'+ranking(ranked,metric,'geo-rank-pick',true,reference(s?'city':'state',metric)))+
     '<div class="geo-apply-block"><p class="meta">'+(applied?'Aplicado ao dashboard · '+esc(label(applied.city||applied.state)):'Exploração local · filtros globais preservados')+'</p>'+
     '<div class="analysis-bar">'+(s?btn('geo-apply','filter','Aplicar ao dashboard',true):'')+(applied?btn('geo-unapply','x','Limpar',true):'')+'</div></div>';
   action('geo-rank-pick',e=>{
@@ -575,7 +595,8 @@ const reportNo=n=>'RV-'+String(n).padStart(4,'0');
 const dashboardDonut=(id)=>'<div class="overview-donut"><div class="donut-ring">'+chartNode(id)+'<div class="donut-center" id="'+id+'-center"></div></div><div id="'+id+'-legend" class="donut-legend"></div></div>';
 const overviewButtons=id=>btn('records:'+id,'list','Consultar registros')+btn('expand:'+id,'maximize-2','Ampliar gráfico');
 const overviewControls=id=>'<div class="overview-controls" id="'+id+'-controls"></div>';
-const overviewGraph=(id,title)=>panel(id+'-panel',title,'',overviewControls(id)+chartNode(id,'overview-canvas'),overviewButtons(id));
+const overviewGraph=(id,title)=>panel(id+'-panel',title,'',overviewControls(id)+chartNode(id,'overview-canvas'),
+  (id==='report-volume'?btn('explore:reports','scan','Explorar relatórios',true):'')+overviewButtons(id));
 function overviewMarkup(){
   return '<div class="grid overview-line recent-line">'+panel('recent-panel','Relatórios recentes','Últimos oito da seleção',
     '<div id="recent"></div>',btn('new-draft','plus','Novo relatório',true)+btn('recent-records','list','Ver todos os relatórios'))+
@@ -618,7 +639,9 @@ function renderOverview(){
   }
   function drawTrend(id,data,key,grain,compare,chartStyle,filters={}){
     const source=$(id+'-panel').querySelector('h2').textContent, series=reportSeries(data,key,grain,compare,filters);
-    if(data.length)trend(id,series,key,{kind:chartStyle,zoom:true,onPick:g=>chooseRange([g],source),onRange:g=>chooseRange(g,source)});
+    const fullRange=state.range&&chartStyle!=='bar'?
+      alignedTrend(filtered(filtered(rows,scope,state.start,state.end,state.ranges),filters),[],key,grain,state.start,state.end,null).now:null;
+    if(data.length)trend(id,series,key,{kind:chartStyle,zoom:true,context:fullRange,selection:state.range,onPick:g=>chooseRange([g],source),onRange:g=>chooseRange(g,source)});
     else chart(id,null);
     action('records:'+id,()=>openContext(data,source,key,id==='km-trend'?'km':id==='report-avg'?'report':'id',filters));
     return series;
@@ -632,9 +655,12 @@ function renderOverview(){
   function donut(id,metric,dimension,order){
     const title=$(id+'-panel').querySelector('h2').textContent;
     const lookup=new Map(groups(current,dimension,metric).map(g=>[g.name,g]));
-    const palette=colors(), g=order.map((name,i)=>({...lookup.get(name)||{name,value:0,rows:[]},color:palette[i%palette.length]}));
+    const v=visual(id,'radial'), palette=dimension==='status'?statusPalette[prefs.theme==='dark'?'dark':'light']:v.palette;
+    const g=order.map((name,i)=>({...lookup.get(name)||{name,value:0,rows:[]},color:i===0&&dimension!=='status'&&v.style.color?v.color:palette[i%palette.length],
+      selected:state.cross[dimension]?.value===name}));
     const total=value(current,metric);
     const centerValue=format(metric,total,metric==='total');
+    $(id).parentElement.classList.toggle('segmented-donut',v.style.style==='segments');
     $(id+'-center').innerHTML=total?'<strong>'+esc(metric==='total'?centerValue.replace(/^R\$\s*/, ''):centerValue)+'</strong><small>'+(metric==='reports'?'relatórios':'R$ · solicitado')+'</small>':'';
     $(id+'-legend').innerHTML=g.map((p,i)=>'<button class="legend-entry" data-action="'+id+'-pick" data-index="'+i+'" aria-pressed="'+(state.cross[dimension]?.value===p.name)+'"'+(!p.rows.length?' disabled':'')+'><i style="background:'+p.color+'"></i><span>'+esc(p.name)+'</span><b>'+format(metric,p.value,metric==='total')+'</b><small>'+number.format(total?100*p.value/total:0)+'%</small></button>').join('');
     const pick=p=>pickGroup(p,dimension,title);
@@ -646,12 +672,13 @@ function renderOverview(){
   donut('report-status','reports','status',statuses);
   const categoryData=groups(current,'category',category.metric);
   subtitle('category-avg',names(category.metric)+' em cada categoria selecionada');
-  grouped('category-avg',categoryData,category.metric,'ranking',label,g=>pickGroup(g,'category','Métrica por categoria'));
+  const refs=(dim,key)=>new Map(groups(previous,dim,key).map(g=>[g.name,g.value]));
+  grouped('category-avg',categoryData,category.metric,'ranking',label,g=>pickGroup(g,'category','Métrica por categoria'),{reference:refs('category',category.metric)});
   action('records:category-avg',()=>openContext(current,'Valor por categoria',category.metric));
 
   function drawRank(id,dim,key,data){
     const title=$(id+'-panel').querySelector('h2').textContent, set=groups(data,dim,key).slice(0,8);
-    grouped(id,set,key,'ranking',label,g=>pickGroup(g,dim,title));
+    grouped(id,set,key,'ranking',label,g=>pickGroup(g,dim,title),{reference:refs(dim,key)});
     action('records:'+id,()=>openContext(set.flatMap(g=>g.rows),title,key,id==='km-trend'?'km':'report'));
   }
   $('report-avg-grain').disabled=cost.dimension!=='date';
@@ -667,7 +694,7 @@ function renderOverview(){
     segmentedVolume('report-volume',series,volume.segment==='status'?statuses:reportTypes,(p,s)=>lookup.get(JSON.stringify([p,s])),g=>{
       state.cross[volume.segment]={value:g.segment,source:'Volume de relatórios'};
       chooseRange([g],'Volume de relatórios');
-    });
+    },{segmentColors:volume.segment==='status'?statusPalette[prefs.theme==='dark'?'dark':'light']:undefined});
   }
   action('records:report-volume',()=>openContext(current,'Volume de relatórios','reports','report'));
 
@@ -789,6 +816,7 @@ function showDesign(){
     motion:['Intensidade',0,2,.25],stagger:['Stagger (ms)',0,80,1],
   };
   $('design').innerHTML='<div class="panel-head"><div><h2>Design Playground</h2><p>Acabamento e movimento</p></div>'+btn('close:design','x','Fechar')+'</div>'+
+    '<div class="analysis-bar">'+btn('chart-studio','swatch-book','Chart Studio',true)+'</div>'+
     '<div class="design-grid">'+field('Preset','design-preset',{'':'Personalizado',...Object.fromEntries(Object.keys(presets).map(k=>[k,k]))},'')+
     field('Tema','design-theme',{light:'Claro',dark:'Escuro'},prefs.theme)+field('Superfícies','design-surface',{clean:'Neutras',tonal:'Tonais'},prefs.surface)+
     field('Sombras','design-shadow',{0:'Nenhuma',1:'Suave',2:'Difusa'},prefs.shadow)+
@@ -815,10 +843,12 @@ function navigate(page){
   if(history.replaceState)history.replaceState(null,'','#'+page);
   update();
 }
-function spotlight(key){
+function spotlight(key,explicit=false){
   const snapshot=motion()&&window.Flip?.getState('.kpi');
   if(state.spot!==key)state.spotDimension=state.page==='overview'?spotInitial[key]||'date':'date';
-  state.spot=key;renderKpis();renderSpot();icons();
+  const onlyLink=state.page==='overview'&&key==='reports'&&!explicit;
+  state.kpiFocus=key;
+  state.spot=onlyLink?null:key;renderKpis();renderSpot();icons();
   if(snapshot)Flip.from(snapshot,{duration:.43,ease:'power2.inOut'});
   const target=state.page==='overview'&&$(kpiTarget[key])||$('spotlight');
   target.scrollIntoView({behavior:motion()?'smooth':'instant',block:'start'});
@@ -826,14 +856,15 @@ function spotlight(key){
   clearTimeout(target.highlightTimer);target.highlightTimer=setTimeout(()=>target.classList.remove('spot-target'),1300);
 }
 function changeFilter(el,k){
+  filterArrival?.progress(1);
   const start=el.getBoundingClientRect(), shouldAdd=!state.extra.has(k);
   const siblings=[...$('extra-filters').children];
   const before=motion()&&siblings.length?Flip.getState(siblings):null;
   if(shouldAdd){state.extra.add(k);if(k==='city')state.extra.add('state')}
   else{state.extra.delete(k);delete state.filters[k];delete state.ranges[k];}
-  mountExtras();$('filter-dialog').close();update();
-  if(before)Flip.from(before,{targets:[...$('extra-filters').children],duration:.36,ease:'power2.inOut'});
-  if(!shouldAdd)return;
+  mountExtras();$('filter-dialog').close();
+  if(before)Flip.from(before,{targets:siblings.filter(x=>x.isConnected),duration:.69,ease:'sine.inOut',scale:true});
+  if(!shouldAdd){update();return}
   const dest=$('extra-filters').querySelector('[data-filter="'+k+'"]');
   const focus=()=>{
     if(!dest.isConnected)return;
@@ -841,13 +872,21 @@ function changeFilter(el,k){
     else dest.querySelector('input')?.focus();
   };
   const end=dest.getBoundingClientRect();
-  if(!motion()||!start.width||!end.width){focus();return}
+  if(!motion()||!start.width||!end.width){focus();update();return}
   const ghost=document.createElement('div');
-  ghost.className='filter-flight';ghost.setAttribute('aria-hidden','true');ghost.textContent=filterLabels[k];
-  Object.assign(ghost.style,{left:start.left+'px',top:start.top+'px',width:start.width+'px',height:start.height+'px'});
+  ghost.className='filter-flight';ghost.setAttribute('aria-hidden','true');
+  ghost.innerHTML='<strong>'+esc(filterLabels[k])+'</strong><span>'+esc(rangeLabels[k]?'Mínimo · Máximo':'Todos')+'</span>';
+  Object.assign(ghost.style,{left:end.left+'px',top:end.top+'px',width:end.width+'px',height:end.height+'px'});
   document.body.append(ghost);dest.classList.add('filter-arriving');
-  gsap.to(ghost,{x:end.left-start.left,y:end.top-start.top,width:end.width,height:end.height,duration:.46,ease:'power2.inOut',
-    onComplete(){ghost.remove();dest.classList.remove('filter-arriving');focus()}});
+  const finish=()=>{
+    ghost.remove();dest.classList.remove('filter-arriving');filterArrival=null;focus();update();
+  };
+  filterArrival=gsap.timeline({defaults:{ease:'sine.inOut'},onComplete:finish});
+  filterArrival.fromTo(ghost,{x:start.left-end.left,y:start.top-end.top,scaleX:start.width/end.width,scaleY:start.height/end.height},
+    {x:0,y:0,scaleX:1,scaleY:1,duration:.70},0)
+    .fromTo(ghost.lastElementChild,{opacity:0},{opacity:1,duration:.20},.31)
+    .to(ghost,{opacity:0,duration:.12},.58)
+    .to(dest,{opacity:1,duration:.14,clearProps:'opacity'},.56);
 }
 function applyGeo(){
   const s=state.geo.state,city=state.geo.city;
@@ -889,6 +928,7 @@ document.addEventListener('click',e=>{
   if(op==='nav')return navigate(arg);
   if(op==='close')return $(arg).close();
   if(op==='spot')return spotlight(arg);
+  if(op==='explore')return spotlight(arg,true);
   if(op==='expand'){
     const node=$(arg);if(!node)return;
     const flip=motion()&&window.Flip?.getState(node);
@@ -911,7 +951,7 @@ document.addEventListener('click',e=>{
     $('design').close();
     if(arg==='kpi')renderKpis(true);
     if(arg==='entrance'){state.sim='';update({refresh:true});animate('.kpi',{stagger:prefs.stagger/1000});}
-    if(arg==='spot')spotlight(state.spot||'total');
+    if(arg==='spot')spotlight(state.spot||'total',true);
     if(arg==='map'){if(!$('geo-chart'))navigate('overview');setTimeout(()=>{$('territory')?.scrollIntoView({behavior:motion()?'smooth':'instant'});refreshMap(true)},100)}
     if(arg==='refresh'||arg==='slow'||arg==='empty'){state.sim=arg==='refresh'?'':state.sim===arg?'':arg;update();}
     return;
@@ -920,7 +960,8 @@ document.addEventListener('click',e=>{
     case 'reset': return reset();
     case 'tree': return pickGroup({name:el.dataset.value},'category','Métrica');
     case 'spot-records': return state.page==='overview'?openContext(current,'Exploração · '+names(state.spot),state.spot,state.spot==='reports'?'report':state.spot==='km'?'km':'id'):openRecords(current,names(state.spot),state.spot);
-    case 'spot-close': state.spot=null;renderSpot();renderKpis();icons();return;
+    case 'spot-close': state.spot=null;state.kpiFocus=null;renderSpot();renderKpis();icons();return;
+    case 'chart-studio': $('design').close();return studio.open();
     case 'geo-reset': state.geo.state='';state.geo.city='';geoControls();return refreshMap(true);
     case 'geo-clear-city': state.geo.city='';geoControls();return refreshMap(true);
     case 'geo-apply': return applyGeo();
@@ -949,6 +990,7 @@ document.addEventListener('click',e=>{
 $('navigation').innerHTML=Object.entries(nav).map(([k,[n,i]])=>'<button class="nav-btn" data-action="nav:'+k+'">'+icon(i)+esc(n)+'</button>').join('');
 $('theme').addEventListener('click',()=>{prefs.theme=prefs.theme==='dark'?'light':'dark';applyPrefs();update()});
 $('playground').addEventListener('click',showDesign);$('more').addEventListener('click',showFilterDialog);
+$('open-studio').addEventListener('click',()=>studio.open());
 $('quick').addEventListener('change',e=>{choosePeriod(e.target.value);update()});
 $('compare').addEventListener('change',e=>{state.compare=e.target.value;update()});
 $('apply-period').addEventListener('click',()=>{

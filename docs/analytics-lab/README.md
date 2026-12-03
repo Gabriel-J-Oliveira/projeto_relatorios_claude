@@ -8,6 +8,9 @@ middleware, sessões nem credenciais do ERP. O único backend de banco configura
 A segunda iteração está descrita em [Visão Geral 02](visao-geral-02.md), com as
 decisões sobre período, filtros de relatório e reconciliação financeira.
 
+Para os estilos aplicáveis, o significado das referências e o procedimento de
+validação desta rodada, consulte [Chart Studio 03](chart-studio-03.md).
+
 ## Executar localmente
 
 ```powershell
