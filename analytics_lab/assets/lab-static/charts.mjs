@@ -44,6 +44,7 @@ export function chart(id,options,events={}){
 const axis = () => ({axisLine:{lineStyle:{color:theme('line')}},axisTick:{show:false},axisLabel:{color:theme('muted'),margin:10},splitLine:{lineStyle:{color:theme('line'),type:'dashed'}}});
 const tooltip = () => ({renderMode:'richText',backgroundColor:theme('surface'),borderColor:theme('line'),textStyle:{color:theme('text')},confine:true});
 const tipValue = (key,v) => v == null ? '—' : format(key,v);
+const dateLabel = date => date?.split('-').reverse().join('/') || '';
 const axisValue = key=>({type:'value',...axis(),axisLabel:{...axis().axisLabel,formatter:n=>format(key,n,true)}});
 const grid={left:9,top:23,bottom:15,right:12,containLabel:true};
 const delay = i => Math.min(i,14)*design.stagger;
@@ -58,7 +59,7 @@ export function allowedCharts(metric,dimension,secondary){
 export function trend(id,series,key,{kind='area',labelPrevious=true,onPick,onRange,zoom=false}={}){
   const {now,before}=series;
   const n=Math.max(now.length,before.length);
-  const titles=Array.from({length:n},(_,i)=>now[i]?.name||'');
+  const titles=Array.from({length:n},(_,i)=>dateLabel(now[i]?.name));
   function line(name,values,color,compare=false){
     const isBar=kind==='bar';
     return {name,type:isBar?'bar':'line',data:values.map(p=>p.value),smooth:.29,showSymbol:values.length<=4,
@@ -68,7 +69,7 @@ export function trend(id,series,key,{kind='area',labelPrevious=true,onPick,onRan
       animationDelay:isBar?delay:undefined};
   }
   chart(id,{
-    tooltip:{...tooltip(),trigger:'axis',formatter:ps=>[now[ps[0].dataIndex]?.name??'',...ps.map(p=>p.seriesName+(p.seriesIndex&&before[p.dataIndex]?' ('+before[p.dataIndex].name+')':'')+': '+tipValue(key,p.value))].join('\n')},
+    tooltip:{...tooltip(),trigger:'axis',formatter:ps=>[dateLabel(now[ps[0].dataIndex]?.name),...ps.map(p=>p.seriesName+(p.seriesIndex&&before[p.dataIndex]?' ('+dateLabel(before[p.dataIndex].name)+')':'')+': '+tipValue(key,p.value))].join('\n')},
     legend:before.length&&labelPrevious?{top:0,left:8,textStyle:{color:theme('muted')},itemWidth:14,itemHeight:7}:undefined,
     grid:{...grid, top:before.length?37:22,bottom:zoom?42:15},xAxis:{type:'category',...axis(),data:titles,boundaryGap:kind==='bar'},yAxis:axisValue(key),
     dataZoom:zoom?[{type:'slider',height:17,bottom:5,brushSelect:false,showDetail:false}]:undefined,
