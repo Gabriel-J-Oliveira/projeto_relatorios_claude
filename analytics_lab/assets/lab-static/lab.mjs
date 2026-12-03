@@ -634,7 +634,8 @@ function renderOverview(){
     const lookup=new Map(groups(current,dimension,metric).map(g=>[g.name,g]));
     const palette=colors(), g=order.map((name,i)=>({...lookup.get(name)||{name,value:0,rows:[]},color:palette[i%palette.length]}));
     const total=value(current,metric);
-    $(id+'-center').innerHTML=total?'<strong>'+format(metric,total,metric==='total')+'</strong><small>'+(metric==='reports'?'relatórios':'solicitado')+'</small>':'';
+    const centerValue=format(metric,total,metric==='total');
+    $(id+'-center').innerHTML=total?'<strong>'+esc(metric==='total'?centerValue.replace(/^R\$\s*/, ''):centerValue)+'</strong><small>'+(metric==='reports'?'relatórios':'R$ · solicitado')+'</small>':'';
     $(id+'-legend').innerHTML=g.map((p,i)=>'<button class="legend-entry" data-action="'+id+'-pick" data-index="'+i+'" aria-pressed="'+(state.cross[dimension]?.value===p.name)+'"'+(!p.rows.length?' disabled':'')+'><i style="background:'+p.color+'"></i><span>'+esc(p.name)+'</span><b>'+format(metric,p.value,metric==='total')+'</b><small>'+number.format(total?100*p.value/total:0)+'%</small></button>').join('');
     const pick=p=>pickGroup(p,dimension,title);
     summaryDonut(id,g,metric,pick);

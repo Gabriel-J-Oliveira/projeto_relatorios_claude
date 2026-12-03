@@ -131,9 +131,13 @@ async function main(){
     await p.locator('[data-action=spot-close]').click();
     const base=(await p.locator('#geo-state option').allTextContents()).length;
     assert.equal(base,28);
+    await p.locator('#territory').evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
     await p.locator('#geo-state').selectOption('41');
     await p.waitForFunction(()=>motionEvidence.includes('zoom-in'),null,{timeout:5000});
-    await shot('06-zoom-territorial');
+    if(out){
+      await p.waitForTimeout(140);
+      await shot('06-zoom-territorial');
+    }
     await p.waitForFunction(()=>echarts.getInstanceByDom(document.getElementById('geo-chart'))?.getOption().series[0].map==='ibge-41');
     const city=await p.locator('#geo-city option').evaluateAll(opts=>opts.find(o=>o.value.length===7)?.value);
     await p.locator('#geo-city').evaluate((el,value)=>el.tomselect.setValue(value),city);
