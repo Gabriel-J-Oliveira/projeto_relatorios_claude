@@ -5,6 +5,9 @@ nem substitui o dashboard oficial. O laboratório não importa settings, apps,
 middleware, sessões nem credenciais do ERP. O único backend de banco configurado
 é `django.db.backends.dummy`; não há models, migrations ou chamadas a dados reais.
 
+A segunda iteração está descrita em [Visão Geral 02](visao-geral-02.md), com as
+decisões sobre período, filtros de relatório e reconciliação financeira.
+
 ## Executar localmente
 
 ```powershell

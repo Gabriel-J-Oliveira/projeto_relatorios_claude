@@ -3,24 +3,31 @@ export const DAY = 86400000;
 export const days = x => Date.parse(x + 'T00:00:00Z') / DAY;
 export const iso = n => new Date(n * DAY).toISOString().slice(0,10);
 export const periodOf = (d, grain) => grain === 'day' ? d : grain === 'week'
-  ? iso(days(d) - (new Date(d).getUTCDay() + 6) % 7) : d.slice(0,7);
+  ? iso(days(d) - (new Date(d).getUTCDay() + 6) % 7) : d.slice(0,grain==='year'?4:7);
 export const categories = ['Quilometragem','Alimentação','Hospedagem','Pedágios','Estacionamento','Transporte','Outras despesas'];
+export const statuses = ['Rascunho','Conferência pendente','Ajuste pendente','Aprovado','Rejeitado'];
+export const reportTypes = ['Administrativo','Institucional','Operacional','Treinamento'];
 export const dimensions = {
   date:'Data', client:'Cliente', tech:'Técnico', status:'Status', company:'Empresa', area:'Área de gasto',
-  category:'Categoria', center:'Centro de custo', refund:'Reembolso', payer:'Responsável pelo pagamento',
-  state:'Estado', city:'Município',
+  category:'Categoria de despesa', center:'Centro de custo', refund:'Tipo de reembolso', payer:'Responsável pelo pagamento',
+  state:'Estado', city:'Município', beneficiary:'Técnico reembolsado', type:'Tipo de relatório',
 };
+export const rangeLabels={reportCents:'Valor solicitado do relatório',reportKm:'Quilometragem do relatório'};
 export const money = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 export const number = new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1});
 export const compact = new Intl.NumberFormat('pt-BR',{notation:'compact',maximumFractionDigits:1});
 
 const metricsSpec = [
   ['total','Despesas totais','Financeiro','Soma das despesas registradas, incluindo a despesa de quilometragem.','money'],
+  ['approved','Total aprovado','Financeiro','Soma das despesas aprovadas na seleção.','money'],
+  ['removed','Diferença removida','Financeiro','Valores cortados ou rejeitados; despesas ainda em análise não são cortes.','money'],
   ['average','Valor médio por despesa','Financeiro','Despesas totais divididas pela quantidade de despesas.','money'],
   ['median','Mediana por despesa','Financeiro','Valor central das despesas individuais ordenadas.','money'],
   ['count','Quantidade de despesas','Financeiro','Quantidade de lançamentos de despesa.','number'],
   ['reports','Relatórios','Operacional','Contagem distinta dos relatórios com despesas na seleção.','number'],
+  ['reportAvg','Custo médio por relatório','Financeiro','Valor solicitado na seleção dividido pela quantidade de relatórios distintos da seleção.','money'],
   ['km','Quilometragem total','Territorial','Soma dos quilômetros registrados nas despesas de quilometragem.','km'],
+  ['kmAvg','Quilometragem média','Territorial','Quilômetros selecionados divididos pelos relatórios com deslocamento na seleção.','km'],
   ['tripAvg','Valor médio por viagem','Financeiro','Despesas totais divididas pela quantidade de viagens distintas.','money'],
   ['trips','Viagens','Operacional','Contagem distinta de viagens associadas aos lançamentos.','number'],
   ['visits','Visitas','Territorial','Contagem distinta de visitas associadas aos lançamentos.','number'],
@@ -58,24 +65,38 @@ export function generate(geo) {
     const client=customers[Math.floor(rand()**1.8*customers.length)];
     const city=pick(cities), state=city.slice(0,2);
     const company=pick(companies), area=pick(areas), center=pick(centers);
-    const status=pick(['Aprovado','Aprovado','Aprovado','Aprovado','Em conferência','Em ajuste','Rascunho','Rejeitado']);
+    const status=pick([statuses[3],statuses[3],statuses[3],statuses[3],statuses[1],statuses[2],statuses[0],statuses[4]]);
     const refund=rand()<.82?'Reembolsável':'Não reembolsável', report=i+1, trip=i+1;
+    const type=reportTypes[(i*7+Math.floor(i/9))%reportTypes.length];
+    const beneficiary=refund==='Não reembolsável'?'Sem técnico reembolsado':i%7===0?technicians[(i*13)%45]:tech;
+    const first=rows.length;
     for(let j=0;j<(i<500?6:5);j++){
-      const category=j===0?categories[0]:pick([1,1,1,2,2,3,4,5,6].map(k=>categories[k]));
+      const category=j===0&&i%8!==0?categories[0]:pick([1,1,1,2,2,3,4,5,6].map(k=>categories[k]));
       const visit=i*2+1+(i%3===0&&j>=3?1:0);
-      const km=j===0 ? Math.ceil(12+rand()**1.8*960):0;
+      const km=category===categories[0] ? Math.ceil(12+rand()**1.8*960):0;
       const base=[0,3800,19000,2800,2000,7200,3800][categories.indexOf(category)];
       const cents=km?km*135:Math.round(base*(.42+rand()**2.1*2.5)*(rand()<.016?4:1));
       const payer=refund==='Não reembolsável'||rand()<.29?'Empresa':'Técnico';
-      rows.push({id:rows.length+1,report,trip,visit,date,tech,client,city,state,company,area,center,status,refund,category,km,cents,payer});
+      const approvedCents=status===statuses[3]?Math.round(cents*(1-((i+j)%11===0?.18:0))):0;
+      const removedCents=status===statuses[3]||status===statuses[4]?cents-approvedCents:0;
+      rows.push({id:rows.length+1,report,trip,visit,date,tech,client,city,state,company,area,center,status,refund,beneficiary,type,category,km,cents,approvedCents,removedCents,payer});
     }
+    setReportTotals(rows.slice(first));
   }
   return {rows,labels};
 }
 
-export function filtered(rows,filters,start,end){
+export function setReportTotals(rows){
+  const reportCents=value(rows,'total'), reportKm=value(rows,'km');
+  for(const row of rows)Object.assign(row,{reportCents,reportKm});
+  return rows;
+}
+
+export function filtered(rows,filters,start,end,ranges={}){
   const entries=Object.entries(filters).filter(([,values])=>values.length).map(([key,values])=>[key,new Set(values)]);
-  return rows.filter(r=>(!start||r.date>=start)&&(!end||r.date<=end)&&entries.every(([key,set])=>set.has(r[key])));
+  const limits=Object.entries(ranges).filter(([key])=>Object.hasOwn(rangeLabels,key));
+  return rows.filter(r=>(!start||r.date>=start)&&(!end||r.date<=end)&&entries.every(([key,set])=>set.has(r[key]))&&
+    limits.every(([k,[min,max]])=>(min==null||r[k]>=min)&&(max==null||r[k]<=max)));
 }
 
 export function comparison(start,end,mode){
@@ -91,18 +112,23 @@ export function comparison(start,end,mode){
 }
 
 export function value(rows,key){
-  if(!rows.length) return ['average','median','tripAvg','perKm'].includes(key) ? null : 0;
+  if(!rows.length) return ['average','median','tripAvg','reportAvg','kmAvg','perKm'].includes(key) ? null : 0;
   if(key==='count')return rows.length;
   const distinct={reports:'report',trips:'trip',visits:'visit',clients:'client',techs:'tech'}[key];
   if(distinct)return new Set(rows.map(r=>r[distinct])).size;
   if(key==='km')return rows.reduce((a,r)=>a+r.km,0);
+  if(key==='approved'||key==='removed')return rows.reduce((a,r)=>a+(r[key+'Cents']||0),0);
+  if(key==='kmAvg'){
+    const count=new Set(rows.filter(r=>r.km>0).map(r=>r.report)).size;
+    return count?value(rows,'km')/count:null;
+  }
   if(key==='median'){
     const a=rows.map(r=>r.cents).sort((x,y)=>x-y), i=Math.floor(a.length/2);
     return a.length%2?a[i]:(a[i-1]+a[i])/2;
   }
   if(key==='hotel'||key==='food')return rows.reduce((a,r)=>a+(r.category===(key==='hotel'?categories[2]:categories[1])?r.cents:0),0);
   const total=rows.reduce((a,r)=>a+r.cents,0);
-  const divisor=key==='average'?rows.length:key==='tripAvg'?value(rows,'trips'):key==='perKm'?value(rows,'km'):1;
+  const divisor=key==='average'?rows.length:key==='tripAvg'?value(rows,'trips'):key==='reportAvg'?value(rows,'reports'):key==='perKm'?value(rows,'km'):1;
   return divisor?total/divisor:null;
 }
 
@@ -120,16 +146,27 @@ export function groups(rows,dimension,metric,grain='month',secondary=''){
 }
 
 export function alignedTrend(current,previous,metric,grain,start,end,previousDates){
-  const series = (rows,a,b) => {
-    const map=new Map(groups(rows,'date',metric,grain).map(g=>[g.name,g]));
-    const out=[], seen=new Set();
-    for(let i=days(a);i<=days(b);i++){
-      const k=periodOf(iso(i),grain);
-      if(seen.has(k))continue;
-      seen.add(k);out.push(map.get(k)||{name:k,value:value([],metric),rows:[]});
-    }
-    return out;
-  };
-  const now=series(current,start,end);
-  return {now,before:previousDates?series(previous,...previousDates):[]};
+  const a=days(start), b=days(end), map=new Map(groups(current,'date',metric,grain).map(g=>[g.name,g]));
+  const now=[];
+  for(let i=a;i<=b;i++){
+    const name=periodOf(iso(i),grain), last=now.at(-1);
+    if(last?.name===name){last.end=i;continue}
+    now.push({...map.get(name)||{name,value:value([],metric),rows:[]},start:i,end:i});
+  }
+  if(!previousDates)return {now,before:[]};
+  const p=days(previousDates[0]), q=days(previousDates[1]), scale=(q-p+1)/(b-a+1);
+  const prevByDay=new Map();
+  for(const r of previous){
+    const d=days(r.date);
+    if(!prevByDay.has(d))prevByDay.set(d,[]);
+    prevByDay.get(d).push(r);
+  }
+  // Match buckets by elapsed position, without dropping edge days of either window.
+  const before=now.map(bucket=>{
+    const begin=p+Math.round((bucket.start-a)*scale), until=p+Math.round((bucket.end-a+1)*scale)-1;
+    const rows=[];
+    for(let i=begin;i<=until;i++)rows.push(...(prevByDay.get(i)||[]));
+    return {name:iso(begin),range:until<begin?null:[iso(begin),iso(until)],value:until<begin?null:value(rows,metric),rows};
+  });
+  return {now,before};
 }

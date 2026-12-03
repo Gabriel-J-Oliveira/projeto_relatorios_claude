@@ -39,7 +39,7 @@
         <div class="page-head"><div><p class="eyebrow"><i data-lucide="activity"></i> INTELIGÊNCIA OPERACIONAL</p><h1 id="title">Visão geral</h1><p id="subtitle">Despesas, visitas e deslocamentos em uma só visão.</p></div><div class="dataset" id="dataset"></div></div>
         <section class="filters" aria-label="Filtros globais">
           <div class="filter-grid">
-            <label class="filter-field"><span><i data-lucide="calendar-days"></i> Período</span><select id="quick"><option value="90">Últimos 90 dias</option><option value="30">Últimos 30 dias</option><option value="180">Últimos 180 dias</option><option value="all">Todo o histórico</option><option value="custom">Personalizado</option></select></label>
+            <label class="filter-field" title="Data de início do relatório"><span><i data-lucide="calendar-days"></i> Período · início do relatório</span><select id="quick"><option value="90">Últimos 90 dias</option><option value="30">Últimos 30 dias</option><option value="180">Últimos 180 dias</option><option value="all">Todo o histórico</option><option value="custom">Personalizado</option></select></label>
             <div id="base-filters" class="base-filters"></div>
             <label class="filter-field compare-field"><span>Comparar com</span><select id="compare"><option value="prev">Período anterior</option><option value="year">Ano anterior</option><option value="none">Não comparar</option></select></label>
             <button class="button soft" id="more"><i data-lucide="plus"></i> Filtro</button>
@@ -53,12 +53,13 @@
         <section id="kpis" class="kpis" aria-label="Indicadores principais"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></section>
         <section id="spotlight" aria-label="Métrica em destaque" hidden></section>
         <section id="content" aria-label="Visualizações"><div class="skeleton skeleton-main"></div></section>
-        <footer class="footer"><span>Analytics Lab 01</span><span>Dados fictícios · Malhas oficiais IBGE</span></footer>
+        <footer class="footer"><span>Analytics Lab 02</span><span>Dados fictícios · Malhas oficiais IBGE</span></footer>
       </main>
     </div>
   </div>
   <dialog id="records" class="dialog records"></dialog>
   <dialog id="design" class="dialog design"></dialog>
   <dialog id="filter-dialog" class="dialog filter-dialog"></dialog>
+  <dialog id="draft-dialog" class="dialog draft-dialog"></dialog>
 </body>
 </html>

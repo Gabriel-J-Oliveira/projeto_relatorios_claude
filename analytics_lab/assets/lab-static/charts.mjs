@@ -49,7 +49,7 @@ const axisValue = key=>({type:'value',...axis(),axisLabel:{...axis().axisLabel,f
 const grid={left:9,top:23,bottom:15,right:12,containLabel:true};
 const delay = i => Math.min(i,14)*design.stagger;
 const data = (g,label) => g.map((p,i)=>({name:label(p.name),value:p.value,group:i}));
-const nonAdditive=new Set(['average','median','reports','tripAvg','trips','visits','clients','techs','perKm']);
+const nonAdditive=new Set(['average','median','reports','tripAvg','reportAvg','kmAvg','trips','visits','clients','techs','perKm']);
 export function allowedCharts(metric,dimension,secondary){
   if(dimension==='date')return secondary?['line','area','bar','table']:['line','area','bar','table'];
   if(secondary)return ['bar','heatmap','table'];
@@ -69,7 +69,10 @@ export function trend(id,series,key,{kind='area',labelPrevious=true,onPick,onRan
       animationDelay:isBar?delay:undefined};
   }
   chart(id,{
-    tooltip:{...tooltip(),trigger:'axis',formatter:ps=>[dateLabel(now[ps[0].dataIndex]?.name),...ps.map(p=>p.seriesName+(p.seriesIndex&&before[p.dataIndex]?' ('+dateLabel(before[p.dataIndex].name)+')':'')+': '+tipValue(key,p.value))].join('\n')},
+    tooltip:{...tooltip(),trigger:'axis',formatter:ps=>[dateLabel(now[ps[0].dataIndex]?.name),...ps.map(p=>{
+      const ref=p.seriesIndex?before[p.dataIndex]?.range:null;
+      return p.seriesName+(ref?' ('+ref.map(dateLabel).join(' a ')+')':'')+': '+tipValue(key,p.value);
+    })].join('\n')},
     legend:before.length&&labelPrevious?{top:0,left:8,textStyle:{color:theme('muted')},itemWidth:14,itemHeight:7}:undefined,
     grid:{...grid, top:before.length?37:22,bottom:zoom?42:15},xAxis:{type:'category',...axis(),data:titles,boundaryGap:kind==='bar'},yAxis:axisValue(key),
     dataZoom:zoom?[{type:'slider',height:17,bottom:5,brushSelect:false,showDetail:false}]:undefined,
@@ -111,8 +114,8 @@ export function grouped(id,g,key,kind,label,onPick){
   }
   const rank=kind==='ranking';
   chart(id,{grid,tooltip:{...tooltip(),formatter:p=>p.name+'\n'+tipValue(key,p.value)},
-    xAxis:rank?axisValue(key):{type:'category',...axis(),data:g.map(x=>label(x.name))},
-    yAxis:rank?{type:'category',inverse:true,...axis(),data:g.map(x=>label(x.name))}:axisValue(key),
+    xAxis:rank?{...axisValue(key),axisLabel:{...axisValue(key).axisLabel,showMaxLabel:false}}:{type:'category',...axis(),data:g.map(x=>label(x.name))},
+    yAxis:rank?{type:'category',inverse:true,...axis(),axisLabel:{...axis().axisLabel,width:128,overflow:'truncate'},data:g.map(x=>label(x.name))}:axisValue(key),
     series:[{type:'bar',data:data(g,label),barMaxWidth:rank?20:35,itemStyle:{borderRadius:rank?[0,6,6,0]:[6,6,0,0],color:p[0]},universalTransition:true,animationDelay:delay}]},
   {click:p=>onPick?.(g[p.data.group])});
 }
@@ -122,6 +125,35 @@ export function spark(id,points,hero){
   chart(id,{aria:{enabled:false},grid:{top:6,bottom:0,left:0,right:0},xAxis:{type:'category',show:false,boundaryGap:false,data:points.map(x=>x.name)},
     yAxis:{type:'value',show:false,scale:true},series:[{type:'line',data:points.map(x=>x.value),smooth:.4,silent:true,showSymbol:false,
       lineStyle:{color,width:1.65},areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:color+'45'},{offset:1,color:color+'05'}])}}]});
+}
+
+export function summaryDonut(id,groups,key,onPick){
+  const total=groups.reduce((sum,g)=>sum+g.value,0);
+  if(!total)return chart(id,null);
+  return chart(id,{
+    tooltip:{...tooltip(),formatter:p=>p.name+'\n'+format(key,p.value)+' · '+p.percent.toLocaleString('pt-BR')+'%'+
+      (key==='reports'?' dos relatórios':' do total\n'+groups[p.dataIndex].rows.length+' despesas')},
+    series:[{type:'pie',radius:['55%','84%'],center:['50%','50%'],label:{show:false},
+      itemStyle:{borderColor:theme('surface'),borderWidth:3,borderRadius:4},
+      data:groups.map(g=>({name:g.name,value:g.value,itemStyle:{color:g.color}}))}],
+  },{click:p=>onPick?.(groups[p.dataIndex])});
+}
+
+export function segmentedVolume(id,series,segments,lookup,onPick){
+  if(!series.now.some(g=>g.rows.length))return chart(id,null);
+  const build=(name,type,data,color,stack)=>({name,type,data,stack,itemStyle:{color,borderRadius:[3,3,0,0]},
+    animationDelay:delay,barMaxWidth:26,symbol:'none',lineStyle:{type:'dashed',width:2}});
+  chart(id,{
+    grid:{...grid,top:38,bottom:35},legend:{type:'scroll',top:0,textStyle:{color:theme('muted')}},
+    tooltip:{...tooltip(),trigger:'axis',formatter:ps=>ps[0].axisValue+'\n'+ps.map(p=>p.seriesName+': '+format('reports',p.value)).join('\n')},
+    xAxis:{type:'category',...axis(),data:series.now.map(g=>dateLabel(g.name))},yAxis:{...axisValue('reports'),minInterval:1},
+    dataZoom:[{type:'slider',height:14,bottom:3,brushSelect:false}],
+    series:[...segments.map((name,i)=>build(name,'bar',series.now.map(x=>lookup(x.name,name)?.value??0),colors()[i%colors().length],'report')),
+      ...(series.before.length?[build('Comparação · total','line',series.now.map((_,i)=>series.before[i]?.value??null),theme('muted'))]:[])],
+  },{click:p=>{
+    const period=series.now[p.dataIndex],category=segments[p.seriesIndex],g=period&&lookup(period.name,category);
+    if(g?.rows.length)onPick(g);
+  }});
 }
 
 export function scatter(id,g,onPick,key='total',labels=x=>x){

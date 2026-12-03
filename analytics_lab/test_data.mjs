@@ -52,3 +52,45 @@ test('comparacao de periodos e granularidades',()=>{
   assert.equal(trend.now.reduce((s,g)=>s+g.value,0),value(a,'total'));
   assert.equal(trend.before.reduce((s,g)=>s+g.value,0),value(b,'total'));
 });
+
+test('reconcilia solicitado, aprovado, removido e ainda nao decidido',()=>{
+  const totals=groups(rows,'status','total');
+  assert.equal(totals.reduce((sum,g)=>sum+g.value,0),value(rows,'total'));
+  const undecided=rows.filter(r=>!['Aprovado','Rejeitado'].includes(r.status));
+  assert.equal(value(undecided,'approved')+value(undecided,'removed'),0);
+  assert.equal(value(rows,'total'),value(rows,'approved')+value(rows,'removed')+value(undecided,'total'));
+  assert.ok(rows.every(r=>r.approvedCents<=r.cents&&Number.isInteger(r.approvedCents)));
+  assert.equal(groups(rows,'date','total','year').length,2);
+});
+
+test('comparacao mensal preserva bordas sem ponto sem rotulo',()=>{
+  const range=['2026-09-02','2026-11-30'];
+  const dates=comparison(...range,'prev');
+  const a=filtered(rows,{},...range), b=filtered(rows,{},...dates);
+  const result=alignedTrend(a,b,'total','month',...range,dates);
+  assert.equal(result.now.length,3);
+  assert.equal(result.before.length,result.now.length);
+  assert.equal(result.before[0].range[0],dates[0]);
+  assert.equal(result.before.at(-1).range[1],dates[1]);
+  assert.equal(result.before.reduce((sum,g)=>sum+g.value,0),value(b,'total'));
+});
+
+test('faixas filtram relatorio completo mesmo com categorias selecionadas',()=>{
+  const report=groups(rows,'report','total').find(g=>g.rows.some(r=>r.km>0)&&g.rows.some(r=>r.cents<g.value));
+  const sample=report.rows.find(r=>r.km>0);
+  const filters={category:[sample.category],type:[sample.type],beneficiary:[sample.beneficiary]};
+  const result=filtered(rows,filters,START,END,{reportCents:[report.value,report.value],reportKm:[sample.reportKm,sample.reportKm]});
+  assert.ok(result.some(r=>r.id===sample.id));
+  assert.ok(result.every(r=>r.category===sample.category&&r.reportCents===report.value&&r.reportKm===sample.reportKm));
+  assert.ok(sample.cents<report.value);
+});
+
+test('medias por despesa, por relatorio e por relatorio com KM nao se confundem',()=>{
+  const sample=[{report:1,cents:100,km:100},{report:1,cents:200,km:50},{report:2,cents:600,km:0}];
+  assert.equal(value(sample,'average'),300);
+  assert.equal(value(sample,'median'),200);
+  assert.equal(value(sample,'reportAvg'),450);
+  assert.equal(value(sample,'kmAvg'),150);
+  assert.equal(value(sample.filter(r=>!r.km),'kmAvg'),null);
+  assert.equal(value([],'reportAvg'),null);
+});
