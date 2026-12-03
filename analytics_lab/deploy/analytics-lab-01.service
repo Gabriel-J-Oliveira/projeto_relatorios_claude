@@ -1,0 +1,25 @@
+[Unit]
+Description=Analytics Lab 01 (synthetic travel data)
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/analytics-lab-01
+Environment=DJANGO_SETTINGS_MODULE=analytics_lab.settings
+Environment=ANALYTICS_LAB_HOSTS=relatorios.control.local,127.0.0.1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/analytics-lab-01/venv/bin/gunicorn --workers 2 --bind 127.0.0.1:18081 --access-logfile - --error-logfile - analytics_lab.wsgi:application
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+UMask=0077
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

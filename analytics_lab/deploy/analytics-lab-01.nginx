@@ -1,0 +1,19 @@
+location = /analytics-lab {
+    return 308 /analytics-lab/;
+}
+
+location ^~ /analytics-lab/ {
+    auth_basic "Analytics Lab 01";
+    auth_basic_user_file /etc/nginx/analytics-lab-01.htpasswd;
+    limit_except GET HEAD { deny all; }
+
+    proxy_pass http://127.0.0.1:18081;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Authorization "";
+    proxy_set_header Cookie "";
+    proxy_hide_header Set-Cookie;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "private, no-store" always;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+}
