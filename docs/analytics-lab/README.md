@@ -14,6 +14,8 @@ validação desta rodada, consulte [Chart Studio 03](chart-studio-03.md).
 A identidade atual está em [Graphite & Petroleum](graphite-petroleum-04.md).
 Os refinamentos e tokens consolidados da quinta iteração estão em
 [Analytics Lab 05](analytics-lab-05.md).
+O layout externo integrado da sexta iteração está em
+[Petroleum Shell 06](analytics-lab-06.md).
 
 ## Executar localmente
 
@@ -80,7 +82,11 @@ e ECharts, sem usar mapas ou assets de produtos de referência.
   em `127.0.0.1:18081`. O Nginx autentica página e assets com um arquivo
   htpasswd dedicado e não repassa credenciais ou cookies do ERP ao processo.
 - Para publicar em ambiente limpo, prepare os assets localmente e faça um
-  tar.gz da pasta `analytics_lab` (sem venv, credenciais ou cache Python).
+  tar.gz da pasta de trabalho `analytics_lab` (sem venv, credenciais ou cache
+  Python). Inclua obrigatoriamente `assets/lab-static/vendor/`,
+  `assets/lab-static/geo/` e `assets/lab-static/manifest.json`: esses arquivos
+  são gerados no build e ignorados pelo Git, mas necessários ao servidor. Um
+  `git archive` da árvore rastreada não é um pacote de release completo.
   Envie-o como `lab.tar.gz` a um diretório privado temporário no servidor,
   juntamente com `REVISION` e um `htpasswd` bcrypt gerado por `htpasswd -niB`.
   Execute `sudo bash install.sh <diretório-privado>` com o instalador do

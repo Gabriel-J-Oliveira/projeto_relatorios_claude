@@ -1,7 +1,9 @@
 @font-face{font-family:"Lab Geist";src:url("fonts/geist-latin.woff2") format("woff2");font-weight:400 900;font-display:swap}
 @font-face{font-family:"Lab Inter";src:url("fonts/inter-latin.woff2") format("woff2");font-weight:400 900;font-display:swap}
 
-:root{--petroleum:#004664;--obsidian:#102d25;--obsidian-ref:#164e51;--hero-line:#68dfbd}
+:root{--petroleum:#004664;--obsidian:#102d25;--obsidian-ref:#164e51;--hero-line:#68dfbd;
+  --app-frame:#d2dae5;--sidebar-surface:#dce5f1;--workspace-base:#f8fafc;--shell-shadow-color:#153351}
+:root[data-theme=dark]{--app-frame:#202b38;--sidebar-surface:#202b38;--workspace-base:#111315;--shell-shadow-color:#030405}
 .kpi-group{display:contents}
 :root[data-identity=graphite][data-font=geist]{--font:"Lab Geist","Segoe UI",system-ui,sans-serif}
 :root[data-identity=graphite][data-font=inter]{--font:"Lab Inter","Segoe UI",system-ui,sans-serif}
@@ -10,14 +12,14 @@
   --line:#dce3e8;--accent:#315bc8;--accent-soft:#e2eaf9;--green:#116e54;--orange:#ad5500;
   --wash:#a7c3eb;--light-ray:#b1c6e8;--shade:#153351;--tooltip:#ffffff;
   --data-1:#285caa;--data-2:#188369;--data-3:#7954ae;--data-4:#a55712;--data-5:#247b91;--data-6:#a54965;--data-7:#657589;
-  --petroleum-line:#176581;
+  --petroleum-line:#176581;--app-frame:#d2dae5;--sidebar-surface:#dce5f1;--workspace-base:#f8fafc;--shell-shadow-color:#153351;
 }
 :root[data-identity=graphite][data-theme=dark],:root[data-identity=graphite] .studio-plot[data-theme=dark]{
   --bg:#0d0f11;--surface:#15181b;--elevated:#1d2125;--soft:#21262b;--text:#f1f3f5;--muted:#a0a8b0;
   --line:#292e33;--accent:#9ab8ff;--accent-soft:#253348;--green:#76d9b2;--orange:#f5aa47;
   --wash:#3b4f6c;--light-ray:#69788a;--shade:#030405;--tooltip:#22282e;
   --data-1:#719cf8;--data-2:#49b999;--data-3:#b391e0;--data-4:#e4a153;--data-5:#59c1d1;--data-6:#e48199;--data-7:#a0adbb;
-  --petroleum-line:#63b7cc;
+  --petroleum-line:#63b7cc;--app-frame:#202b38;--sidebar-surface:#202b38;--workspace-base:#111315;--shell-shadow-color:#030405;
 }
 :root[data-identity=graphite]{
   --edge:color-mix(in srgb,var(--line) calc(var(--edge-strength,.67)*100%),transparent);
@@ -97,6 +99,62 @@
 [data-identity=graphite] .design input[type=checkbox]{min-height:0;accent-color:var(--accent)}
 [data-identity=graphite] .identity-controls{padding-bottom:12px;margin-bottom:9px;border-bottom:1px solid var(--line)}
 .identity-controls h3{font-size:13px;margin-bottom:7px}
+
+/* Petroleum Shell: fixed outer frame, persistent navigation and one content scroller. */
+:root[data-shell=petroleum]{height:100%;--frame-gap:10px;--frame-radius:20px;--content-radius:18px;--content-padding:20px;--shell-shadow:50%;--surface-contrast:50%;--sidebar-tint:5%}
+:root[data-shell=petroleum] body{height:100%;overflow:hidden;background:var(--app-frame)}
+:root[data-shell=petroleum] .shell{
+  display:grid;grid-template-columns:var(--shell) minmax(0,1fr);gap:4px;height:100dvh;min-height:0;padding:var(--frame-gap);
+  overflow:hidden;background:var(--app-frame)
+}
+:root[data-shell=petroleum] .sidebar{
+  position:sticky;top:var(--frame-gap);height:calc(100dvh - 2 * var(--frame-gap));min-width:0;overflow:auto;
+  padding:20px 12px;background:color-mix(in srgb,var(--sidebar-surface) calc(100% - var(--sidebar-tint)),var(--petroleum) var(--sidebar-tint));
+  border:0;border-radius:var(--frame-radius) 4px 4px var(--frame-radius)
+}
+:root[data-shell=petroleum] .nav-label{margin-top:34px}
+:root[data-shell=petroleum] .nav-btn{border-radius:11px;transition:background var(--fast),color var(--fast),transform var(--fast) var(--ease)}
+:root[data-shell=petroleum] .nav-btn:hover{transform:translateX(2px)}
+:root[data-shell=petroleum] .nav-btn.active{background:color-mix(in srgb,var(--surface) 76%,var(--accent) 24%);color:var(--text);box-shadow:inset 2px 0 var(--accent),0 2px 8px color-mix(in srgb,var(--shell-shadow-color) 10%,transparent)}
+:root[data-shell=petroleum] .sidebar-foot a{border-radius:10px}
+:root[data-shell=petroleum] .workspace{
+  display:grid;grid-template-rows:auto minmax(0,1fr);height:calc(100dvh - 2 * var(--frame-gap));min-width:0;min-height:0;
+  overflow:hidden;border:1px solid color-mix(in srgb,var(--line) 76%,var(--petroleum) 24%);border-radius:var(--content-radius);
+  background:color-mix(in srgb,var(--workspace-base) calc(100% - var(--surface-contrast)),var(--sidebar-surface) var(--surface-contrast));
+  box-shadow:0 16px 44px color-mix(in srgb,var(--shell-shadow-color) var(--shell-shadow),transparent)
+}
+:root[data-shell=petroleum] .topbar{min-width:0;background:transparent;border-bottom-color:color-mix(in srgb,var(--line) 78%,transparent);padding-inline:var(--content-padding)}
+:root[data-shell=petroleum] main#main-scroll{width:100%;max-width:none;height:100%;min-height:0;margin:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:var(--content-padding) var(--content-padding) 0;scroll-behavior:smooth}
+:root[data-shell=petroleum] .footer{margin-top:var(--space)}
+:root[data-shell=petroleum] .ts-dropdown{z-index:1300}
+:root[data-shell=petroleum] .flatpickr-calendar{z-index:1300}
+
+@media(max-width:1040px){
+  :root[data-shell=petroleum] .shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:5px}
+  :root[data-shell=petroleum] .sidebar{position:relative;top:auto;height:auto;max-height:142px;overflow:auto;display:flex;flex-direction:row;align-items:center;gap:12px;border-radius:var(--frame-radius);padding:8px 10px}
+  :root[data-shell=petroleum] .sidebar .nav-label,:root[data-shell=petroleum] .sidebar-foot{display:none}
+  :root[data-shell=petroleum] .sidebar nav{display:flex;flex-wrap:wrap;gap:3px}
+  :root[data-shell=petroleum] .nav-btn{padding:8px 9px}
+  :root[data-shell=petroleum] .workspace{height:auto;grid-row:2}
+  :root[data-shell=petroleum] .topbar{min-height:48px}
+  :root[data-shell=petroleum] main#main-scroll{padding:var(--content-padding) max(14px,var(--content-padding)) 0}
+}
+@media(max-width:760px){
+  :root[data-shell=petroleum]{--frame-gap:6px;--frame-radius:15px;--content-radius:14px;--content-padding:12px}
+  :root[data-shell=petroleum] .shell{gap:4px}
+  :root[data-shell=petroleum] .sidebar{max-height:150px;flex-wrap:wrap;gap:3px}
+  :root[data-shell=petroleum] .sidebar .brand{width:100%;padding:0 3px}
+  :root[data-shell=petroleum] .sidebar nav{width:100%;gap:2px}
+  :root[data-shell=petroleum] .nav-btn{font-size:11px;padding:6px;gap:4px}
+  :root[data-shell=petroleum] .nav-btn svg{width:13px;height:13px}
+  :root[data-shell=petroleum] .topbar{padding-inline:12px}
+  :root[data-shell=petroleum] .top-actions{gap:6px}
+  :root[data-shell=petroleum] main#main-scroll{padding:12px 10px 0}
+}
+@media(prefers-reduced-motion:reduce){
+  :root[data-shell=petroleum] .nav-btn:hover{transform:none}
+  :root[data-shell=petroleum] main#main-scroll{scroll-behavior:auto}
+}
 @media(max-width:1040px){
   [data-identity=graphite] .kpi-overview{padding-inline:10px}
   [data-identity=graphite] .kpi-overview.hero .kpi-val{font-size:29px}

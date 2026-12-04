@@ -1,6 +1,6 @@
 import {format, metrics, value, compact} from './data.mjs';
-import {alpha,barFinish,lineFinish,ringFinish,paletteFor,statusPalette,newSettings,originalStyle,resolveStyle,targets} from './chart-styles.mjs?v=05';
-import {shortPeriodWidth} from './identity.mjs?v=05';
+import {alpha,barFinish,lineFinish,ringFinish,paletteFor,statusPalette,newSettings,originalStyle,resolveStyle,targets} from './chart-styles.mjs?v=06';
+import {shortPeriodWidth} from './identity.mjs?v=06';
 
 const $ = id=>document.getElementById(id);
 const theme = key=>getComputedStyle(document.documentElement).getPropertyValue('--'+key).trim();

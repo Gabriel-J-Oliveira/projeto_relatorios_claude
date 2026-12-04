@@ -1,8 +1,8 @@
 import {START,END,days,iso,generate,dimensions,metrics,format,number,filtered,comparison,value,groups,alignedTrend,periodOf,categories,statuses,reportTypes,rangeLabels,setReportTotals} from './data.mjs';
-import {chart,dispose,spark,trend,grouped,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs?v=05';
-import {alpha,statusPalette} from './chart-styles.mjs?v=05';
-import {createStudio} from './chart-studio.mjs?v=05';
-import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance} from './identity.mjs?v=05';
+import {chart,dispose,spark,trend,grouped,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs?v=06';
+import {alpha,statusPalette} from './chart-styles.mjs?v=06';
+import {createStudio} from './chart-studio.mjs?v=06';
+import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance} from './identity.mjs?v=06';
 
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -23,7 +23,8 @@ const nav={
   people:['Técnicos e viagens','route','Atividade em campo, deslocamentos e custos por viagem.'],
   explorer:['Explorador','compass','Métricas, agrupamentos e registros em uma análise.'],
 };
-const defaultPrefs={theme:'light',density:18,radius:8,shadow:1,surface:'clean',palette:'mixed',hero:'gradient',duration:740,motion:1,stagger:28};
+const defaultPrefs={theme:'light',density:18,radius:8,shadow:1,surface:'clean',palette:'mixed',hero:'gradient',duration:740,motion:1,stagger:28,
+  frame:'petroleum',frameGap:10,frameRadius:20,contentRadius:18,contentPadding:20,shellShadow:.5,surfaceContrast:.5,sidebarTint:.4};
 const presets={
   Corporate:{...defaultPrefs,density:13,radius:5,shadow:0,hero:'ink',palette:'blue',duration:600,stagger:15},
   'Modern SaaS':{...defaultPrefs,density:21,shadow:2,palette:'mixed',duration:800,stagger:34},
@@ -51,7 +52,9 @@ const studio=createStudio({dialog:$('chart-studio'),rows:()=>rows,icons,identity
   if(theme)prefs.theme=theme;
   applyPrefs();
 },page:()=>({theme:prefs.theme,density:prefs.density,radius:prefs.radius,shadow:prefs.shadow,surface:prefs.surface,
-  palette:prefs.palette,hero:prefs.hero,duration:prefs.duration,motion:prefs.motion,stagger:prefs.stagger}),applyPage:config=>{
+  palette:prefs.palette,hero:prefs.hero,duration:prefs.duration,motion:prefs.motion,stagger:prefs.stagger,
+  frame:prefs.frame,frameGap:prefs.frameGap,frameRadius:prefs.frameRadius,contentRadius:prefs.contentRadius,
+  contentPadding:prefs.contentPadding,shellShadow:prefs.shellShadow,surfaceContrast:prefs.surfaceContrast,sidebarTint:prefs.sidebarTint}),applyPage:config=>{
   prefs={...prefs,...config};applyPrefs();update();
 },onApply:()=>{
   setOverviewStyle(studio.settings(),state.page==='overview');
@@ -68,6 +71,7 @@ function applyPrefs(){
   const root=document.documentElement;
   root.dataset.theme=prefs.theme;
   root.dataset.bsTheme=prefs.theme;
+  root.dataset.shell=prefs.frame;
   root.dataset.identity=identity.name;
   root.dataset.font=identity.font;
   root.dataset.integrated=String(identity.integrated);
@@ -79,6 +83,13 @@ function applyPrefs(){
   for(const [key,prop] of Object.entries({gradient:'ambient',glow:'glow',shadow:'depth',border:'edge-strength',glass:'glass',cobalt:'cobalt'})){
     style.setProperty('--'+prop,identity[key]);
   }
+  for(const [key,prop] of Object.entries({frameGap:'frame-gap',frameRadius:'frame-radius',contentRadius:'content-radius',contentPadding:'content-padding'})){
+    style.setProperty('--'+prop,prefs[key]+'px');
+  }
+  for(const [key,prop] of Object.entries({shellShadow:'shell-shadow',surfaceContrast:'surface-contrast'})){
+    style.setProperty('--'+prop,Math.round(prefs[key]*100)+'%');
+  }
+  style.setProperty('--sidebar-tint',Math.round(prefs.sidebarTint*12)+'%');
   statusPalette[prefs.theme==='dark'?'dark':'light'].forEach((color,i)=>style.setProperty('--report-color-'+i,color));
   root.classList.toggle('tonal',identity.name==='original'&&prefs.surface==='tonal');
   $('theme').innerHTML=icon(prefs.theme==='dark'?'sun':'moon');
@@ -98,7 +109,7 @@ function controls(obj,handler){
   for(const [id,key] of Object.entries(obj)) $(id)?.addEventListener('change',e=>handler(key,e.target.value));
 }
 function makeTom(el,opts={}){
-  return new TomSelect(el,{create:false,maxOptions:250,hideSelected:true,...opts});
+  return new TomSelect(el,{create:false,maxOptions:250,hideSelected:true,dropdownParent:'body',...opts});
 }
 function filterField(key){
   if(rangeLabels[key])return '<fieldset class="filter-field range-field" data-filter="'+key+'" data-flip-id="filter-'+key+'"><legend>'+rangeLabels[key]+' ('+(key==='reportCents'?'R$':'km')+')</legend><div>'+
@@ -847,6 +858,11 @@ function showDesign(){
     density:['Espaçamento',8,27,1],radius:['Arredondamento',0,8,1],duration:['Duração (ms)',200,1200,20],
     motion:['Intensidade',0,2,.25],stagger:['Stagger (ms)',0,80,1],
   };
+  const shellRanges={
+    frameGap:['Margem externa',8,12,1],frameRadius:['Raio da estrutura',18,24,1],contentRadius:['Raio do conteúdo',16,20,1],
+    contentPadding:['Espaço interno',16,24,1],shellShadow:['Sombra da estrutura',0,1,.05],
+    surfaceContrast:['Contraste das superfícies',0,1,.05],sidebarTint:['Tom petróleo da navegação',0,1,.05],
+  };
   const identityLabels={gradient:'Gradiente',glow:'Iluminação',shadow:'Profundidade',border:'Contraste das bordas',
     radius:'Arredondamento da identidade',glass:'Transparência',cobalt:'Azul cobalto'};
   $('design').innerHTML='<div class="panel-head"><div><h2>Design Playground</h2><p>Acabamento e movimento</p></div>'+btn('close:design','x','Fechar')+'</div>'+
@@ -866,13 +882,18 @@ function showDesign(){
     field('KPI principal','design-hero',{gradient:'Gradiente',ink:'Sólido', 'soft-hero':'Tonal'},prefs.hero):'')+
     field('Paleta','design-palette',{mixed:'Equilibrada',blue:'Corporativa',warm:'Territorial'},prefs.palette)+
     Object.entries(ranges).filter(([k])=>k!=='radius'||identity.name==='original').map(([k,[t,min,max,step]])=>'<label><span>'+t+' · <output id="design-value-'+k+'">'+prefs[k]+'</output></span><input id="design-'+k+'" type="range" value="'+prefs[k]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('')+'</div>'+
+    '<section class="shell-controls identity-controls"><h3>Estrutura da aplicação</h3><div class="design-grid">'+
+    field('Estrutura','design-frame',{original:'Original',petroleum:'Petroleum Shell'},prefs.frame)+
+    Object.entries(shellRanges).map(([k,[t,min,max,step]])=>'<label><span>'+t+' · <output id="design-value-'+k+'">'+prefs[k]+'</output></span><input id="design-'+k+'" type="range" value="'+prefs[k]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('')+
+    '</div></section>'+
     '<h3 class="mt-3 fs-6">Motion Lab</h3><div class="analysis-bar">'+[
       ['entrance','play','Entrada'],['kpi','activity','KPIs'],['spot','scan','Spotlight'],['map','map-pin','Mapa'],
       ['refresh','rotate-cw','Atualização'],['slow','hourglass','Carregamento lento'],['empty','inbox','Estado vazio'],['default','undo-2','Restaurar padrão'],
     ].map(([k,i,l])=>btn('motion:'+k,i,l,true)).join('')+'</div>';
-  const keys=['theme','surface','shadow','palette','hero'].filter(k=>$('design-'+k));
-  controls(Object.fromEntries(keys.map(k=>['design-'+k,k])),(k,v)=>{prefs[k]=k==='shadow'?Number(v):v;applyPrefs();update()});
+  const keys=['theme','surface','shadow','palette','hero','frame'].filter(k=>$('design-'+k));
+  controls(Object.fromEntries(keys.map(k=>['design-'+k,k])),(k,v)=>{prefs[k]=k==='shadow'?Number(v):v;applyPrefs();if(k!=='frame')update()});
   for(const k of Object.keys(ranges))$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs();update()});
+  for(const k of Object.keys(shellRanges))$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs()});
   for(const k of Object.keys(identityRanges))$('identity-'+k)?.addEventListener('input',e=>{
     identity[k]=Number(e.target.value);$('identity-value-'+k).value=e.target.value;applyPrefs();update();
   });
@@ -887,13 +908,17 @@ function showDesign(){
       prefs={...referencePageAppearance,theme:prefs.theme};identity={...identityDefault};
       studio.applyReference();showDesign();return;
     }
-    if(presets[e.target.value]){prefs={...presets[e.target.value],theme:prefs.theme};applyPrefs();update();showDesign()}
+    if(presets[e.target.value]){
+      const shellPrefs=Object.fromEntries(Object.keys(shellRanges).concat('frame').map(key=>[key,prefs[key]]));
+      prefs={...presets[e.target.value],...shellPrefs,theme:prefs.theme};applyPrefs();update();showDesign();
+    }
   });
   if(!$('design').open)$('design').showModal();icons();
 }
 function navigate(page){
   if(!nav[page])return;
   state.page=page;
+  $('main-scroll').scrollTo({top:0,behavior:motion()?'smooth':'instant'});
   const [title,,sub]=nav[page];$('title').textContent=title;$('crumb').textContent=title;$('subtitle').textContent=sub;
   $('open-studio').hidden=page!=='overview';
   for(const n of $('navigation').querySelectorAll('button')){
@@ -1062,7 +1087,7 @@ async function init(){
     datasetFilters=Object.fromEntries(Object.keys(dimensions).filter(k=>k!=='date').map(k=>[k,[...new Set(rows.map(r=>r[k]))].sort((a,b)=>label(a).localeCompare(label(b)))]));
     $('base-filters').innerHTML=baseDimensions.map(filterField).join('');
     baseDimensions.forEach(mountFilter);
-    dates=Object.fromEntries(['from','to'].map((k,i)=>[k,flatpickr('#'+k,{dateFormat:'Y-m-d',minDate:START,maxDate:END,defaultDate:i?state.end:state.start,locale:'pt',disableMobile:true})]));
+    dates=Object.fromEntries(['from','to'].map((k,i)=>[k,flatpickr('#'+k,{dateFormat:'Y-m-d',minDate:START,maxDate:END,defaultDate:i?state.end:state.start,locale:'pt',disableMobile:true,appendTo:document.body})]));
     $('dataset').textContent='Histórico simulado · '+niceDate(START)+' a '+niceDate(END);
     navigate(location.hash.slice(1) in nav?location.hash.slice(1):'overview');icons();
   }catch(error){

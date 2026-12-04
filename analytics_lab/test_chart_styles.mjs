@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {newSettings,resolveStyle,validateSettings,readSettings,presets,statusPalette,barFinish,paletteFor} from './assets/lab-static/chart-styles.mjs';
-import {finishes,identityDefault,referencePageAppearance,shortPeriodWidth,validateIdentity} from './assets/lab-static/identity.mjs';
+import {finishes,identityDefault,referencePageAppearance,shortPeriodWidth,validateIdentity,validatePageAppearance} from './assets/lab-static/identity.mjs';
 
 test('defaults and presets have distinct finishes without analytical fields',()=>{
   const recommended=newSettings();
@@ -32,8 +32,12 @@ test('reference preset and consolidated page appearance validate without changin
   assert.equal(resolveStyle(reference,'trend','evolution','graphite').style,'highlighted');
   assert.equal(resolveStyle(reference,'chrome','evolution','graphite').style,'glass');
   assert.equal(reference.page.theme,'dark');
+  assert.equal(reference.page.frame,'original');
+  assert.equal(validatePageAppearance({frame:'petroleum',frameGap:10,frameRadius:20,contentRadius:18,contentPadding:20,shellShadow:.5,surfaceContrast:.5,sidebarTint:.4}).frame,'petroleum');
   assert.equal(validateSettings(newSettings()).page,undefined);
   assert.throws(()=>validateSettings({...newSettings(),page:{theme:'auto'}}));
+  assert.throws(()=>validatePageAppearance({frame:'unknown'}));
+  assert.throws(()=>validatePageAppearance({frameGap:40}));
 });
 
 test('Graphite defaults do not override saved styles or the original identity',()=>{
