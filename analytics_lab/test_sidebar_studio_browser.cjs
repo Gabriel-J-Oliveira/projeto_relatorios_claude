@@ -37,10 +37,22 @@ async function run(){
     await page.locator('#design-sidebarFinish').selectOption('original');
     await page.locator('#design-sidebarFinish').selectOption('liquidGlass');
     await page.locator('#design-theme').selectOption('dark');
-    for(const [finish,name] of [['original','sidebar-original-dark'],['deepGradient','sidebar-deep-gradient-dark'],['frostedGlass','sidebar-frosted-glass-dark'],['liquidGlass','sidebar-liquid-glass-dark']]){
+    for(const [finish,name] of [['original','sidebar-original-dark'],['deepGradient','sidebar-deep-gradient-dark'],['frostedGlass','sidebar-frosted-glass-dark'],['liquidGlass','sidebar-liquid-glass-dark'],['sapphireSweep','sidebar-sapphire-sweep-dark']]){
       await page.locator('#design-sidebarFinish').selectOption(finish);
       if(out)await page.locator('.sidebar').screenshot({path:path.join(out,name+'.png')});
     }
+    const sweep=page.locator('.sidebar');
+    assert.match(await sweep.evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient\(90deg/);
+    await page.locator('#design-sidebarSweepDarkStart').fill('#001A40');
+    await page.locator('#design-sidebarSweepDarkEnd').fill('#003780');
+    await page.locator('#design-sidebarSweepDarkExtent').fill('0.32');
+    await page.locator('#design-sidebarSweepDarkIntensity').fill('0.92');
+    await page.locator('#design-sidebarSweepDarkSoftness').fill('0.3');
+    await page.locator('#design-sidebarSweepDarkDirection').fill('90');
+    await page.locator('#design-theme').selectOption('light');
+    await page.locator('#design-sidebarFinish').selectOption('sapphireSweep');
+    assert.match(await sweep.evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient\(90deg/);
+    if(out)await sweep.screenshot({path:path.join(out,'sidebar-sapphire-sweep-light.png')});
     await page.locator('#design-sidebarCustomColor').fill('#3571AA');
     assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--sidebar-custom-color').trim()),'#3571AA');
     await page.locator('#design-sidebarGlow').fill('0.9');
@@ -58,6 +70,17 @@ async function run(){
     await page.locator('#playground').click();
     await page.locator('[data-action="chart-studio"]').click();
     await page.locator('#chart-studio[open]').waitFor();
+    const chartsBeforeSave=await page.evaluate(()=>localStorage.getItem('rv.analytics.03.charts'));
+    await page.locator('[data-studio="family:trend"]').click();
+    const trendStyleBeforeSave=await page.locator('[data-studio^="style:"][aria-pressed="true"]').getAttribute('data-studio');
+    await page.locator('[data-studio="style:dots"]').click();
+    await page.locator('[data-studio="save-confirm"]').click();
+    await page.getByText('Alterações aplicadas salvas.').waitFor();
+    assert.equal(await page.evaluate(()=>localStorage.getItem('rv.analytics.03.charts')),chartsBeforeSave);
+    await page.locator('#chart-studio').waitFor({state:'hidden'});
+    await page.locator('[data-action="chart-studio"]').click();
+    await page.locator('#chart-studio[open]').waitFor();
+    assert.equal(await page.locator('[data-studio^="style:"][aria-pressed="true"]').getAttribute('data-studio'),trendStyleBeforeSave);
     const download=page.waitForEvent('download');
     await page.locator('[data-studio="export"]').click();
     const file=await download,pathName=await file.path();
@@ -75,7 +98,7 @@ async function run(){
     await page.reload();await page.locator('#report-status canvas').first().waitFor();
     assert.equal(await root.getAttribute('data-sidebar-palette'),'petroleumObsidian');
     assert.equal(await root.getAttribute('data-sidebar-finish'),'deepGradient');
-    console.log('Sidebar Studio Playwright OK: três paletas, quatro acabamentos, controles ao vivo, previews claro/escuro e persistência.');
+    console.log('Sidebar Studio Playwright OK: Sapphire Sweep claro/escuro, controles ao vivo, exportação/importação e salvamento sem aplicar previews pendentes.');
   }finally{await browser.close()}
 }
 run().catch(error=>{console.error(error);process.exitCode=1});

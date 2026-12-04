@@ -17,7 +17,7 @@ async function run(){
     const tabs=page.locator('#connected-navigation .connected-tab');
     assert.equal(await tabs.count(),5);
     assert.equal(await page.locator('#navigation').isVisible(),false);
-    assert.equal(await page.locator('#connected-navigation h1').count(),1);
+    assert.equal(await page.locator('#connected-navigation [aria-selected=true]').count(),1);
     assert.equal(await page.locator('#title').isVisible(),false);
 
     await page.locator('#quick').selectOption('30');
@@ -33,7 +33,7 @@ async function run(){
     await page.waitForTimeout(650);
     assert.equal(await page.locator('#quick').inputValue(),'30');
     assert.deepEqual(await page.locator('#filter-client').evaluate(select=>select.tomselect.getValue()),selectedClient);
-    assert.equal(await page.locator('#connected-navigation h1').innerText(),'Visão geral');
+    assert.equal(await page.locator('#connected-navigation [aria-selected=true]').innerText(),'Visão geral');
     await page.locator('[data-action="reset"]').click();
     await page.locator('#quick').selectOption('all');
 

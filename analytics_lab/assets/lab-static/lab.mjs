@@ -1,8 +1,8 @@
 import {START,END,days,iso,generate,dimensions,metrics,format,number,filtered,comparison,value,groups,alignedTrend,periodOf,categories,statuses,reportTypes,rangeLabels,setReportTotals} from './data.mjs';
 import {chart,dispose,spark,trend,grouped,divergentBars,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs?v=07';
 import {alpha,statusPalette} from './chart-styles.mjs?v=07';
-import {createStudio} from './chart-studio.mjs?v=07';
-import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance} from './identity.mjs?v=09';
+import {createStudio} from './chart-studio.mjs?v=08';
+import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance} from './identity.mjs?v=10';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
 
 const $=id=>document.getElementById(id);
@@ -27,11 +27,14 @@ const nav={
 const defaultPrefs={theme:'light',density:18,radius:8,shadow:1,surface:'clean',palette:'mixed',hero:'gradient',duration:740,motion:1,stagger:28,
   frame:'petroleum',frameGap:10,frameRadius:20,contentRadius:18,contentPadding:20,shellShadow:.5,surfaceContrast:.5,sidebarTint:.4,
   navigation:'connected',tabActiveSize:30,tabInactiveSize:14,tabCurve:18,tabSpeed:560,
-  sidebarPalette:'corporateSapphire',sidebarFinish:'liquidGlass',sidebarCustomColor:'#507DB4',sidebarBlueIntensity:.65,sidebarBrightness:.35,
-  sidebarGradientIntensity:.82,sidebarGradientDirection:135,sidebarTransparency:.2,sidebarGlow:.72,sidebarReflections:.68,sidebarBlur:12,
-  sidebarShadow:.64,sidebarRadius:18,sidebarHighlight:.86,sidebarHighlightExtent:.78,sidebarHighlightDirection:0,sidebarHighlightBlur:18,
-  sidebarMarkerColor:'#B9D9FF',sidebarMarkerSize:7,sidebarMarkerDistance:9,sidebarSpeed:430,sidebarMarker:true};
+  sidebarPalette:'corporateSapphire',sidebarFinish:'frostedGlass',sidebarCustomColor:'#507DB4',sidebarBlueIntensity:.69,sidebarBrightness:0,
+  sidebarGradientIntensity:.45,sidebarGradientDirection:316,sidebarTransparency:.29,sidebarGlow:.64,sidebarReflections:0,sidebarBlur:9,
+  sidebarSweepLightStart:'#001A40',sidebarSweepLightEnd:'#003780',sidebarSweepLightExtent:.32,sidebarSweepLightIntensity:.92,sidebarSweepLightSoftness:.3,sidebarSweepLightDirection:90,
+  sidebarSweepDarkStart:'#001A40',sidebarSweepDarkEnd:'#003780',sidebarSweepDarkExtent:.32,sidebarSweepDarkIntensity:.92,sidebarSweepDarkSoftness:.3,sidebarSweepDarkDirection:90,
+  sidebarShadow:.34,sidebarRadius:24,sidebarHighlight:1,sidebarHighlightExtent:.71,sidebarHighlightDirection:109,sidebarHighlightBlur:9,
+  sidebarMarkerColor:'#B9D9FF',sidebarMarkerSize:6,sidebarMarkerDistance:11,sidebarSpeed:570,sidebarMarker:true};
 const presets={
+  'Padrão 01':{...defaultPrefs},
   Corporate:{...defaultPrefs,density:13,radius:5,shadow:0,hero:'ink',palette:'blue',duration:600,stagger:15},
   'Modern SaaS':{...defaultPrefs,density:21,shadow:2,palette:'mixed',duration:800,stagger:34},
   'Lightdash Inspired':{...defaultPrefs,density:15,radius:7,surface:'tonal',hero:'soft-hero',palette:'warm',duration:680,stagger:20},
@@ -110,6 +113,11 @@ function applyPrefs(){
     sidebarMarkerSize:['sidebar-marker-size',v=>v+'px'],sidebarMarkerDistance:['sidebar-marker-distance',v=>v+'px'],sidebarSpeed:['sidebar-speed',v=>v+'ms'],
   };
   for(const [key,[name,formatValue]] of Object.entries(sidebarVars))style.setProperty('--'+name,formatValue(prefs[key]));
+  const sweepTheme=prefs.theme==='dark'?'Dark':'Light';
+  for(const [key,name,formatValue] of [
+    ['sidebarSweep'+sweepTheme+'Start','sidebar-sweep-start',v=>v],['sidebarSweep'+sweepTheme+'End','sidebar-sweep-end',v=>v],
+    ['sidebarSweep'+sweepTheme+'Extent','sidebar-sweep-extent',v=>Math.round(v*100)+'%'],['sidebarSweep'+sweepTheme+'Intensity','sidebar-sweep-intensity',v=>Math.round(v*100)+'%'],
+    ['sidebarSweep'+sweepTheme+'Softness','sidebar-sweep-softness',v=>Math.round(v*100)+'%'],['sidebarSweep'+sweepTheme+'Direction','sidebar-sweep-direction',v=>v+'deg']])style.setProperty('--'+name,formatValue(prefs[key]));
   style.setProperty('--sidebar-light-lift',Math.round(prefs.sidebarBrightness*26)+'%');
   style.setProperty('--sidebar-dark-lift',Math.round(prefs.sidebarBrightness*12)+'%');
   style.setProperty('--sidebar-reflection-active',Math.round(prefs.sidebarReflections*(prefs.theme==='dark'?.22:1)*100)+'%');
@@ -314,7 +322,7 @@ function metricCount(el,key,val){
 function renderKpis(replay=false){
   $('kpis').classList.toggle('is-overview',state.page==='overview');
   if(!$('kpi-total')){
-    const tiles=kpiKeys.map((k,i)=>'<article id="kpi-'+k+'" class="kpi" data-metric="'+k+'"><button class="kpi-main" data-action="kpi:'+k+'" aria-controls="'+kpiTarget[k]+'" aria-pressed="false" title="Ir ao gráfico permanente de '+esc(names(k))+'"><span class="kpi-top"><span>'+icon(kpiIcons[i])+'<span id="kpi-title-'+k+'"></span></span><span class="kpi-cue">'+icon('arrow-down-right')+'</span></span><strong class="kpi-val" id="value-'+k+'"></strong><small class="kpi-detail" id="detail-'+k+'"></small><small class="kpi-note" id="note-'+k+'"></small><div class="spark" id="spark-'+k+'" aria-hidden="true"></div></button><button class="kpi-explore" data-action="explore:'+k+'" aria-controls="spotlight" aria-pressed="false" title="Abrir exploração de '+esc(names(k))+'">'+icon('scan-search')+'<span>Explorar</span></button></article>');
+    const tiles=kpiKeys.map((k,i)=>'<article id="kpi-'+k+'" class="kpi" data-metric="'+k+'"><button class="kpi-main" data-action="kpi:'+k+'" aria-controls="'+kpiTarget[k]+'" aria-pressed="false" title="Ir ao gráfico permanente de '+esc(names(k))+'"><span class="kpi-top"><span>'+icon(kpiIcons[i])+'<span id="kpi-title-'+k+'"></span></span><span class="kpi-cue">'+icon('arrow-down-right')+'</span></span><strong class="kpi-val" id="value-'+k+'"></strong><small class="kpi-detail" id="detail-'+k+'"></small><small class="kpi-note" id="note-'+k+'"></small></button><div class="spark" id="spark-'+k+'" aria-hidden="true"></div><button class="kpi-explore" data-action="explore:'+k+'" aria-controls="spotlight" aria-pressed="false" title="Abrir exploração de '+esc(names(k))+'">'+icon('scan-search')+'<span>Explorar</span></button></article>');
     $('kpis').innerHTML=tiles[0]+'<div class="kpi-group">'+tiles.slice(1).join('')+'</div>';
     animate('.kpi',{stagger:prefs.stagger/1000});
   }
@@ -973,6 +981,12 @@ function showDesign(){
     sidebarRadius:['Arredondamento',4,24,1],sidebarHighlight:['Intensidade do highlight',0,1,.01],sidebarHighlightExtent:['Extensão do highlight',.4,1,.01],
     sidebarHighlightDirection:['Direção do highlight',0,360,1],sidebarHighlightBlur:['Difusão da iluminação',0,48,1],sidebarMarkerSize:['Tamanho do marcador',4,12,1],
     sidebarMarkerDistance:['Distância do marcador',3,18,1],sidebarSpeed:['Velocidade da transição',180,800,10]};
+  const sidebarSweepRanges={
+    sidebarSweepLightExtent:['Alcance do azul escuro · claro',0,.8,.01],sidebarSweepLightIntensity:['Intensidade · claro',0,1,.01],
+    sidebarSweepLightSoftness:['Suavidade da transição · claro',0,.8,.01],sidebarSweepLightDirection:['Direção · claro',0,360,1],
+    sidebarSweepDarkExtent:['Alcance do azul escuro · escuro',0,.8,.01],sidebarSweepDarkIntensity:['Intensidade · escuro',0,1,.01],
+    sidebarSweepDarkSoftness:['Suavidade da transição · escuro',0,.8,.01],sidebarSweepDarkDirection:['Direção · escuro',0,360,1]};
+  const sidebarSweepSliders=keys=>Object.entries(sidebarSweepRanges).filter(([key])=>keys.includes(key)).map(([key,[label,min,max,step]])=>'<label class="studio-slider"><span>'+label+' · <output id="design-value-'+key+'">'+prefs[key]+'</output></span><input id="design-'+key+'" type="range" value="'+prefs[key]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('');
   const identityLabels={gradient:'Gradiente',glow:'Iluminação',shadow:'Profundidade',border:'Contraste das bordas',
     radius:'Arredondamento da identidade',glass:'Transparência',cobalt:'Azul cobalto'};
   const sidebarPreview=theme=>'<div class="sidebar-preview" data-theme="'+theme+'" aria-label="Prévia da navbar no tema '+(theme==='dark'?'escuro':'claro')+'"><div class="sidebar-preview-brand"><i></i><span><b>CONTROLSUL</b><small>ANALYTICS LAB</small></span></div><div class="sidebar-preview-label">ESPAÇO DE ANÁLISE</div><div class="sidebar-preview-item">▦ <span>Visão geral</span></div><div class="sidebar-preview-item selected">◫ <span>Despesas</span><i></i></div><div class="sidebar-preview-item">⌖ <span>Clientes</span></div><div class="sidebar-preview-item">↗ <span>Técnicos e viagens</span></div><div class="sidebar-preview-foot">← Voltar ao ERP</div></div>';
@@ -1001,9 +1015,9 @@ function showDesign(){
      Object.entries(tabRanges).map(([k,[t,min,max,step]])=>'<label><span>'+t+' · <output id="design-value-'+k+'">'+prefs[k]+'</output></span><input id="design-'+k+'" type="range" value="'+prefs[k]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('')+
      '</div></section><section class="identity-controls sidebar-studio"><h3>Navbar lateral</h3><p class="meta">Paletas e materiais combináveis; as amostras acompanham os dois temas.</p><div class="sidebar-preview-grid">'+sidebarPreview('light')+sidebarPreview('dark')+'</div><div class="design-grid">'+
      field('Paleta','design-sidebarPalette',{corporateSapphire:'Corporate Sapphire',petroleumObsidian:'Petroleum Obsidian',deepAtlantic:'Deep Atlantic'},prefs.sidebarPalette)+
-     field('Acabamento','design-sidebarFinish',{original:'Original',deepGradient:'Deep Gradient',frostedGlass:'Frosted Glass',liquidGlass:'Liquid Glass'},prefs.sidebarFinish)+
+     field('Acabamento','design-sidebarFinish',{original:'Original',deepGradient:'Deep Gradient',frostedGlass:'Frosted Glass',liquidGlass:'Liquid Glass',sapphireSweep:'Sapphire Sweep'},prefs.sidebarFinish)+
      '<label class="sidebar-color-control"><span>Cor principal personalizada</span><input id="design-sidebarCustomColor" type="color" value="'+prefs.sidebarCustomColor+'"></label>'+
-     '<label class="sidebar-color-control"><span>Cor do marcador</span><input id="design-sidebarMarkerColor" type="color" value="'+prefs.sidebarMarkerColor+'"></label>'+Object.entries(sidebarRanges).map(([k,[t,min,max,step]])=>'<label class="studio-slider"><span>'+t+' · <output id="design-value-'+k+'">'+prefs[k]+'</output></span><input id="design-'+k+'" type="range" value="'+prefs[k]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('')+
+     '<label class="sidebar-color-control"><span>Cor do marcador</span><input id="design-sidebarMarkerColor" type="color" value="'+prefs.sidebarMarkerColor+'"></label><div class="sidebar-sweep-controls"><h4>Sapphire Sweep · claro</h4><label class="sidebar-color-control"><span>Início · esquerda</span><input id="design-sidebarSweepLightStart" type="color" value="'+prefs.sidebarSweepLightStart+'"></label><label class="sidebar-color-control"><span>Final · interior</span><input id="design-sidebarSweepLightEnd" type="color" value="'+prefs.sidebarSweepLightEnd+'"></label>'+sidebarSweepSliders(['sidebarSweepLightExtent','sidebarSweepLightIntensity','sidebarSweepLightSoftness','sidebarSweepLightDirection'])+'<h4>Sapphire Sweep · escuro</h4><label class="sidebar-color-control"><span>Início · esquerda</span><input id="design-sidebarSweepDarkStart" type="color" value="'+prefs.sidebarSweepDarkStart+'"></label><label class="sidebar-color-control"><span>Final · interior</span><input id="design-sidebarSweepDarkEnd" type="color" value="'+prefs.sidebarSweepDarkEnd+'"></label>'+sidebarSweepSliders(['sidebarSweepDarkExtent','sidebarSweepDarkIntensity','sidebarSweepDarkSoftness','sidebarSweepDarkDirection'])+'</div>'+Object.entries(sidebarRanges).map(([k,[t,min,max,step]])=>'<label class="studio-slider"><span>'+t+' · <output id="design-value-'+k+'">'+prefs[k]+'</output></span><input id="design-'+k+'" type="range" value="'+prefs[k]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('')+
      '<label class="studio-check"><input id="design-sidebarMarker" type="checkbox" '+(prefs.sidebarMarker?'checked':'')+'> Exibir marcador</label></div></section>'+
     '<h3 class="mt-3 fs-6">Motion Lab</h3><div class="analysis-bar">'+[
       ['entrance','play','Entrada'],['kpi','activity','KPIs'],['spot','scan','Spotlight'],['map','map-pin','Mapa'],
@@ -1012,8 +1026,8 @@ function showDesign(){
   const keys=['theme','surface','shadow','palette','hero','frame','navigation','sidebarPalette','sidebarFinish'].filter(k=>$('design-'+k));
   controls(Object.fromEntries(keys.map(k=>['design-'+k,k])),(k,v)=>{prefs[k]=k==='shadow'?Number(v):v;applyPrefs();if(k==='navigation'){renderConnectedNavigation(true);positionSidebarSelection(false)}if(['theme','surface','shadow','palette','hero'].includes(k))update()});
   for(const k of Object.keys(ranges))$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs();update()});
-  for(const k of [...Object.keys(shellRanges),...Object.keys(tabRanges),...Object.keys(sidebarRanges)])$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs()});
-  for(const key of ['sidebarCustomColor','sidebarMarkerColor'])$('design-'+key)?.addEventListener('input',e=>{prefs[key]=e.target.value.toUpperCase();applyPrefs()});
+  for(const k of [...Object.keys(shellRanges),...Object.keys(tabRanges),...Object.keys(sidebarRanges),...Object.keys(sidebarSweepRanges)])$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs()});
+  for(const key of ['sidebarCustomColor','sidebarMarkerColor','sidebarSweepLightStart','sidebarSweepLightEnd','sidebarSweepDarkStart','sidebarSweepDarkEnd'])$('design-'+key)?.addEventListener('input',e=>{prefs[key]=e.target.value.toUpperCase();applyPrefs()});
   $('design-sidebarMarker')?.addEventListener('change',e=>{prefs.sidebarMarker=e.target.checked;applyPrefs()});
   for(const k of Object.keys(identityRanges))$('identity-'+k)?.addEventListener('input',e=>{
     identity[k]=Number(e.target.value);$('identity-value-'+k).value=e.target.value;applyPrefs();update();
@@ -1031,7 +1045,7 @@ function showDesign(){
     }
     if(presets[e.target.value]){
       const shellPrefs=Object.fromEntries([...Object.keys(shellRanges),'frame','navigation',...Object.keys(tabRanges),...Object.keys(defaultPrefs).filter(key=>key.startsWith('sidebar'))].map(key=>[key,prefs[key]]));
-      prefs={...presets[e.target.value],...shellPrefs,theme:prefs.theme};applyPrefs();update();showDesign();
+      prefs={...presets[e.target.value],...(e.target.value==='Padrão 01'?{}:shellPrefs),theme:prefs.theme};applyPrefs();update();showDesign();
     }
   });
   if(!$('design').open)$('design').showModal();icons();
@@ -1039,11 +1053,10 @@ function showDesign(){
 function navigate(page){
   if(!nav[page])return;
   if(page!=='overview'&&state.spot)closeSpot({immediate:true});
-  const tabs=$('connected-navigation'),flipState=window.Flip&&tabs?Flip.getState(tabs.querySelectorAll('[data-flip-id]')):null;
   state.page=page;
   $('main-scroll').scrollTo({top:0,behavior:motion()?'smooth':'instant'});
   const [title,,sub]=nav[page];$('title').textContent=title;$('crumb').textContent=title;$('subtitle').textContent=sub;
-  renderConnectedNavigation(false,flipState);
+  renderConnectedNavigation(true);
   $('open-studio').hidden=page!=='overview';
   for(const n of $('navigation').querySelectorAll('button')){
     const here=n.dataset.action==='nav:'+page;n.classList.toggle('active',here);n.setAttribute('aria-current',here?'page':'false');
@@ -1059,18 +1072,38 @@ function navigate(page){
   }
 }
 
-function renderConnectedNavigation(animateChange=false,flipState=null){
+function renderConnectedNavigation(animateChange=false){
   const root=$('connected-navigation');if(!root)return;
-  const stateBefore=flipState||(animateChange&&window.Flip?Flip.getState(root.querySelectorAll('[data-flip-id]')):null);
-  root.innerHTML=Object.entries(nav).map(([key,[name]])=>{
-    const active=state.page===key,heading=active?'h1':'h3';
-    return '<'+heading+' class="connected-tab-heading '+(active?'active':'')+'" data-flip-id="tab-'+key+'"><a class="connected-tab" href="#'+key+'" data-action="nav:'+key+'" aria-controls="content"'+(active?' aria-current="page"':'')+'>'+esc(name)+'</a></'+heading+'>';
-  }).join('');
-  if(stateBefore&&motion()&&window.Flip){
-    window.gsap?.killTweensOf(root.querySelectorAll('.connected-tab-heading'));
-    Flip.from(stateBefore,{targets:root.querySelectorAll('[data-flip-id]'),duration:prefs.tabSpeed/1000,ease:'power2.inOut',absolute:true,fade:true,stagger:.012,overwrite:true});
+  if(!root.children.length){
+    root.innerHTML=Object.entries(nav).map(([key,[name]],index)=>'<a id="view-'+key+'-tab" role="tab" class="connected-tab" href="#'+key+'" data-action="nav:'+key+'" data-edge="'+(index===0?'start':index===Object.keys(nav).length-1?'end':'middle')+'" aria-controls="content">'+esc(name)+'</a>').join('');
+    root.addEventListener('keydown',event=>{
+      const tabs=[...root.querySelectorAll('[role=tab]')],index=tabs.indexOf(document.activeElement);
+      const next=event.key==='ArrowRight'?(index+1)%tabs.length:event.key==='ArrowLeft'?(index-1+tabs.length)%tabs.length:event.key==='Home'?0:event.key==='End'?tabs.length-1:-1;
+      if(next<0)return;
+      event.preventDefault();tabs[next].focus();tabs[next].click();
+    });
   }
+  const tabs=[...root.querySelectorAll('.connected-tab')];
+  if(animateChange&&motion()&&window.Flip){
+    Flip.killFlipsOf(tabs);window.gsap?.killTweensOf(tabs);
+    const stateBefore=Flip.getState(tabs);
+    tabs.forEach((tab,index)=>{
+      const key=tab.dataset.action.slice(4),active=state.page===key;
+      tab.setAttribute('aria-selected',String(active));tab.setAttribute('aria-current',active?'page':'false');
+      tab.classList.toggle('active',active);
+    });
+    Flip.from(stateBefore,{targets:tabs,duration:prefs.tabSpeed/1000,ease:'power2.inOut',fade:false,stagger:0,overwrite:true});
+  }else tabs.forEach(tab=>{
+    const active=state.page===tab.dataset.action.slice(4);
+    tab.setAttribute('aria-selected',String(active));tab.setAttribute('aria-current',active?'page':'false');
+    tab.classList.toggle('active',active);
+  });
   root.classList.toggle('is-classic',prefs.navigation==='classic');
+  const selected=root.querySelector('[aria-selected=true]');
+  if(selected){
+    $('content').setAttribute('role','tabpanel');$('content').setAttribute('aria-labelledby',selected.id);
+    selected.scrollIntoView({block:'nearest',inline:'nearest',behavior:motion()?'smooth':'instant'});
+  }
   icons();
 }
 function positionSidebarSelection(animateMove=true){

@@ -2,7 +2,7 @@ import {chart,dispose,trend,grouped,spark,summaryDonut,divergentBars,colors} fro
 import {ringFinish,families,targets,ranges,sliders,presets,newSettings,readSettings,resolveStyle,validateSettings,checkedStyle,paletteFor} from './chart-styles.mjs?v=07';
 import {END,days,iso,filtered,groups,alignedTrend,comparison,value,format,number,statuses} from './data.mjs';
 import {expenseCategoryVariations} from './metric-spotlight.mjs';
-import {identityDefault,referencePageAppearance} from './identity.mjs?v=06';
+import {identityDefault,referencePageAppearance} from './identity.mjs?v=07';
 
 const storageKey='rv.analytics.03.charts';
 const collectionKey='rv.analytics.03.saved';
@@ -216,7 +216,7 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,page,appl
         (family==='radial'&&selected.style==='multi'?'<p class="meta">Multi Ring: somente prévia, com denominadores independentes.</p>':'<p class="meta">Ajustes ficam na prévia até aplicar.</p>')+'</div>')+
       '</aside></div></div></div>'+
       '<footer class="studio-footer"><div id="studio-feedback" role="status" aria-live="polite"></div><div class="tools">'+
-      button('library','Configurações','bookmark')+button('export','Exportar JSON','download')+button('import','Importar JSON','upload')+
+      '<button type="button" class="button soft studio-save-confirm" data-studio="save-confirm">'+glyph('check')+'Salvar alterações</button>'+button('library','Configurações','bookmark')+button('export','Exportar JSON','download')+button('import','Importar JSON','upload')+
       '<input id="studio-import" type="file" hidden aria-label="Importar configuração visual" accept=".json,application/json"></div><div id="studio-library" hidden></div></footer>';
     if(!dialog.open)dialog.showModal();
     if(presetsTab)Object.keys(presets).forEach((k,i)=>sampleChart('studio-mini-'+i,'trend',resolveStyle(newSettings(k),'trend'),model,ui,{mini:true}));
@@ -248,6 +248,12 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,page,appl
     const [cmd,arg]=el.dataset.studio.split(':');
     switch(cmd){
       case 'close':dialog.close();return;
+      case 'save-confirm':{
+        if(!safeWrite(storageKey,settings))return status('Não foi possível gravar as alterações neste navegador.',true);
+        status('Alterações aplicadas salvas.');el.disabled=true;
+        setTimeout(()=>{if(dialog.open)dialog.close()},420);
+        return;
+      }
       case 'family':ui.family=arg;resetDraft();rebuild();return;
       case 'style':{
         const structural=arg==='multi'||ui.draft.style==='multi';

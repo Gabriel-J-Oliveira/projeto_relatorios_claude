@@ -25,6 +25,10 @@ As cinco views em abas conectadas e o modo lateral restaurável estão em
 A personalização de paletas, acabamentos e seleção da navbar lateral está em
 [Sidebar Studio 09](analytics-lab-09.md).
 
+Os refinamentos finais da interface, o preset **Padrão 01**, o acabamento
+Sapphire Sweep, as abas conectadas, os KPI cards e a confirmação do Chart Studio
+estão em [Analytics Lab 10](analytics-lab-10.md).
+
 ## Executar localmente
 
 ```powershell
