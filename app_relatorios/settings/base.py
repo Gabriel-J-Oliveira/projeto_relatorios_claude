@@ -147,6 +147,22 @@ CLIENTES_API_URL = config("CLIENTES_API_URL", default="https://api.controlsul.co
 CLIENTES_API_TOKEN = config("CLIENTES_API_TOKEN", default="")
 CLIENTES_API_TIMEOUT = config("CLIENTES_API_TIMEOUT", default=30, cast=int)
 CLIENTES_API_ENABLED = config("CLIENTES_API_ENABLED", default=True, cast=bool)
+CLIENTES_API_AUTO_AUTH_ENABLED = config("CLIENTES_API_AUTO_AUTH_ENABLED", default=False, cast=bool)
+CLIENTES_API_AUTH_URL = config(
+    "CLIENTES_API_AUTH_URL",
+    default="https://api.controlsul.com/login",
+)
+CLIENTES_API_USERNAME = config("CLIENTES_API_USERNAME", default="")
+CLIENTES_API_PASSWORD = config("CLIENTES_API_PASSWORD", default="")
+CLIENTES_API_TOKEN_RENEWAL_DAYS = config(
+    "CLIENTES_API_TOKEN_RENEWAL_DAYS",
+    default=7,
+    cast=int,
+)
+CLIENTES_API_TOKEN_CACHE_FILE = config(
+    "CLIENTES_API_TOKEN_CACHE_FILE",
+    default="/var/lib/app_relatorios/clientes_api_token.json",
+)
 
 
 # Email interno / SMTP. Em desenvolvimento, dev.py pode sobrescrever para console.

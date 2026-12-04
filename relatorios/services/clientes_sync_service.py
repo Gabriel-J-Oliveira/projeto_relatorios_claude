@@ -265,4 +265,22 @@ def sincronizar_clientes(dry_run=False, limit=None, force=False, verbose=False):
         resultado.pendentes_valor_km,
         resultado.erros,
     )
+    evento = (
+        "clientes_sync_dry_run_completed"
+        if dry_run
+        else "clientes_sync_succeeded"
+        if resultado.erros == 0
+        else "clientes_sync_completed_with_errors"
+    )
+    logger.info(
+        "CLIENTES_SYNC event=%s completed_at=%s received=%s created=%s updated=%s unchanged=%s inactivated=%s errors=%s",
+        evento,
+        timezone.localtime(timezone.now()).isoformat(),
+        resultado.total_recebidos,
+        resultado.criados,
+        resultado.atualizados,
+        resultado.sem_alteracao,
+        resultado.inativados,
+        resultado.erros,
+    )
     return resultado

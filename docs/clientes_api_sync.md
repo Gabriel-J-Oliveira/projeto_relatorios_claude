@@ -9,9 +9,19 @@ CLIENTES_API_URL=https://api.controlsul.com/clients
 CLIENTES_API_TOKEN=
 CLIENTES_API_TIMEOUT=30
 CLIENTES_API_ENABLED=True
+CLIENTES_API_AUTO_AUTH_ENABLED=False
+CLIENTES_API_AUTH_URL=https://api.controlsul.com/login
+CLIENTES_API_USERNAME=
+CLIENTES_API_PASSWORD=
+CLIENTES_API_TOKEN_RENEWAL_DAYS=7
+CLIENTES_API_TOKEN_CACHE_FILE=/var/lib/app_relatorios/clientes_api_token.json
 ```
 
-Nunca registre nem versione o token real.
+Com `CLIENTES_API_AUTO_AUTH_ENABLED=True`, o login envia `email` e `password` em JSON para `CLIENTES_API_AUTH_URL`, lê o campo `token` e utiliza `Authorization: Bearer` na consulta de clientes. O cache persistente fica em arquivo privado, com diretório `0700` e arquivo/lock `0600`; o lock serializa renovações entre processos do cron. O JWT e sua assinatura não são validados localmente: se houver um claim `exp`, ele é usado apenas como indicação para renovar com cinco minutos de margem. Na ausência desse claim, renova após `CLIENTES_API_TOKEN_RENEWAL_DAYS` desde a emissão.
+
+Se GET `/clients` responder 401 no modo automático, o token recusado é invalidado, o login é feito novamente e a consulta é repetida uma única vez. Uma segunda recusa encerra a execução. HTTP 403 não dispara renovação. Para usar o token estático legado, mantenha `CLIENTES_API_AUTO_AUTH_ENABLED=False` e configure `CLIENTES_API_TOKEN`.
+
+Nunca registre nem versione token, usuário ou senha. Em produção, prefira conta de serviço dedicada e de privilégio mínimo; não use conta pessoal sem aprovação de segurança. O usuário/senha são lidos do ambiente, não deste repositório.
 
 ## Campos sincronizados
 
@@ -160,6 +170,8 @@ Eventos registrados:
 - inicio e fim da sincronizacao
 - totais criados, atualizados, inativados e ignorados
 - API offline, timeout ou credencial invalida
+- autenticação automática e renovação preventiva ou após HTTP 401, sem token ou senha
+- conclusão da sincronização com totais, inclusive em dry-run
 - cliente invalido ignorado
 
 O token e o header `Authorization` nao devem aparecer nos logs.
