@@ -33,11 +33,16 @@ test('reference preset and consolidated page appearance validate without changin
   assert.equal(resolveStyle(reference,'chrome','evolution','graphite').style,'glass');
   assert.equal(reference.page.theme,'dark');
   assert.equal(reference.page.frame,'original');
+  assert.equal(reference.page.navigation,'connected');
+  assert.equal(reference.page.tabActiveSize,30);
+  assert.equal(validatePageAppearance({navigation:'classic',tabActiveSize:34,tabInactiveSize:12,tabCurve:10,tabSpeed:750}).navigation,'classic');
   assert.equal(validatePageAppearance({frame:'petroleum',frameGap:10,frameRadius:20,contentRadius:18,contentPadding:20,shellShadow:.5,surfaceContrast:.5,sidebarTint:.4}).frame,'petroleum');
   assert.equal(validateSettings(newSettings()).page,undefined);
   assert.throws(()=>validateSettings({...newSettings(),page:{theme:'auto'}}));
   assert.throws(()=>validatePageAppearance({frame:'unknown'}));
   assert.throws(()=>validatePageAppearance({frameGap:40}));
+  assert.throws(()=>validatePageAppearance({tabSpeed:100}));
+  assert.throws(()=>validatePageAppearance({navigation:'experimental-unknown'}));
 });
 
 test('Graphite defaults do not override saved styles or the original identity',()=>{

@@ -2,7 +2,7 @@ import {START,END,days,iso,generate,dimensions,metrics,format,number,filtered,co
 import {chart,dispose,spark,trend,grouped,divergentBars,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs?v=07';
 import {alpha,statusPalette} from './chart-styles.mjs?v=07';
 import {createStudio} from './chart-studio.mjs?v=07';
-import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance} from './identity.mjs?v=06';
+import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance} from './identity.mjs?v=08';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
 
 const $=id=>document.getElementById(id);
@@ -25,7 +25,8 @@ const nav={
   explorer:['Explorador','compass','Métricas, agrupamentos e registros em uma análise.'],
 };
 const defaultPrefs={theme:'light',density:18,radius:8,shadow:1,surface:'clean',palette:'mixed',hero:'gradient',duration:740,motion:1,stagger:28,
-  frame:'petroleum',frameGap:10,frameRadius:20,contentRadius:18,contentPadding:20,shellShadow:.5,surfaceContrast:.5,sidebarTint:.4};
+  frame:'petroleum',frameGap:10,frameRadius:20,contentRadius:18,contentPadding:20,shellShadow:.5,surfaceContrast:.5,sidebarTint:.4,
+  navigation:'connected',tabActiveSize:30,tabInactiveSize:14,tabCurve:18,tabSpeed:560};
 const presets={
   Corporate:{...defaultPrefs,density:13,radius:5,shadow:0,hero:'ink',palette:'blue',duration:600,stagger:15},
   'Modern SaaS':{...defaultPrefs,density:21,shadow:2,palette:'mixed',duration:800,stagger:34},
@@ -55,7 +56,8 @@ const studio=createStudio({dialog:$('chart-studio'),rows:()=>rows,icons,identity
 },page:()=>({theme:prefs.theme,density:prefs.density,radius:prefs.radius,shadow:prefs.shadow,surface:prefs.surface,
   palette:prefs.palette,hero:prefs.hero,duration:prefs.duration,motion:prefs.motion,stagger:prefs.stagger,
   frame:prefs.frame,frameGap:prefs.frameGap,frameRadius:prefs.frameRadius,contentRadius:prefs.contentRadius,
-  contentPadding:prefs.contentPadding,shellShadow:prefs.shellShadow,surfaceContrast:prefs.surfaceContrast,sidebarTint:prefs.sidebarTint}),applyPage:config=>{
+  contentPadding:prefs.contentPadding,shellShadow:prefs.shellShadow,surfaceContrast:prefs.surfaceContrast,sidebarTint:prefs.sidebarTint,
+  navigation:prefs.navigation,tabActiveSize:prefs.tabActiveSize,tabInactiveSize:prefs.tabInactiveSize,tabCurve:prefs.tabCurve,tabSpeed:prefs.tabSpeed}),applyPage:config=>{
   prefs={...prefs,...config};applyPrefs();update();
 },onApply:()=>{
   setOverviewStyle(studio.settings(),state.page==='overview');
@@ -73,6 +75,7 @@ function applyPrefs(){
   root.dataset.theme=prefs.theme;
   root.dataset.bsTheme=prefs.theme;
   root.dataset.shell=prefs.frame;
+  root.dataset.navigation=prefs.navigation==='classic'?'classic':'connected';
   root.dataset.identity=identity.name;
   root.dataset.font=identity.font;
   root.dataset.integrated=String(identity.integrated);
@@ -87,6 +90,7 @@ function applyPrefs(){
   for(const [key,prop] of Object.entries({frameGap:'frame-gap',frameRadius:'frame-radius',contentRadius:'content-radius',contentPadding:'content-padding'})){
     style.setProperty('--'+prop,prefs[key]+'px');
   }
+  for(const [key,prop] of Object.entries({tabActiveSize:'tab-active-size',tabInactiveSize:'tab-inactive-size',tabCurve:'tab-curve',tabSpeed:'tab-speed'}))style.setProperty('--'+prop,prefs[key]+(key==='tabSpeed'?'ms':'px'));
   for(const [key,prop] of Object.entries({shellShadow:'shell-shadow',surfaceContrast:'surface-contrast'})){
     style.setProperty('--'+prop,Math.round(prefs[key]*100)+'%');
   }
@@ -934,6 +938,8 @@ function showDesign(){
     contentPadding:['Espaço interno',16,24,1],shellShadow:['Sombra da estrutura',0,1,.05],
     surfaceContrast:['Contraste das superfícies',0,1,.05],sidebarTint:['Tom petróleo da navegação',0,1,.05],
   };
+  const tabRanges={tabActiveSize:['Tamanho da aba ativa',28,34,1],tabInactiveSize:['Tamanho das abas inativas',12,16,1],
+    tabCurve:['Raio das curvas côncavas',10,28,1],tabSpeed:['Velocidade da transição',350,750,10]};
   const identityLabels={gradient:'Gradiente',glow:'Iluminação',shadow:'Profundidade',border:'Contraste das bordas',
     radius:'Arredondamento da identidade',glass:'Transparência',cobalt:'Azul cobalto'};
   $('design').innerHTML='<div class="panel-head"><div><h2>Design Playground</h2><p>Acabamento e movimento</p></div>'+btn('close:design','x','Fechar')+'</div>'+
@@ -953,18 +959,21 @@ function showDesign(){
     field('KPI principal','design-hero',{gradient:'Gradiente',ink:'Sólido', 'soft-hero':'Tonal'},prefs.hero):'')+
     field('Paleta','design-palette',{mixed:'Equilibrada',blue:'Corporativa',warm:'Territorial'},prefs.palette)+
     Object.entries(ranges).filter(([k])=>k!=='radius'||identity.name==='original').map(([k,[t,min,max,step]])=>'<label><span>'+t+' · <output id="design-value-'+k+'">'+prefs[k]+'</output></span><input id="design-'+k+'" type="range" value="'+prefs[k]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('')+'</div>'+
-    '<section class="shell-controls identity-controls"><h3>Estrutura da aplicação</h3><div class="design-grid">'+
+     '<section class="shell-controls identity-controls"><h3>Estrutura da aplicação</h3><div class="design-grid">'+
     field('Estrutura','design-frame',{original:'Original',petroleum:'Petroleum Shell'},prefs.frame)+
     Object.entries(shellRanges).map(([k,[t,min,max,step]])=>'<label><span>'+t+' · <output id="design-value-'+k+'">'+prefs[k]+'</output></span><input id="design-'+k+'" type="range" value="'+prefs[k]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('')+
-    '</div></section>'+
+     '</div></section><section class="shell-controls identity-controls"><h3>Petroleum Connected Tabs</h3><p class="meta">Navegação conectada experimental; a estrutura lateral original pode ser restaurada.</p><div class="design-grid">'+
+     field('Navegação','design-navigation',{connected:'Abas conectadas',classic:'Menu lateral original'},prefs.navigation)+
+     Object.entries(tabRanges).map(([k,[t,min,max,step]])=>'<label><span>'+t+' · <output id="design-value-'+k+'">'+prefs[k]+'</output></span><input id="design-'+k+'" type="range" value="'+prefs[k]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('')+
+     '</div></section>'+
     '<h3 class="mt-3 fs-6">Motion Lab</h3><div class="analysis-bar">'+[
       ['entrance','play','Entrada'],['kpi','activity','KPIs'],['spot','scan','Spotlight'],['map','map-pin','Mapa'],
       ['refresh','rotate-cw','Atualização'],['slow','hourglass','Carregamento lento'],['empty','inbox','Estado vazio'],['default','undo-2','Restaurar padrão'],
     ].map(([k,i,l])=>btn('motion:'+k,i,l,true)).join('')+'</div>';
-  const keys=['theme','surface','shadow','palette','hero','frame'].filter(k=>$('design-'+k));
-  controls(Object.fromEntries(keys.map(k=>['design-'+k,k])),(k,v)=>{prefs[k]=k==='shadow'?Number(v):v;applyPrefs();if(k!=='frame')update()});
+  const keys=['theme','surface','shadow','palette','hero','frame','navigation'].filter(k=>$('design-'+k));
+  controls(Object.fromEntries(keys.map(k=>['design-'+k,k])),(k,v)=>{prefs[k]=k==='shadow'?Number(v):v;applyPrefs();if(k==='navigation')renderConnectedNavigation(true);if(k!=='frame'&&k!=='navigation')update()});
   for(const k of Object.keys(ranges))$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs();update()});
-  for(const k of Object.keys(shellRanges))$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs()});
+  for(const k of [...Object.keys(shellRanges),...Object.keys(tabRanges)])$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs()});
   for(const k of Object.keys(identityRanges))$('identity-'+k)?.addEventListener('input',e=>{
     identity[k]=Number(e.target.value);$('identity-value-'+k).value=e.target.value;applyPrefs();update();
   });
@@ -980,7 +989,7 @@ function showDesign(){
       studio.applyReference();showDesign();return;
     }
     if(presets[e.target.value]){
-      const shellPrefs=Object.fromEntries(Object.keys(shellRanges).concat('frame').map(key=>[key,prefs[key]]));
+      const shellPrefs=Object.fromEntries([...Object.keys(shellRanges),'frame','navigation',...Object.keys(tabRanges)].map(key=>[key,prefs[key]]));
       prefs={...presets[e.target.value],...shellPrefs,theme:prefs.theme};applyPrefs();update();showDesign();
     }
   });
@@ -989,15 +998,38 @@ function showDesign(){
 function navigate(page){
   if(!nav[page])return;
   if(page!=='overview'&&state.spot)closeSpot({immediate:true});
+  const tabs=$('connected-navigation'),flipState=window.Flip&&tabs?Flip.getState(tabs.querySelectorAll('[data-flip-id]')):null;
   state.page=page;
   $('main-scroll').scrollTo({top:0,behavior:motion()?'smooth':'instant'});
   const [title,,sub]=nav[page];$('title').textContent=title;$('crumb').textContent=title;$('subtitle').textContent=sub;
+  renderConnectedNavigation(false,flipState);
   $('open-studio').hidden=page!=='overview';
   for(const n of $('navigation').querySelectorAll('button')){
     const here=n.dataset.action==='nav:'+page;n.classList.toggle('active',here);n.setAttribute('aria-current',here?'page':'false');
   }
   if(history.replaceState)history.replaceState(null,'','#'+page);
   update();
+  if(motion()){
+    const incoming=[$('connected-navigation')?.nextElementSibling,$('filters'),$('kpis'),$('spotlight'),$('content')].filter(Boolean);
+    window.gsap?.killTweensOf(incoming);
+    window.gsap?.fromTo(incoming,{opacity:.55,y:7},{opacity:1,y:0,duration:.24,ease:'power2.out',clearProps:'opacity,transform',overwrite:true});
+    setTimeout(()=>window.dispatchEvent(new Event('resize')),Math.min(240,prefs.tabSpeed));
+  }
+}
+
+function renderConnectedNavigation(animateChange=false,flipState=null){
+  const root=$('connected-navigation');if(!root)return;
+  const stateBefore=flipState||(animateChange&&window.Flip?Flip.getState(root.querySelectorAll('[data-flip-id]')):null);
+  root.innerHTML=Object.entries(nav).map(([key,[name]])=>{
+    const active=state.page===key,heading=active?'h1':'h3';
+    return '<'+heading+' class="connected-tab-heading '+(active?'active':'')+'" data-flip-id="tab-'+key+'"><a class="connected-tab" href="#'+key+'" data-action="nav:'+key+'" aria-controls="content"'+(active?' aria-current="page"':'')+'>'+esc(name)+'</a></'+heading+'>';
+  }).join('');
+  if(stateBefore&&motion()&&window.Flip){
+    window.gsap?.killTweensOf(root.querySelectorAll('.connected-tab-heading'));
+    Flip.from(stateBefore,{targets:root.querySelectorAll('[data-flip-id]'),duration:prefs.tabSpeed/1000,ease:'power2.inOut',absolute:true,fade:true,stagger:.012,overwrite:true});
+  }
+  root.classList.toggle('is-classic',prefs.navigation==='classic');
+  icons();
 }
 function highlightTarget(target){
   if(!target)return;
@@ -1117,7 +1149,7 @@ document.addEventListener('click',e=>{
   const el=e.target.closest('[data-action]');if(!el)return;
   const cmd=el.dataset.action,[op,arg]=cmd.split(':');
   if(actions[cmd])return actions[cmd](el);
-  if(op==='nav')return navigate(arg);
+  if(op==='nav'){e.preventDefault();return navigate(arg)}
   if(op==='close')return $(arg).close();
   if(op==='kpi')return focusKpiChart(arg);
   if(op==='spot')return spotlight(arg,true);
@@ -1191,6 +1223,7 @@ document.addEventListener('click',e=>{
 });
 
 $('navigation').innerHTML=Object.entries(nav).map(([k,[n,i]])=>'<button class="nav-btn" data-action="nav:'+k+'">'+icon(i)+esc(n)+'</button>').join('');
+renderConnectedNavigation();
 $('theme').addEventListener('click',()=>{prefs.theme=prefs.theme==='dark'?'light':'dark';applyPrefs();update()});
 $('playground').addEventListener('click',showDesign);$('more').addEventListener('click',showFilterDialog);
 $('open-studio').addEventListener('click',()=>studio.open());

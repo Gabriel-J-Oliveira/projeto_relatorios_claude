@@ -51,10 +51,10 @@ async function run(){
     await setShell('petroleum');
     let mobile=await measurements();assert.equal(mobile.rootWidth,390);assert.ok(mobile.side.width<=390&&mobile.work.width<=390);
     await shot('shell-petroleum-mobile-dark');
-    await page.locator('[data-action="nav:clients"]').click();
+    await page.locator('#connected-navigation [data-action="nav:clients"]').click();
     assert.equal(await page.locator('#crumb').innerText(),'Clientes');
     assert.equal(await page.locator('#main-scroll').evaluate(el=>el.scrollTop),0);
-    await page.locator('[data-action="nav:overview"]').click();
+    await page.locator('#connected-navigation [data-action="nav:overview"]').click();
     await page.setViewportSize({width:1600,height:900});await setShell('petroleum');
     await page.waitForFunction(()=>{const el=document.querySelector('#geo-chart'),c=echarts.getInstanceByDom(el);return c&&c.getWidth()===el.clientWidth});
     await page.locator('#main-scroll').evaluate(el=>el.scrollTop=0);

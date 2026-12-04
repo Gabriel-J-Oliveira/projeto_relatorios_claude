@@ -58,9 +58,9 @@ async function run(){
     await shot('18-visao-geral-escuro',undefined,true);
     await page.locator('#theme').click();
     await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
-    await page.locator('[data-action="nav:clients"]').click();
+    await page.locator('#connected-navigation [data-action="nav:clients"]').click();
     assert.equal(await page.locator('#open-studio').isHidden(),true);
-    await page.locator('[data-action="nav:overview"]').click();
+    await page.locator('#connected-navigation [data-action="nav:overview"]').click();
     assert.equal(await page.locator('#open-studio').isVisible(),true);
     await page.locator('#report-status canvas').first().waitFor();
     const total=await currentTotal();

@@ -16,7 +16,7 @@ async function main(){
     p.on('pageerror',e=>{errors.push(e.message);console.error('pageerror:',e.message)});
     p.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
     const navigate=async tab=>{
-      await p.locator('[data-action="nav:'+tab+'"]').click();
+      await p.locator('#connected-navigation [data-action="nav:'+tab+'"]').click();
       await p.locator('#content[data-page="'+tab+'"]').waitFor();
       await p.waitForFunction(()=>document.querySelector('#content').getAttribute('aria-busy')==='false');
     };

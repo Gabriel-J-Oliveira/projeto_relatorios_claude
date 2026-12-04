@@ -19,6 +19,8 @@ O layout externo integrado da sexta iteração está em
 
 A exploração contextual dos indicadores e as barras divergentes estão em
 [Metric Spotlight 07](analytics-lab-07.md).
+As cinco views em abas conectadas e o modo lateral restaurável estão em
+[Petroleum Connected Tabs 08](analytics-lab-08.md).
 
 ## Executar localmente
 

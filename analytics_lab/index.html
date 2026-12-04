@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR" data-theme="light" data-identity="graphite" data-font="geist" data-integrated="true" data-shell="petroleum">
+<html lang="pt-BR" data-theme="light" data-identity="graphite" data-font="geist" data-integrated="true" data-shell="petroleum" data-navigation="connected">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,9 +8,9 @@
   <link rel="stylesheet" href="lab-static/vendor/bootstrap.css">
   <link rel="stylesheet" href="lab-static/vendor/tom-select.css">
   <link rel="stylesheet" href="lab-static/vendor/flatpickr.css">
-  <link rel="stylesheet" href="lab-static/lab.css?v=07">
+  <link rel="stylesheet" href="lab-static/lab.css?v=08">
   <link rel="stylesheet" href="lab-static/identity.css?v=06">
-  <script>try{const s=JSON.parse(localStorage.getItem('rv.analytics.01.design')||'{}');if(['original','petroleum'].includes(s.frame))document.documentElement.dataset.shell=s.frame}catch{}</script>
+  <script>try{const s=JSON.parse(localStorage.getItem('rv.analytics.01.design')||'{}'),r=document.documentElement;if(['light','dark'].includes(s.theme))r.dataset.theme=s.theme;if(['original','petroleum'].includes(s.frame))r.dataset.shell=s.frame;if(['connected','classic'].includes(s.navigation))r.dataset.navigation=s.navigation}catch{}</script>
   <script defer src="lab-static/vendor/lucide.js"></script>
   <script defer src="lab-static/vendor/echarts.js"></script>
   <script defer src="lab-static/vendor/gsap.js"></script>
@@ -18,7 +18,7 @@
   <script defer src="lab-static/vendor/tom-select.js"></script>
   <script defer src="lab-static/vendor/flatpickr.js"></script>
   <script defer src="lab-static/vendor/flatpickr-pt.js"></script>
-  <script type="module" src="lab-static/lab.mjs?v=07"></script>
+  <script type="module" src="lab-static/lab.mjs?v=08"></script>
 </head>
 <body>
   <div class="shell">
@@ -38,7 +38,10 @@
         </div>
       </header>
       <main id="main-scroll">
-        <div class="page-head"><div><p class="eyebrow"><i data-lucide="activity"></i> INTELIGÊNCIA OPERACIONAL</p><h1 id="title">Visão geral</h1><p id="subtitle">Despesas, visitas e deslocamentos em uma só visão.</p></div><div class="dataset" id="dataset"></div></div>
+        <section class="connected-header" aria-label="Navegação do dashboard">
+          <nav id="connected-navigation" class="connected-navigation" aria-label="Visões do dashboard"></nav>
+          <div class="page-head"><div><p class="eyebrow"><i data-lucide="activity"></i> INTELIGÊNCIA OPERACIONAL</p><h1 id="title">Visão geral</h1><p id="subtitle">Despesas, visitas e deslocamentos em uma só visão.</p></div><div class="dataset" id="dataset"></div></div>
+        </section>
         <div class="overview-studio-action"><button id="open-studio" class="button studio-entry"><i data-lucide="palette" aria-hidden="true"></i> Personalizar gráficos</button></div>
         <section class="filters" aria-label="Filtros globais">
           <div class="filter-grid">
@@ -56,7 +59,7 @@
         <section id="kpis" class="kpis" aria-label="Indicadores principais"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></section>
         <section id="spotlight" aria-label="Métrica em destaque" hidden></section>
         <section id="content" aria-label="Visualizações"><div class="skeleton skeleton-main"></div></section>
-        <footer class="footer"><span>Analytics Lab 07</span><span>Dados fictícios · Malhas oficiais IBGE</span></footer>
+        <footer class="footer"><span>Analytics Lab 08</span><span>Dados fictícios · Malhas oficiais IBGE</span></footer>
       </main>
     </div>
   </div>
