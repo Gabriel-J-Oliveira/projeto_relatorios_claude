@@ -22,6 +22,9 @@ A exploração contextual dos indicadores e as barras divergentes estão em
 As cinco views em abas conectadas e o modo lateral restaurável estão em
 [Petroleum Connected Tabs 08](analytics-lab-08.md).
 
+A personalização de paletas, acabamentos e seleção da navbar lateral está em
+[Sidebar Studio 09](analytics-lab-09.md).
+
 ## Executar localmente
 
 ```powershell

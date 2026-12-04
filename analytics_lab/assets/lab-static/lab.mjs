@@ -2,7 +2,7 @@ import {START,END,days,iso,generate,dimensions,metrics,format,number,filtered,co
 import {chart,dispose,spark,trend,grouped,divergentBars,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs?v=07';
 import {alpha,statusPalette} from './chart-styles.mjs?v=07';
 import {createStudio} from './chart-studio.mjs?v=07';
-import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance} from './identity.mjs?v=08';
+import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance} from './identity.mjs?v=09';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
 
 const $=id=>document.getElementById(id);
@@ -26,7 +26,11 @@ const nav={
 };
 const defaultPrefs={theme:'light',density:18,radius:8,shadow:1,surface:'clean',palette:'mixed',hero:'gradient',duration:740,motion:1,stagger:28,
   frame:'petroleum',frameGap:10,frameRadius:20,contentRadius:18,contentPadding:20,shellShadow:.5,surfaceContrast:.5,sidebarTint:.4,
-  navigation:'connected',tabActiveSize:30,tabInactiveSize:14,tabCurve:18,tabSpeed:560};
+  navigation:'connected',tabActiveSize:30,tabInactiveSize:14,tabCurve:18,tabSpeed:560,
+  sidebarPalette:'corporateSapphire',sidebarFinish:'liquidGlass',sidebarCustomColor:'#507DB4',sidebarBlueIntensity:.65,sidebarBrightness:.35,
+  sidebarGradientIntensity:.82,sidebarGradientDirection:135,sidebarTransparency:.2,sidebarGlow:.72,sidebarReflections:.68,sidebarBlur:12,
+  sidebarShadow:.64,sidebarRadius:18,sidebarHighlight:.86,sidebarHighlightExtent:.78,sidebarHighlightDirection:0,sidebarHighlightBlur:18,
+  sidebarMarkerColor:'#B9D9FF',sidebarMarkerSize:7,sidebarMarkerDistance:9,sidebarSpeed:430,sidebarMarker:true};
 const presets={
   Corporate:{...defaultPrefs,density:13,radius:5,shadow:0,hero:'ink',palette:'blue',duration:600,stagger:15},
   'Modern SaaS':{...defaultPrefs,density:21,shadow:2,palette:'mixed',duration:800,stagger:34},
@@ -57,7 +61,8 @@ const studio=createStudio({dialog:$('chart-studio'),rows:()=>rows,icons,identity
   palette:prefs.palette,hero:prefs.hero,duration:prefs.duration,motion:prefs.motion,stagger:prefs.stagger,
   frame:prefs.frame,frameGap:prefs.frameGap,frameRadius:prefs.frameRadius,contentRadius:prefs.contentRadius,
   contentPadding:prefs.contentPadding,shellShadow:prefs.shellShadow,surfaceContrast:prefs.surfaceContrast,sidebarTint:prefs.sidebarTint,
-  navigation:prefs.navigation,tabActiveSize:prefs.tabActiveSize,tabInactiveSize:prefs.tabInactiveSize,tabCurve:prefs.tabCurve,tabSpeed:prefs.tabSpeed}),applyPage:config=>{
+  navigation:prefs.navigation,tabActiveSize:prefs.tabActiveSize,tabInactiveSize:prefs.tabInactiveSize,tabCurve:prefs.tabCurve,tabSpeed:prefs.tabSpeed,
+  ...Object.fromEntries(Object.keys(defaultPrefs).filter(key=>key.startsWith('sidebar')).map(key=>[key,prefs[key]]))}),applyPage:config=>{
   prefs={...prefs,...config};applyPrefs();update();
 },onApply:()=>{
   setOverviewStyle(studio.settings(),state.page==='overview');
@@ -76,6 +81,8 @@ function applyPrefs(){
   root.dataset.bsTheme=prefs.theme;
   root.dataset.shell=prefs.frame;
   root.dataset.navigation=prefs.navigation==='classic'?'classic':'connected';
+  root.dataset.sidebarPalette=prefs.sidebarPalette;
+  root.dataset.sidebarFinish=prefs.sidebarFinish;
   root.dataset.identity=identity.name;
   root.dataset.font=identity.font;
   root.dataset.integrated=String(identity.integrated);
@@ -91,6 +98,26 @@ function applyPrefs(){
     style.setProperty('--'+prop,prefs[key]+'px');
   }
   for(const [key,prop] of Object.entries({tabActiveSize:'tab-active-size',tabInactiveSize:'tab-inactive-size',tabCurve:'tab-curve',tabSpeed:'tab-speed'}))style.setProperty('--'+prop,prefs[key]+(key==='tabSpeed'?'ms':'px'));
+  const sidebarVars={
+    sidebarCustomColor:['sidebar-custom-color',v=>v],sidebarMarkerColor:['sidebar-marker-color',v=>v],
+    sidebarBlueIntensity:['sidebar-blue-intensity',v=>Math.round(v*100)+'%'],sidebarBrightness:['sidebar-brightness',v=>Math.round(v*100)+'%'],
+    sidebarGradientIntensity:['sidebar-gradient-intensity',v=>Math.round(v*100)+'%'],sidebarGradientDirection:['sidebar-gradient-direction',v=>v+'deg'],
+    sidebarTransparency:['sidebar-transparency',v=>Math.round(v*100)+'%'],sidebarGlow:['sidebar-glow',v=>Math.round(v*100)+'%'],
+    sidebarReflections:['sidebar-reflections',v=>Math.round(v*100)+'%'],sidebarBlur:['sidebar-blur',v=>v+'px'],
+    sidebarShadow:['sidebar-shadow',v=>Math.round(v*100)+'%'],sidebarRadius:['sidebar-radius',v=>v+'px'],
+    sidebarHighlight:['sidebar-highlight',v=>Math.round(v*100)+'%'],sidebarHighlightExtent:['sidebar-highlight-extent',v=>v],
+    sidebarHighlightDirection:['sidebar-highlight-direction',v=>v+'deg'],sidebarHighlightBlur:['sidebar-highlight-blur',v=>v+'px'],
+    sidebarMarkerSize:['sidebar-marker-size',v=>v+'px'],sidebarMarkerDistance:['sidebar-marker-distance',v=>v+'px'],sidebarSpeed:['sidebar-speed',v=>v+'ms'],
+  };
+  for(const [key,[name,formatValue]] of Object.entries(sidebarVars))style.setProperty('--'+name,formatValue(prefs[key]));
+  style.setProperty('--sidebar-light-lift',Math.round(prefs.sidebarBrightness*26)+'%');
+  style.setProperty('--sidebar-dark-lift',Math.round(prefs.sidebarBrightness*12)+'%');
+  style.setProperty('--sidebar-reflection-active',Math.round(prefs.sidebarReflections*(prefs.theme==='dark'?.22:1)*100)+'%');
+  style.setProperty('--sidebar-specular-active',Math.round(prefs.sidebarReflections*(prefs.theme==='dark'?.18:.4)*100)+'%');
+  style.setProperty('--sidebar-reflection-dark',Math.round(prefs.sidebarReflections*.22*100)+'%');
+  style.setProperty('--sidebar-specular-dark',Math.round(prefs.sidebarReflections*.18*100)+'%');
+  style.setProperty('--sidebar-specular-light',Math.round(prefs.sidebarReflections*.4*100)+'%');
+  root.style.setProperty('--sidebar-marker-display',prefs.sidebarMarker?'block':'none');
   for(const [key,prop] of Object.entries({shellShadow:'shell-shadow',surfaceContrast:'surface-contrast'})){
     style.setProperty('--'+prop,Math.round(prefs[key]*100)+'%');
   }
@@ -940,8 +967,15 @@ function showDesign(){
   };
   const tabRanges={tabActiveSize:['Tamanho da aba ativa',28,34,1],tabInactiveSize:['Tamanho das abas inativas',12,16,1],
     tabCurve:['Raio das curvas côncavas',10,28,1],tabSpeed:['Velocidade da transição',350,750,10]};
+  const sidebarRanges={sidebarBlueIntensity:['Intensidade do azul',0,1,.01],sidebarBrightness:['Luminosidade da superfície',0,1,.01],
+    sidebarGradientIntensity:['Intensidade do gradiente',0,1,.01],sidebarGradientDirection:['Direção do gradiente',0,360,1],sidebarTransparency:['Transparência',0,.45,.01],
+    sidebarGlow:['Brilho',0,1,.01],sidebarReflections:['Reflexos',0,1,.01],sidebarBlur:['Desfoque',0,24,1],sidebarShadow:['Sombras',0,1,.01],
+    sidebarRadius:['Arredondamento',4,24,1],sidebarHighlight:['Intensidade do highlight',0,1,.01],sidebarHighlightExtent:['Extensão do highlight',.4,1,.01],
+    sidebarHighlightDirection:['Direção do highlight',0,360,1],sidebarHighlightBlur:['Difusão da iluminação',0,48,1],sidebarMarkerSize:['Tamanho do marcador',4,12,1],
+    sidebarMarkerDistance:['Distância do marcador',3,18,1],sidebarSpeed:['Velocidade da transição',180,800,10]};
   const identityLabels={gradient:'Gradiente',glow:'Iluminação',shadow:'Profundidade',border:'Contraste das bordas',
     radius:'Arredondamento da identidade',glass:'Transparência',cobalt:'Azul cobalto'};
+  const sidebarPreview=theme=>'<div class="sidebar-preview" data-theme="'+theme+'" aria-label="Prévia da navbar no tema '+(theme==='dark'?'escuro':'claro')+'"><div class="sidebar-preview-brand"><i></i><span><b>CONTROLSUL</b><small>ANALYTICS LAB</small></span></div><div class="sidebar-preview-label">ESPAÇO DE ANÁLISE</div><div class="sidebar-preview-item">▦ <span>Visão geral</span></div><div class="sidebar-preview-item selected">◫ <span>Despesas</span><i></i></div><div class="sidebar-preview-item">⌖ <span>Clientes</span></div><div class="sidebar-preview-item">↗ <span>Técnicos e viagens</span></div><div class="sidebar-preview-foot">← Voltar ao ERP</div></div>';
   $('design').innerHTML='<div class="panel-head"><div><h2>Design Playground</h2><p>Acabamento e movimento</p></div>'+btn('close:design','x','Fechar')+'</div>'+
     '<div class="analysis-bar">'+btn('chart-studio','swatch-book','Chart Studio',true)+'</div>'+
     '<section class="identity-controls"><h3>Identidade visual</h3><div class="design-grid">'+
@@ -965,15 +999,22 @@ function showDesign(){
      '</div></section><section class="shell-controls identity-controls"><h3>Petroleum Connected Tabs</h3><p class="meta">Navegação conectada experimental; a estrutura lateral original pode ser restaurada.</p><div class="design-grid">'+
      field('Navegação','design-navigation',{connected:'Abas conectadas',classic:'Menu lateral original'},prefs.navigation)+
      Object.entries(tabRanges).map(([k,[t,min,max,step]])=>'<label><span>'+t+' · <output id="design-value-'+k+'">'+prefs[k]+'</output></span><input id="design-'+k+'" type="range" value="'+prefs[k]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('')+
-     '</div></section>'+
+     '</div></section><section class="identity-controls sidebar-studio"><h3>Navbar lateral</h3><p class="meta">Paletas e materiais combináveis; as amostras acompanham os dois temas.</p><div class="sidebar-preview-grid">'+sidebarPreview('light')+sidebarPreview('dark')+'</div><div class="design-grid">'+
+     field('Paleta','design-sidebarPalette',{corporateSapphire:'Corporate Sapphire',petroleumObsidian:'Petroleum Obsidian',deepAtlantic:'Deep Atlantic'},prefs.sidebarPalette)+
+     field('Acabamento','design-sidebarFinish',{original:'Original',deepGradient:'Deep Gradient',frostedGlass:'Frosted Glass',liquidGlass:'Liquid Glass'},prefs.sidebarFinish)+
+     '<label class="sidebar-color-control"><span>Cor principal personalizada</span><input id="design-sidebarCustomColor" type="color" value="'+prefs.sidebarCustomColor+'"></label>'+
+     '<label class="sidebar-color-control"><span>Cor do marcador</span><input id="design-sidebarMarkerColor" type="color" value="'+prefs.sidebarMarkerColor+'"></label>'+Object.entries(sidebarRanges).map(([k,[t,min,max,step]])=>'<label class="studio-slider"><span>'+t+' · <output id="design-value-'+k+'">'+prefs[k]+'</output></span><input id="design-'+k+'" type="range" value="'+prefs[k]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('')+
+     '<label class="studio-check"><input id="design-sidebarMarker" type="checkbox" '+(prefs.sidebarMarker?'checked':'')+'> Exibir marcador</label></div></section>'+
     '<h3 class="mt-3 fs-6">Motion Lab</h3><div class="analysis-bar">'+[
       ['entrance','play','Entrada'],['kpi','activity','KPIs'],['spot','scan','Spotlight'],['map','map-pin','Mapa'],
       ['refresh','rotate-cw','Atualização'],['slow','hourglass','Carregamento lento'],['empty','inbox','Estado vazio'],['default','undo-2','Restaurar padrão'],
     ].map(([k,i,l])=>btn('motion:'+k,i,l,true)).join('')+'</div>';
-  const keys=['theme','surface','shadow','palette','hero','frame','navigation'].filter(k=>$('design-'+k));
-  controls(Object.fromEntries(keys.map(k=>['design-'+k,k])),(k,v)=>{prefs[k]=k==='shadow'?Number(v):v;applyPrefs();if(k==='navigation')renderConnectedNavigation(true);if(k!=='frame'&&k!=='navigation')update()});
+  const keys=['theme','surface','shadow','palette','hero','frame','navigation','sidebarPalette','sidebarFinish'].filter(k=>$('design-'+k));
+  controls(Object.fromEntries(keys.map(k=>['design-'+k,k])),(k,v)=>{prefs[k]=k==='shadow'?Number(v):v;applyPrefs();if(k==='navigation'){renderConnectedNavigation(true);positionSidebarSelection(false)}if(['theme','surface','shadow','palette','hero'].includes(k))update()});
   for(const k of Object.keys(ranges))$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs();update()});
-  for(const k of [...Object.keys(shellRanges),...Object.keys(tabRanges)])$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs()});
+  for(const k of [...Object.keys(shellRanges),...Object.keys(tabRanges),...Object.keys(sidebarRanges)])$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs()});
+  for(const key of ['sidebarCustomColor','sidebarMarkerColor'])$('design-'+key)?.addEventListener('input',e=>{prefs[key]=e.target.value.toUpperCase();applyPrefs()});
+  $('design-sidebarMarker')?.addEventListener('change',e=>{prefs.sidebarMarker=e.target.checked;applyPrefs()});
   for(const k of Object.keys(identityRanges))$('identity-'+k)?.addEventListener('input',e=>{
     identity[k]=Number(e.target.value);$('identity-value-'+k).value=e.target.value;applyPrefs();update();
   });
@@ -989,7 +1030,7 @@ function showDesign(){
       studio.applyReference();showDesign();return;
     }
     if(presets[e.target.value]){
-      const shellPrefs=Object.fromEntries([...Object.keys(shellRanges),'frame','navigation',...Object.keys(tabRanges)].map(key=>[key,prefs[key]]));
+      const shellPrefs=Object.fromEntries([...Object.keys(shellRanges),'frame','navigation',...Object.keys(tabRanges),...Object.keys(defaultPrefs).filter(key=>key.startsWith('sidebar'))].map(key=>[key,prefs[key]]));
       prefs={...presets[e.target.value],...shellPrefs,theme:prefs.theme};applyPrefs();update();showDesign();
     }
   });
@@ -1007,6 +1048,7 @@ function navigate(page){
   for(const n of $('navigation').querySelectorAll('button')){
     const here=n.dataset.action==='nav:'+page;n.classList.toggle('active',here);n.setAttribute('aria-current',here?'page':'false');
   }
+  positionSidebarSelection();
   if(history.replaceState)history.replaceState(null,'','#'+page);
   update();
   if(motion()){
@@ -1030,6 +1072,15 @@ function renderConnectedNavigation(animateChange=false,flipState=null){
   }
   root.classList.toggle('is-classic',prefs.navigation==='classic');
   icons();
+}
+function positionSidebarSelection(animateMove=true){
+  const root=$('navigation'), marker=$('sidebar-selection'), active=root?.querySelector('.nav-btn.active');
+  if(!root||!marker||!active)return;
+  const navRect=root.getBoundingClientRect(),itemRect=active.getBoundingClientRect();
+  if(!itemRect.width||!itemRect.height)return;
+  const target={x:itemRect.left-navRect.left,y:itemRect.top-navRect.top,width:itemRect.width,height:itemRect.height,opacity:1};
+  if(animateMove&&motion()&&window.gsap)gsap.to(marker,{...target,duration:prefs.sidebarSpeed/1000,ease:'power3.inOut',overwrite:'auto'});
+  else Object.assign(marker.style,{transform:`translate(${target.x}px,${target.y}px)`,width:target.width+'px',height:target.height+'px',opacity:'1'});
 }
 function highlightTarget(target){
   if(!target)return;
@@ -1222,7 +1273,8 @@ document.addEventListener('click',e=>{
   }
 });
 
-$('navigation').innerHTML=Object.entries(nav).map(([k,[n,i]])=>'<button class="nav-btn" data-action="nav:'+k+'">'+icon(i)+esc(n)+'</button>').join('');
+$('navigation').innerHTML=Object.entries(nav).map(([k,[n,i]])=>'<button class="nav-btn" data-action="nav:'+k+'">'+icon(i)+esc(n)+'</button>').join('')+'<span id="sidebar-selection" class="sidebar-selection" aria-hidden="true"></span>';
+window.addEventListener('resize',()=>positionSidebarSelection(false),{passive:true});
 renderConnectedNavigation();
 $('theme').addEventListener('click',()=>{prefs.theme=prefs.theme==='dark'?'light':'dark';applyPrefs();update()});
 $('playground').addEventListener('click',showDesign);$('more').addEventListener('click',showFilterDialog);

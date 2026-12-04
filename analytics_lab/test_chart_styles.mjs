@@ -36,6 +36,12 @@ test('reference preset and consolidated page appearance validate without changin
   assert.equal(reference.page.navigation,'connected');
   assert.equal(reference.page.tabActiveSize,30);
   assert.equal(validatePageAppearance({navigation:'classic',tabActiveSize:34,tabInactiveSize:12,tabCurve:10,tabSpeed:750}).navigation,'classic');
+  const sidebar=validatePageAppearance({sidebarPalette:'deepAtlantic',sidebarFinish:'liquidGlass',sidebarCustomColor:'#3571AA',
+    sidebarMarkerColor:'#B9D9FF',sidebarMarker:false,sidebarReflections:.68,sidebarSpeed:430});
+  assert.equal(sidebar.sidebarPalette,'deepAtlantic');
+  assert.equal(sidebar.sidebarFinish,'liquidGlass');
+  assert.equal(sidebar.sidebarMarker,false);
+  assert.throws(()=>validatePageAppearance({sidebarCustomColor:'url(https://invalid.local)'}));
   assert.equal(validatePageAppearance({frame:'petroleum',frameGap:10,frameRadius:20,contentRadius:18,contentPadding:20,shellShadow:.5,surfaceContrast:.5,sidebarTint:.4}).frame,'petroleum');
   assert.equal(validateSettings(newSettings()).page,undefined);
   assert.throws(()=>validateSettings({...newSettings(),page:{theme:'auto'}}));
