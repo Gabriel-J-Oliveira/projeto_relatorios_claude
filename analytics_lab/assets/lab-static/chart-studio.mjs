@@ -1,6 +1,7 @@
-import {chart,dispose,trend,grouped,spark,summaryDonut,colors} from './charts.mjs?v=06';
-import {ringFinish,families,targets,ranges,sliders,presets,newSettings,readSettings,resolveStyle,validateSettings,checkedStyle,paletteFor} from './chart-styles.mjs?v=06';
+import {chart,dispose,trend,grouped,spark,summaryDonut,divergentBars,colors} from './charts.mjs?v=07';
+import {ringFinish,families,targets,ranges,sliders,presets,newSettings,readSettings,resolveStyle,validateSettings,checkedStyle,paletteFor} from './chart-styles.mjs?v=07';
 import {END,days,iso,filtered,groups,alignedTrend,comparison,value,format,number,statuses} from './data.mjs';
+import {expenseCategoryVariations} from './metric-spotlight.mjs';
 import {identityDefault,referencePageAppearance} from './identity.mjs?v=06';
 
 const storageKey='rv.analytics.03.charts';
@@ -11,8 +12,8 @@ const opts=(values,current)=>Object.entries(values).map(([id,name])=>'<option va
 const labels={gradient:'Intensidade do gradiente',fill:'Opacidade do preenchimento',width:'Largura',gap:'Espaçamento',
   radius:'Arredondamento',line:'Espessura da linha',curve:'Curvatura',marker:'Tamanho dos pontos',gridOpacity:'Opacidade da grade',
   thickness:'Espessura do anel',separation:'Separação dos segmentos',diameter:'Diâmetro do anel',track:'Intensidade do trilho',
-  texture:'Intensidade da textura',angle:'Inclinação da textura',spacing:'Espaçamento da textura',opacity:'Opacidade',glow:'Iluminação no destaque'};
-const symbols={vertical:'chart-column',trend:'chart-spline',radial:'chart-pie',horizontal:'chart-bar',spark:'activity',chrome:'message-square',preset:'swatch-book'};
+  texture:'Intensidade da textura',angle:'Inclinação da textura',spacing:'Espaçamento da textura',opacity:'Opacidade',glow:'Iluminação no destaque',centerOpacity:'Intensidade da linha zero'};
+const symbols={vertical:'chart-column',trend:'chart-spline',radial:'chart-pie',horizontal:'chart-bar',divergent:'chart-no-axes-combined',spark:'activity',chrome:'message-square',preset:'swatch-book'};
 const paletteOptions={theme:'Paleta do tema',slate:'Ardósia',coast:'Costa',deepChromatic:'Deep Chromatic'};
 const safeRead=k=>{try{return localStorage.getItem(k)}catch{return null}};
 const safeWrite=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
@@ -54,6 +55,8 @@ function sampleChart(id,family,style,model,ui,{mini=false,onPick}={}){
   const {trend:line,volume,rank,reference,composition}=model;
   const withoutComparison=s=>ui.comparison?s:{...s,before:[]};
   const choose=(name,key,g)=>onPick?.(name,format(key,g.value));
+  if(family==='divergent')return divergentBars(id,ui.comparison?expenseCategoryVariations(model.now,model.prior):[],{style,mini,
+    onPick:item=>choose(item.name,'total',{value:item.delta})});
   if(family==='vertical'){
     if(!ui.comparison)return grouped(id,volume.now,'reports','bar',x=>x,p=>choose(p.name,'reports',p),
       {style,mini,max:Math.max(1,...volume.now.map(x=>x.value))});
@@ -133,7 +136,8 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,page,appl
       panel.dataset.theme=ui.theme;panel.dataset.card=String(ui.card);
       byId('studio-caption-'+side).textContent=ui.family==='preset'?presets[ui.preset].label:families[family].styles[style.style];
       byId('studio-metric-'+side).textContent=family==='vertical'?number.format(value(model.now,'reports'))+' relatórios':
-        family==='radial'||family==='trend'||family==='chrome'||family==='spark'?format('total',value(model.now,'total')):'Média por categoria';
+        family==='radial'||family==='trend'||family==='chrome'||family==='spark'?format('total',value(model.now,'total')):
+          family==='divergent'?'Diferenças por categoria':'Média por categoria';
       const selected=byId('studio-selection-'+side);
       sampleChart('studio-chart-'+side,family,style,model,ui,{onPick:(label,amount)=>{
         selected.textContent=label+' · '+amount;
@@ -186,7 +190,7 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,page,appl
       '<button class="button" data-studio="card" aria-pressed="'+ui.card+'">'+glyph('panels-top-left')+(ui.card?'Em card':'Isolado')+'</button>'+
       '<button class="button" data-studio="size" aria-pressed="'+ui.short+'">'+glyph('list-filter')+(ui.short?'Amostra':'Completo')+'</button>'+
       (!presetsTab&&!multi?'<button class="button" data-studio="ab" aria-pressed="'+ui.compare+'">'+glyph('columns-2')+' A/B</button>':'')+
-      '</div></div>'+(!presetsTab&&['vertical','trend','horizontal','chrome'].includes(family)?
+      '</div></div>'+(!presetsTab&&['vertical','trend','horizontal','divergent','chrome'].includes(family)?
         '<label class="studio-check"><input id="studio-comparison" type="checkbox" '+(ui.comparison?'checked':'')+'> Série comparativa</label>':'')+
       '<div class="studio-preview'+(modelOptions.compare?' is-compare':'')+'">'+(modelOptions.compare?['a','b']:['a']).map(side=>
         '<article class="studio-plot" id="studio-panel-'+side+'"><div class="studio-plot-head"><span id="studio-caption-'+side+'"></span>'+
@@ -197,8 +201,9 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,page,appl
       '<aside class="studio-options">'+(presetsTab?'<h3>Visão Geral</h3><p class="meta">'+presets[ui.preset].description+'</p>'+
         button('apply-preset','Aplicar preset','check',true)+button('reset-preset','Restaurar preset aplicado','rotate-ccw')+
         button('reset-original','Restaurar Original','history'):
-        '<h3>Acabamento</h3><div class="studio-parameters">'+(family!=='chrome'?'<label class="studio-color">Cor principal <input type="color" data-param="color" value="'+(selected.color||colors()[0])+'"></label>'+
+        '<h3>Acabamento</h3><div class="studio-parameters">'+(family==='divergent'?'<label class="studio-color">Aumento <input type="color" data-param="positiveColor" value="'+selected.positiveColor+'"></label><label class="studio-color">Redução <input type="color" data-param="negativeColor" value="'+selected.negativeColor+'"></label>':family!=='chrome'?'<label class="studio-color">Cor principal <input type="color" data-param="color" value="'+(selected.color||colors()[0])+'"></label>'+
         field('Paleta de categorias','studio-palette',paletteOptions,selected.palette):'')+
+        (family==='divergent'?field('Rótulos de valores','studio-value-labels',{show:'Visíveis',hide:'Ocultos'},selected.valueLabels)+field('Tooltips','studio-tooltips',{show:'Ativos',hide:'Desativados'},selected.tooltips):'')+
         (family==='chrome'?field('Tipo de grade','studio-grid',{dashed:'Tracejada',solid:'Contínua',none:'Sem grade'},selected.grid):'')+
         (family==='trend'||family==='spark'?field('Marcadores','studio-markers',{auto:'Automático',show:'Visíveis',hide:'Ocultos'},selected.markers):'')+
         (family==='trend'?field('Traçado comparativo','studio-compare-line',{dashed:'Tracejado',dotted:'Pontilhado',solid:'Contínuo'},selected.compare):'')+
@@ -324,6 +329,8 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,page,appl
       case 'studio-palette':ui.draft.palette=t.value;break;
       case 'studio-palette-b':ui.rightPalette=t.value;break;
       case 'studio-grid':ui.draft.grid=t.value;break;
+      case 'studio-value-labels':ui.draft.valueLabels=t.value;break;
+      case 'studio-tooltips':ui.draft.tooltips=t.value;break;
       case 'studio-markers':ui.draft.markers=t.value;break;
       case 'studio-compare-line':ui.draft.compare=t.value;break;
       case 'studio-comparison':ui.comparison=t.checked;break;

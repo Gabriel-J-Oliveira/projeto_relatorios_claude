@@ -17,6 +17,9 @@ Os refinamentos e tokens consolidados da quinta iteração estão em
 O layout externo integrado da sexta iteração está em
 [Petroleum Shell 06](analytics-lab-06.md).
 
+A exploração contextual dos indicadores e as barras divergentes estão em
+[Metric Spotlight 07](analytics-lab-07.md).
+
 ## Executar localmente
 
 ```powershell

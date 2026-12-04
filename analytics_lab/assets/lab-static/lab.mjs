@@ -1,8 +1,9 @@
 import {START,END,days,iso,generate,dimensions,metrics,format,number,filtered,comparison,value,groups,alignedTrend,periodOf,categories,statuses,reportTypes,rangeLabels,setReportTotals} from './data.mjs';
-import {chart,dispose,spark,trend,grouped,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs?v=06';
-import {alpha,statusPalette} from './chart-styles.mjs?v=06';
-import {createStudio} from './chart-studio.mjs?v=06';
+import {chart,dispose,spark,trend,grouped,divergentBars,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs?v=07';
+import {alpha,statusPalette} from './chart-styles.mjs?v=07';
+import {createStudio} from './chart-studio.mjs?v=07';
 import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance} from './identity.mjs?v=06';
+import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
 
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -34,7 +35,7 @@ let prefs={...defaultPrefs,...local.get('design',{})};
 let identity=readIdentity(local.get('identity',identityDefault));
 const state={
   page:'overview',start:iso(days(END)-89),end:END,compare:'prev',filters:{},ranges:{},cross:{},range:null,
-  extra:new Set(),metric:'total',grain:'week',chartStyle:'area',spot:null,spotDimension:'date',sim:'',expanded:new Set(),
+  extra:new Set(),metric:'total',grain:'week',chartStyle:'area',spot:null,spotDimension:'date',spotToken:0,kpiFocus:null,sim:'',expanded:new Set(),
   geo:{state:'',city:'',metric:'total',mode:'fill',rank:'client',applied:null}, explorer:{metric:'total',dimension:'category',secondary:'',grain:'month',kind:'bar',compare:'global'},
 };
 const baseDimensions=['client','tech','status'], extras=['company','category','beneficiary','type','reportCents','reportKm','payer','state','city'];
@@ -59,7 +60,7 @@ const studio=createStudio({dialog:$('chart-studio'),rows:()=>rows,icons,identity
 },onApply:()=>{
   setOverviewStyle(studio.settings(),state.page==='overview');
   if(state.page==='overview'&&$('content').dataset.page==='overview'){
-    renderKpis();renderOverview();refreshMap();icons();
+    renderKpis();renderOverview();if(state.spot)renderSpot();refreshMap();icons();
   }
 }});
 const geoAsset=name=>new URL('geo/'+name,import.meta.url);
@@ -282,15 +283,16 @@ function metricCount(el,key,val){
 function renderKpis(replay=false){
   $('kpis').classList.toggle('is-overview',state.page==='overview');
   if(!$('kpi-total')){
-    const tiles=kpiKeys.map((k,i)=>'<button id="kpi-'+k+'" class="kpi" data-action="spot:'+k+'" aria-controls="spotlight" aria-pressed="false" title="'+esc(metrics[k].description)+'"><span class="kpi-top"><span>'+icon(kpiIcons[i])+'<span id="kpi-title-'+k+'"></span></span>'+icon('arrow-up-right')+'</span><strong class="kpi-val" id="value-'+k+'"></strong><small class="kpi-detail" id="detail-'+k+'"></small><small class="kpi-note" id="note-'+k+'"></small><div class="spark" id="spark-'+k+'" aria-hidden="true"></div></button>');
+    const tiles=kpiKeys.map((k,i)=>'<article id="kpi-'+k+'" class="kpi" data-metric="'+k+'"><button class="kpi-main" data-action="kpi:'+k+'" aria-controls="'+kpiTarget[k]+'" aria-pressed="false" title="Ir ao gráfico permanente de '+esc(names(k))+'"><span class="kpi-top"><span>'+icon(kpiIcons[i])+'<span id="kpi-title-'+k+'"></span></span><span class="kpi-cue">'+icon('arrow-down-right')+'</span></span><strong class="kpi-val" id="value-'+k+'"></strong><small class="kpi-detail" id="detail-'+k+'"></small><small class="kpi-note" id="note-'+k+'"></small><div class="spark" id="spark-'+k+'" aria-hidden="true"></div></button><button class="kpi-explore" data-action="explore:'+k+'" aria-controls="spotlight" aria-pressed="false" title="Abrir exploração de '+esc(names(k))+'">'+icon('scan-search')+'<span>Explorar</span></button></article>');
     $('kpis').innerHTML=tiles[0]+'<div class="kpi-group">'+tiles.slice(1).join('')+'</div>';
     animate('.kpi',{stagger:prefs.stagger/1000});
   }
   kpiKeys.forEach((key,i)=>{
-    const node=$('kpi-'+key), val=value(current,key), prev=value(previous,key);
+    const node=$('kpi-'+key), nav=node.querySelector('.kpi-main'), explore=node.querySelector('.kpi-explore'), val=value(current,key), prev=value(previous,key);
     const overview=state.page==='overview';
-    node.className='kpi'+(i===0?' hero '+prefs.hero:'')+(overview?' kpi-overview':'');node.setAttribute('aria-pressed',String(state.spot===key||state.kpiFocus===key));
-    node.setAttribute('aria-controls',overview&&key==='reports'?'report-volume-panel':'spotlight');
+    node.className='kpi'+(i===0?' hero '+prefs.hero:'')+(overview?' kpi-overview':'');
+    nav.setAttribute('aria-pressed',String(state.kpiFocus===key));nav.setAttribute('aria-controls',kpiTarget[key]);
+    explore.setAttribute('aria-pressed',String(state.spot===key));
     const cats=scope.category||[];
     $('kpi-title-'+key).textContent=overview&&key==='total'?'Despesas · Total solicitado':overview&&key==='average'&&cats.length===1?
       'Valor médio por despesa de '+cats[0].toLocaleLowerCase('pt-BR'):names(key);
@@ -310,50 +312,119 @@ function renderKpis(replay=false){
   });
 }
 const kpiTarget={total:'evolution-panel',average:'category-avg-panel',reports:'report-volume-panel',km:'km-trend-panel'};
-const spotInitial={total:'delta',average:'distribution',reports:'type',km:'state'};
+const spotInitial={total:'delta',average:'distribution',reports:'type',km:'tech'};
 const spotChoices={
   total:{delta:'Variação por categoria',category:'Composição por categoria',date:'Evolução financeira'},
-  average:{distribution:'Distribuição dos valores',category:'Médias por categoria'},
+  average:{distribution:'Distribuição dos valores',category:'Médias por categoria',date:'Média no tempo'},
   reports:{type:'Tipo de relatório',status:'Status',date:'Evolução temporal'},
-  km:{state:'Distribuição territorial',date:'Evolução temporal'},
+  km:{tech:'Quilometragem por técnico',state:'Quilometragem por estado',date:'Evolução temporal'},
 };
 function placeSpot(){
   const root=$('spotlight'), target=$(kpiTarget[state.spot]);
   if(state.page==='overview'&&target&&!root.hidden)target.closest('.overview-line').after(root);
   else $('content').before(root);
 }
+function spotPeriodText(){
+  const [start,end]=crossRange();
+  return 'Período atual · '+rangeText(start,end)+(previousDates?'  |  Comparação · '+rangeText(...previousDates):'  |  Comparação desativada');
+}
+function spotMini(labelText,valueText,detail=''){
+  return '<div class="spot-mini"><span>'+esc(labelText)+'</span><strong>'+esc(valueText)+'</strong>'+(detail?'<small>'+esc(detail)+'</small>':'')+'</div>';
+}
+function recordsKind(key){return key==='reports'?'report':key==='km'?'km':'id'}
+function spotInsights(key,hasComparison,variations){
+  if(key==='total'){
+    const {increase,reduction}=leadingVariations(variations), net=sumCategoryVariation(variations);
+    const share=item=>hasComparison&&net!==0&&Math.sign(item.delta)===Math.sign(net)?number.format(Math.abs(item.delta/net)*100)+'% da variação líquida':'';
+    const item=(title,data,kind)=>data?'<article class="spot-insight '+kind+'"><span>'+title+'</span><b>'+esc(data.name)+'</b><strong>'+format('total',data.delta)+'</strong><small>'+esc(share(data))+'</small><div class="spot-insight-actions"><button data-action="spot-category" data-value="'+esc(data.name)+'">Filtrar categoria</button><button data-action="spot-variation-records" data-value="'+esc(data.name)+'" data-period="current">Atual · '+number.format(data.currentCount)+'</button><button data-action="spot-variation-records" data-value="'+esc(data.name)+'" data-period="previous">Comparação · '+number.format(data.previousCount)+'</button></div></article>':'<article class="spot-insight"><span>'+title+'</span><b>Sem variação nesta seleção</b></article>';
+    return '<h3>Principais variações</h3><p class="spot-aside-copy">Diferenças calculadas no mesmo escopo e nas mesmas categorias do gráfico.</p>'+item('Maior aumento',increase,'increase')+item('Maior redução',reduction,'reduction')+
+      (hasComparison?'<div class="spot-neutral"><span>Variação total reconciliada</span><b>'+format('total',net)+'</b><small>Soma das diferenças por categoria</small></div>':'<div class="spot-no-comparison-note">Ative um período comparativo para calcular aumentos e reduções.</div>');
+  }
+  if(key==='average'){
+    const now=groups(current,'category','average').sort((a,b)=>b.value-a.value), median=value(current,'median'), average=value(current,'average');
+    const buckets=[['Até R$ 25',0,2500],['R$ 25–50',2500,5000],['R$ 50–100',5000,10000],['R$ 100–200',10000,20000],
+      ['R$ 200–400',20000,40000],['R$ 400–800',40000,80000],['R$ 800–1,6 mil',80000,160000],['Acima de R$ 1,6 mil',160000,Infinity]];
+    const concentrated=buckets.map(([name,min,max])=>({name,count:current.filter(row=>row.cents>=min&&row.cents<max).length})).sort((a,b)=>b.count-a.count)[0];
+    return '<h3>Leitura da distribuição</h3><p class="spot-aside-copy">Médias usam os lançamentos selecionados; mediana é o valor central individual.</p>'+[
+      ['Maior média por categoria',now[0]?.name||'—',now[0]?.value==null?'—':format('average',now[0].value)],
+      ['Menor média por categoria',now.at(-1)?.name||'—',now.at(-1)?.value==null?'—':format('average',now.at(-1).value)],
+      ['Diferença entre média e mediana','Valor absoluto',average==null||median==null?'—':format('average',Math.abs(average-median))],
+      ['Faixa com mais despesas',concentrated?.name||'—',number.format(concentrated?.count||0)+' despesas'],
+    ].map(([labelText,name,valueText])=>'<article class="spot-insight"><span>'+labelText+'</span><b>'+esc(name)+'</b><strong>'+esc(valueText)+'</strong></article>').join('');
+  }
+  if(key==='reports'){
+    const currentStatus=new Map(groups(current,'status','reports').map(g=>[g.name,g.value]));
+    const previousStatus=new Map(groups(previous,'status','reports').map(g=>[g.name,g.value]));
+    const currentTypes=groups(current,'type','reports').sort((a,b)=>b.value-a.value);
+    const previousTypes=new Map(groups(previous,'type','reports').map(g=>[g.name,g.value]));
+    const leadingType=currentTypes[0];
+    return '<h3>Panorama operacional</h3><p class="spot-aside-copy">Contagem distinta de relatórios na seleção, sem somar linhas de despesas.</p>'+statuses.map(status=>{
+      const now=currentStatus.get(status)||0, before=hasComparison?previousStatus.get(status)||0:null;
+      return '<div class="spot-status-row"><span>'+esc(status)+'</span><b>'+number.format(now)+'</b><small>'+ (before==null?'—':(now-before>=0?'+':'−')+number.format(Math.abs(now-before))+' vs. comparação')+'</small></div>';
+    }).join('')+'<div class="spot-neutral"><span>Tipo mais frequente</span><b>'+esc(leadingType?.name||'—')+'</b><small>'+number.format(leadingType?.value||0)+' relatórios'+(hasComparison&&leadingType?' · '+(leadingType.value-(previousTypes.get(leadingType.name)||0)>=0?'+':'−')+number.format(Math.abs(leadingType.value-(previousTypes.get(leadingType.name)||0)))+' vs. comparação':'')+'</small></div>';
+  }
+  if(key==='km'){
+    const traveled=current.filter(r=>r.km>0), tech=groups(traveled,'tech','km').sort((a,b)=>b.value-a.value)[0], regions=groups(traveled,'state','km').sort((a,b)=>b.value-a.value)[0];
+    return '<h3>Perfil de deslocamento</h3><p class="spot-aside-copy">Médias consideram apenas relatórios com quilometragem registrada.</p>'+[
+      ['Maior distância por técnico',tech?.name||'—',tech?format('km',tech.value):'—'],
+      ['Estado com maior distância',regions?.name?label(regions.name):'—',regions?format('km',regions.value):'—'],
+      ['Distância média por relatório',format('kmAvg',value(traveled,'kmAvg')),number.format(value(traveled,'reports'))+' relatórios com deslocamento'],
+    ].map(([labelText,name,valueText])=>'<article class="spot-insight"><span>'+labelText+'</span><b>'+esc(name)+'</b><strong>'+esc(valueText)+'</strong></article>').join('');
+  }
+  return '<h3>Contexto</h3><p class="spot-aside-copy">'+esc(metrics[key]?.description||'Exploração da seleção atual.')+'</p>';
+}
 function renderSpot(){
   const root=$('spotlight');
   if(!state.spot){dispose(root);root.replaceChildren();root.hidden=true;return}
   const k=state.spot, overview=state.page==='overview'&&!!spotChoices[k], spotKey=k+':'+overview, newSpot=root.dataset.metric!==spotKey||root.hidden;
-  const dimensionsForSpot=overview?spotChoices[k]:{date:'Tempo',category:'Categoria',client:'Cliente',tech:'Técnico',state:'Estado'};
+  const dimensionsForSpot=spotChoices[k]||{date:'Tempo',category:'Categoria',client:'Cliente',tech:'Técnico',state:'Estado'};
   if(newSpot){
     if(!Object.hasOwn(dimensionsForSpot,state.spotDimension))state.spotDimension=Object.keys(dimensionsForSpot)[0];
     dispose(root);root.dataset.metric=spotKey;root.hidden=false;
-    root.innerHTML=panel('spot-card','Exploração · '+names(k),esc(metrics[k].description),
-      '<div class="mini-grid" id="spot-minis"></div>'+chartNode('spot-chart')+'<div class="analysis-bar" id="spot-tree"></div>',
-      '<div class="overview-tools">'+field('Análise','spot-dim',dimensionsForSpot,state.spotDimension)+btn('spot-records','list','Consultar registros',true)+btn('spot-close','x','Fechar destaque')+'</div>');
+    root.innerHTML='<section id="spot-card" class="panel spotlight-card" aria-labelledby="spot-title"><header class="panel-head"><div><h2 id="spot-title">Exploração · '+esc(names(k))+'</h2><p>'+esc(metrics[k]?.description||'Exploração contextual da seleção.')+'</p><small class="spot-period" id="spot-period"></small></div><div class="spot-tools">'+field('Análise','spot-dim',dimensionsForSpot,state.spotDimension)+btn('spot-records-current','list','Consultar atual',true)+btn('spot-records-previous','list-restart','Consultar comparação',true)+btn('spot-close','x','Fechar exploração')+'</div></header><div class="panel-body"><div class="spot-summary" id="spot-minis"></div><div class="spot-layout"><section class="spot-main"><div class="spot-chart-heading"><h3 id="spot-chart-title"></h3><span class="spot-direction-key" id="spot-direction-key" hidden><i class="reduction">Redução</i><i>Zero</i><i class="increase">Aumento</i></span></div><div id="spot-no-comparison" class="spot-no-comparison" hidden>Ative uma comparação nos filtros globais para calcular variações. Nenhuma diferença é estimada sem período comparativo.</div>'+chartNode('spot-chart')+'</section><aside class="spot-aside" id="spot-insights"></aside></div></div></section>';
+    placeSpot();
     controls({'spot-dim':'spotDimension'},(key,val)=>{state[key]=val;renderSpot();icons()});
-    animate('#spot-card',{duration:.43});
   }
-  const extra=k==='average'?['Mediana',format('median',value(current,'median'))]:k==='km'?
-    ['Média por relatório com deslocamento',format('kmAvg',value(current,'kmAvg'))]:k==='reports'?['Em conferência',number.format(value(current.filter(r=>r.status===statuses[1]),'reports'))]:
-    ['Aprovado',format('approved',value(current,'approved'))];
-  $('spot-minis').innerHTML=[['Atual',format(k,value(current,k))],['Comparação',previous.length?format(k,value(previous,k)):'—'],extra,['Despesas na seleção',number.format(current.length)]].map(([a,b])=>'<div class="mini"><span>'+a+'</span><strong>'+b+'</strong></div>').join('');
-  if(newSpot)animate('#spot-minis .mini',{stagger:prefs.stagger/1000});
-  if(state.spotDimension==='date') trend('spot-chart',alignedTrend(current,previous,k,state.grain,...crossRange(),previous.length?previousDates:null),k,{onPick:g=>chooseRange([g],'Métrica')});
+  const hasComparison=state.compare!=='none'&&Boolean(previousDates), summary=metricComparison(current,previous,k,hasComparison), variations=k==='total'&&hasComparison?expenseCategoryVariations(current,previous):[];
+  const compareRecords=root.querySelector('[data-action="spot-records-previous"]');
+  compareRecords.disabled=!hasComparison;
+  compareRecords.title=hasComparison?'Consultar registros do período comparativo':'Nenhum período comparativo selecionado';
+  const comparisonText=summary.delta==null?'Sem comparação':format(k,summary.delta)+(summary.percent==null?'':' · '+(summary.percent>=0?'+':'−')+number.format(Math.abs(summary.percent))+'%');
+  $('spot-period').textContent=spotPeriodText();
+  const minis=k==='average'?[spotMini('Média atual',format(k,summary.current)),spotMini('Média comparativa',format(k,summary.previous)),spotMini('Mediana atual',format('median',value(current,'median'))),spotMini('Despesas consideradas',number.format(current.length))]:
+    k==='reports'?[spotMini('Relatórios atuais',number.format(summary.current)),spotMini('Relatórios comparativos',hasComparison?number.format(summary.previous):'—'),spotMini('Variação',comparisonText),spotMini('Em conferência',number.format(value(current.filter(r=>r.status===statuses[1]),'reports')))]:
+    k==='km'?[spotMini('Distância atual',format('km',summary.current)),spotMini('Distância comparativa',hasComparison?format('km',summary.previous):'—'),spotMini('Diferença',comparisonText),spotMini('Com deslocamento',number.format(value(current.filter(r=>r.km>0),'reports'))+' relatórios')]:
+    [spotMini('Valor atual',format(k,summary.current)),spotMini('Valor comparativo',hasComparison?format(k,summary.previous):'—'),spotMini('Diferença',comparisonText),spotMini('Aprovado no período',format('approved',value(current,'approved')))];
+  $('spot-minis').innerHTML=minis.join('');
+  if(newSpot)animate('#spot-minis .spot-mini',{stagger:prefs.stagger/1000});
+  const chartTitle=k==='total'&&state.spotDimension==='delta'?'Variação de despesas por categoria':dimensionsForSpot[state.spotDimension]||names(k);
+  $('spot-chart-title').textContent=chartTitle;
+  $('spot-no-comparison').hidden=!(k==='total'&&state.spotDimension==='delta'&&!hasComparison);
+  $('spot-direction-key').hidden=!(k==='total'&&state.spotDimension==='delta'&&hasComparison);
+  $('spot-insights').innerHTML=spotInsights(k,hasComparison,variations);
+  if(state.spotDimension==='date'){
+    if(k==='total'||k==='average'||k==='reports'||k==='km'){
+      const now=k==='km'?current.filter(r=>r.km>0):current, before=k==='km'?previous.filter(r=>r.km>0):previous;
+      trend('spot-chart',alignedTrend(now,hasComparison?before:[],k,state.grain,...crossRange(),hasComparison?previousDates:null),k,{onPick:g=>chooseRange([g],'Métrica')});
+    }else chart('spot-chart',null);
+  }
   else if(state.spotDimension==='distribution'){
     if(current.length)histogram('spot-chart',current,g=>openContext(g.rows,'Faixa de valores · '+g.name,'count'));
     else chart('spot-chart',null);
   }else if(state.spotDimension==='delta'){
-    const before=new Map(groups(previous,'category',k).map(g=>[g.name,g]));
-    const now=new Map(groups(current,'category',k).map(g=>[g.name,g]));
-    if(!previous.length)chart('spot-chart',null);
-    else grouped('spot-chart',categories.filter(c=>now.has(c)||before.has(c)).map(name=>({name,value:(now.get(name)?.value||0)-(before.get(name)?.value||0),rows:now.get(name)?.rows||[]})),k,'ranking',label,g=>pickGroup(g,'category','Variação por categoria'));
+    if(hasComparison)divergentBars('spot-chart',variations,{style:chartStyle('spot-chart','divergent'),onPick:item=>pickGroup({name:item.name},'category','Variação de despesas')});
+    else chart('spot-chart',null);
+  }else{
+    const source=state.spotDimension==='km'||k==='km'?current.filter(r=>r.km>0):current;
+    const metric=k==='reports'?'reports':k==='average'?'average':k==='km'?'km':k;
+    const referenceSource=state.spotDimension==='km'||k==='km'?previous.filter(r=>r.km>0):previous;
+    const reference=hasComparison?new Map(groups(referenceSource,state.spotDimension,metric).map(group=>[group.name,group.value])):null;
+    const chartGroups=groups(source,state.spotDimension,metric).slice(0,12);
+    grouped('spot-chart',chartGroups,metric,'ranking',label,g=>pickGroup(g,state.spotDimension,'Exploração · '+names(k)),
+      {reference,max:Math.max(1,...chartGroups.map(group=>group.value||0),...(reference?[...reference.values()]:[]))*1.08});
   }
-  else grouped('spot-chart',groups(current,state.spotDimension,k).slice(0,9),k,'ranking',label,g=>pickGroup(g,state.spotDimension,'Métrica'));
-  $('spot-tree').innerHTML=k==='total'?groups(current,'category','total').map(g=>'<button class="chip" data-action="tree" data-value="'+esc(g.name)+'">'+esc(g.name)+' · '+format(k,g.value,true)+'</button>').join(''):'';
   placeSpot();
+  requestAnimationFrame(resizeSpotChart);
 }
 
 const geoMetrics=['total','tripAvg','visits','clients','techs','km','hotel','food'];
@@ -638,7 +709,7 @@ const dashboardDonut=(id)=>'<div class="overview-donut"><div class="donut-ring">
 const overviewButtons=id=>btn('records:'+id,'list','Consultar registros')+btn('expand:'+id,'maximize-2','Ampliar gráfico');
 const overviewControls=id=>'<div class="overview-controls" id="'+id+'-controls"></div>';
 const overviewGraph=(id,title)=>panel(id+'-panel',title,'',overviewControls(id)+chartNode(id,'overview-canvas'),
-  (id==='report-volume'?btn('explore:reports','scan','Explorar relatórios',true):'')+overviewButtons(id));
+  overviewButtons(id));
 function overviewMarkup(){
   return '<div class="grid overview-line recent-line">'+panel('recent-panel','Relatórios recentes','Últimos oito da seleção',
     '<div id="recent"></div>',btn('new-draft','plus','Novo relatório',true)+btn('recent-records','list','Ver todos os relatórios'))+
@@ -917,6 +988,7 @@ function showDesign(){
 }
 function navigate(page){
   if(!nav[page])return;
+  if(page!=='overview'&&state.spot)closeSpot({immediate:true});
   state.page=page;
   $('main-scroll').scrollTo({top:0,behavior:motion()?'smooth':'instant'});
   const [title,,sub]=nav[page];$('title').textContent=title;$('crumb').textContent=title;$('subtitle').textContent=sub;
@@ -927,17 +999,58 @@ function navigate(page){
   if(history.replaceState)history.replaceState(null,'','#'+page);
   update();
 }
-function spotlight(key,explicit=false){
-  const snapshot=motion()&&window.Flip?.getState('.kpi');
-  if(state.spot!==key)state.spotDimension=state.page==='overview'?spotInitial[key]||'date':'date';
-  const onlyLink=state.page==='overview'&&key==='reports'&&!explicit;
-  state.kpiFocus=key;
-  state.spot=onlyLink?null:key;renderKpis();renderSpot();icons();
-  if(snapshot)Flip.from(snapshot,{duration:.43,ease:'power2.inOut'});
-  const target=state.page==='overview'&&$(kpiTarget[key])||$('spotlight');
+function highlightTarget(target){
+  if(!target)return;
   target.scrollIntoView({behavior:motion()?'smooth':'instant',block:'start'});
-  target.classList.add('spot-target');
-  clearTimeout(target.highlightTimer);target.highlightTimer=setTimeout(()=>target.classList.remove('spot-target'),1300);
+  target.classList.add('spot-target');clearTimeout(target.highlightTimer);
+  target.highlightTimer=setTimeout(()=>target.classList.remove('spot-target'),1300);
+}
+function focusKpiChart(key){
+  if(!kpiTarget[key])return;
+  if(state.spot)closeSpot({immediate:true});
+  state.kpiFocus=key;
+  renderKpis();
+  if(state.page!=='overview'){
+    navigate('overview');
+    setTimeout(()=>highlightTarget($(kpiTarget[key])),60);
+    return;
+  }
+  highlightTarget($(kpiTarget[key]));
+}
+function closeSpot({immediate=false}={}){
+  const root=$('spotlight'), token=++state.spotToken;
+  state.spot=null;state.kpiFocus=null;renderKpis();
+  const finish=()=>{
+    if(token!==state.spotToken||state.spot)return;
+    dispose(root);root.replaceChildren();root.hidden=true;root.removeAttribute('data-metric');root.style.removeProperty('height');root.style.removeProperty('opacity');root.style.removeProperty('overflow');
+  };
+  if(immediate||root.hidden||!motion()||!window.gsap){finish();return}
+  const height=root.getBoundingClientRect().height;
+  gsap.killTweensOf(root);root.style.overflow='hidden';root.style.height=height+'px';
+  gsap.to(root,{height:0,opacity:0,y:-5,duration:.23,ease:'power2.in',onComplete:finish});
+}
+function spotlight(key,explicit=true){
+  if(!metrics[key])return;
+  if(state.spot===key){closeSpot();return}
+  const root=$('spotlight'),wasOpen=!root.hidden;
+  const flip=wasOpen&&motion()&&window.Flip?.getState(root);
+  const token=++state.spotToken;
+  state.spotDimension=spotInitial[key]||'date';state.kpiFocus=key;state.spot=key;
+  window.gsap?.killTweensOf(root);root.style.removeProperty('height');root.style.removeProperty('opacity');root.style.removeProperty('overflow');
+  renderKpis();renderSpot();icons();
+  if(flip)Flip.from(flip,{duration:.34,ease:'power2.inOut',absolute:false,onComplete:()=>resizeSpotChart()});
+  else if(motion()&&window.gsap){
+    const height=root.scrollHeight;root.style.height='0px';root.style.overflow='hidden';root.style.opacity='0';
+    gsap.to(root,{height,opacity:1,y:0,duration:.34,ease:'power2.out',onComplete:()=>{
+      if(token!==state.spotToken)return;
+      root.style.removeProperty('height');root.style.removeProperty('overflow');resizeSpotChart();
+    }});
+  }
+  const scroller=$('main-scroll'),bounds=root.getBoundingClientRect(),view=scroller.getBoundingClientRect();
+  if(!wasOpen||bounds.bottom>view.bottom||bounds.top<view.top)root.scrollIntoView({behavior:motion()?'smooth':'instant',block:'nearest'});
+}
+function resizeSpotChart(){
+  requestAnimationFrame(()=>window.echarts?.getInstanceByDom($('spot-chart'))?.resize());
 }
 function changeFilter(el,k){
   filterArrival?.progress(1);
@@ -1006,7 +1119,8 @@ document.addEventListener('click',e=>{
   if(actions[cmd])return actions[cmd](el);
   if(op==='nav')return navigate(arg);
   if(op==='close')return $(arg).close();
-  if(op==='spot')return spotlight(arg);
+  if(op==='kpi')return focusKpiChart(arg);
+  if(op==='spot')return spotlight(arg,true);
   if(op==='explore')return spotlight(arg,true);
   if(op==='expand'){
     const node=$(arg);if(!node)return;
@@ -1038,8 +1152,18 @@ document.addEventListener('click',e=>{
   switch(op){
     case 'reset': return reset();
     case 'tree': return pickGroup({name:el.dataset.value},'category','Métrica');
-    case 'spot-records': return state.page==='overview'?openContext(current,'Exploração · '+names(state.spot),state.spot,state.spot==='reports'?'report':state.spot==='km'?'km':'id'):openRecords(current,names(state.spot),state.spot);
-    case 'spot-close': state.spot=null;state.kpiFocus=null;renderSpot();renderKpis();icons();return;
+    case 'spot-records-current': return openContext(current,'Exploração · período atual · '+names(state.spot),state.spot,recordsKind(state.spot));
+    case 'spot-records-previous': return previousDates?openContext(previous,'Exploração · período comparativo · '+names(state.spot),state.spot,recordsKind(state.spot)):null;
+    case 'spot-category':
+      if(state.cross.category?.value===el.dataset.value)delete state.cross.category;
+      else state.cross.category={value:el.dataset.value,source:'Principais variações'};
+      return update();
+    case 'spot-variation-records': {
+      const rowsForPeriod=el.dataset.period==='previous'?previous:current, categoryName=el.dataset.value;
+      const matching=rowsForPeriod.filter(row=>row.category===categoryName);
+      return openContext(matching,'Despesas · '+categoryName+' · '+(el.dataset.period==='previous'?'comparação':'período atual'),'total');
+    }
+    case 'spot-close': return closeSpot();
     case 'chart-studio': $('design').close();return studio.open();
     case 'geo-reset': state.geo.state='';state.geo.city='';geoControls();return refreshMap(true);
     case 'geo-clear-city': state.geo.city='';geoControls();return refreshMap(true);

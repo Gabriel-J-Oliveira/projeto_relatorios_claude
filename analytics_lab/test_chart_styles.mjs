@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {newSettings,resolveStyle,validateSettings,readSettings,presets,statusPalette,barFinish,paletteFor} from './assets/lab-static/chart-styles.mjs';
+import {newSettings,resolveStyle,validateSettings,readSettings,presets,statusPalette,barFinish,paletteFor,checkedStyle} from './assets/lab-static/chart-styles.mjs';
 import {finishes,identityDefault,referencePageAppearance,shortPeriodWidth,validateIdentity,validatePageAppearance} from './assets/lab-static/identity.mjs';
 
 test('defaults and presets have distinct finishes without analytical fields',()=>{
@@ -103,4 +103,20 @@ test('ghost and striped are paint options, not synthetic reference series',()=>{
   assert.equal(ghost.data,undefined);
   assert.equal(barFinish({...basis,style:'ghost'},'#345bc1','#ffffff',{stacked:true,background:false}).showBackground,false);
   assert.equal(barFinish({...basis,style:'striped'},'#345bc1','#ffffff').itemStyle.decal.symbol,'rect');
+});
+
+test('Divergent Gradient preserva cores direcionais e controles na validação de estilo',()=>{
+  const style=resolveStyle(newSettings(),'divergent','spot-chart');
+  assert.equal(style.style,'gradient');
+  assert.equal(style.positiveColor,'#176581');
+  assert.equal(style.negativeColor,'#16815a');
+  assert.equal(style.tooltips,'show');
+  const customized=checkedStyle('divergent',{...style,positiveColor:'#2468aa',negativeColor:'#20835f',
+    centerOpacity:.35,valueLabels:'hide',tooltips:'hide'},'spot-chart');
+  assert.equal(customized.positiveColor,'#2468aa');
+  assert.equal(customized.negativeColor,'#20835f');
+  assert.equal(customized.centerOpacity,.35);
+  assert.equal(customized.valueLabels,'hide');
+  assert.equal(customized.tooltips,'hide');
+  assert.throws(()=>checkedStyle('divergent',{tooltips:'sometimes'},'spot-chart'),/Opção visual inválida/);
 });

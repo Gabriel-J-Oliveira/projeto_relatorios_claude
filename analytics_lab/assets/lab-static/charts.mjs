@@ -1,5 +1,5 @@
-import {format, metrics, value, compact} from './data.mjs';
-import {alpha,barFinish,lineFinish,ringFinish,paletteFor,statusPalette,newSettings,originalStyle,resolveStyle,targets} from './chart-styles.mjs?v=06';
+import {format, metrics, value, compact, number} from './data.mjs';
+import {alpha,barFinish,lineFinish,ringFinish,paletteFor,statusPalette,newSettings,originalStyle,resolveStyle,targets} from './chart-styles.mjs?v=07';
 import {shortPeriodWidth} from './identity.mjs?v=06';
 
 const $ = id=>document.getElementById(id);
@@ -229,6 +229,34 @@ export function grouped(id,g,key,kind,label,onPick,options={}){
       {...axisValue(key,v),show:!mini,max},
     series,
   },{click:p=>p.data&&onPick?.(g[p.data.group])});
+}
+
+export function divergentBars(id,items,{style=chartStyle(id,'divergent'),onPick,mini=false}={}){
+  if(!items.length)return chart(id,null);
+  const v=visual(id,'divergent',{style}), positive=v.style.positiveColor||'#176581', negative=v.style.negativeColor||'#16815a';
+  const limit=Math.max(1,...items.map(item=>Math.abs(item.delta||0)))*1.16;
+  const bars=items.map((item,index)=>{
+    const base=item.delta>=0?positive:negative, end=alpha(base,1-v.style.gradient*.42);
+    const color=new echarts.graphic.LinearGradient(item.delta>=0?0:1,0,item.delta>=0?1:0,0,
+      [{offset:0,color:base},{offset:1,color:end}]);
+    return {value:item.delta,group:index,itemStyle:{color,borderRadius:Math.max(0,v.style.radius)},
+      label:{show:!mini&&v.style.valueLabels!=='hide',position:item.delta>=0?'right':'left',formatter:p=>format('total',p.value,true),color:v.text,fontSize:10,fontWeight:650}};
+  });
+  return chart(id,{
+    grid:mini?{top:2,bottom:2,left:3,right:3}:{top:12,bottom:24,left:12,right:38,containLabel:true},
+    tooltip:{...tooltip(v),show:!mini&&v.style.tooltips!=='hide',formatter:p=>{
+      const item=items[p.data.group];if(!item)return '';
+      const pct=item.percent==null?'Sem base comparativa':`${item.percent>=0?'+':'−'}${number.format(Math.abs(item.percent))}%`;
+      return `${item.name}\nAtual: ${format('total',item.current)} · ${number.format(item.currentCount)} despesas\n`+
+        `Comparação: ${format('total',item.previous)} · ${number.format(item.previousCount)} despesas\n`+
+        `Diferença: ${format('total',item.delta)} · ${pct}`;
+    }},
+    xAxis:{type:'value',min:-limit,max:limit,splitNumber:4,...axis(v),axisLabel:{...axis(v).axisLabel,formatter:n=>format('total',n,true),show:!mini},
+      splitLine:{show:!mini,lineStyle:{color:alpha(v.line,v.style.gridOpacity),type:'dashed'}}},
+    yAxis:{type:'category',inverse:true,...axis(v),axisLabel:{...axis(v).axisLabel,show:!mini,width:126,overflow:'truncate'},data:items.map(item=>item.name)},
+    series:[{id:'divergent-bars',type:'bar',barMaxWidth:v.style.width,barCategoryGap:v.style.gap+'%',data:bars,
+      markLine:mini?undefined:{silent:true,symbol:'none',label:{show:false},lineStyle:{color:alpha(v.text,v.style.centerOpacity),width:1.5,type:'solid'},data:[{xAxis:0}]}}],
+  },{click:p=>{const item=items[p.data.group];if(item)onPick?.(item)}});
 }
 
 export function spark(id,points,hero,options={}){

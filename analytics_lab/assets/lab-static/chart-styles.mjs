@@ -5,6 +5,7 @@ export const families = {
   trend:{label:'Evolução temporal',styles:{classic:'Classic',aurora:'Aurora',highlighted:'Highlighted',dual:'Dual Line',dots:'Dot Line'}},
   radial:{label:'Donuts e radiais',styles:{classic:'Original',soft:'Soft Ring',floating:'Floating Ring',thin:'Thin Ring',segments:'Segmented Bar','striped-segment':'Striped Segment',multi:'Multi Ring'}},
   horizontal:{label:'Barras horizontais',styles:{classic:'Classic',ranking:'Gradient Ranking',bullet:'Bullet Chart',progress:'Soft Progress',editorial:'Editorial',capsule:'Capsule','striped-segment':'Striped Segment'}},
+  divergent:{label:'Variação divergente',styles:{gradient:'Divergent Gradient'}},
   spark:{label:'Sparklines',styles:{classic:'Classic',aurora:'Aurora compacto',dots:'Dot Line',editorial:'Editorial'}},
   chrome:{label:'Legendas e tooltips',styles:{classic:'Original',soft:'Soft',editorial:'Editorial',glass:'Glass'}},
 };
@@ -14,6 +15,7 @@ export const targets = {
   trend:{evolution:'Evolução das despesas','report-avg':'Custo médio por relatório (período)','km-trend':'Evolução da quilometragem'},
   radial:{composition:'Composição das despesas','report-status':'Status dos relatórios'},
   horizontal:{'category-avg':'Valor por categoria','report-avg':'Custo médio por relatório','km-trend':'Quilometragem por técnico',territory:'Rankings territoriais'},
+  divergent:{'spot-chart':'Variação de despesas por categoria'},
   spark:{'spark-total':'Despesas','spark-average':'Valor médio','spark-reports':'Relatórios','spark-km':'Quilometragem'},
   chrome:{evolution:'Evolução das despesas',composition:'Composição das despesas','report-status':'Status dos relatórios','category-avg':'Valor por categoria','report-avg':'Custo médio por relatório','report-volume':'Volume de relatórios','km-trend':'Quilometragem',territory:'Mapa territorial'},
 };
@@ -41,7 +43,7 @@ export function paletteFor(key,node=globalThis.document?.documentElement){
 const defaults={style:'classic', color:'', palette:'theme', gradient:.65, fill:.30, width:29, gap:24,
   radius:7, line:2.8, curve:.29, marker:6, markers:'auto', compare:'dashed',
   grid:'dashed', gridOpacity:.68, thickness:29, separation:3, diameter:84, track:.36,
-  texture:.25,angle:36,spacing:5,opacity:.96,glow:.28};
+  texture:.25,angle:36,spacing:5,opacity:.96,glow:.28,positiveColor:'#176581',negativeColor:'#16815a',centerOpacity:.72,valueLabels:'show',tooltips:'show'};
 export const presets={
   original:{label:'Original',description:'Acabamento de referência do Lab 02',families:{}},
   finance:{label:'Soft Finance',description:'Preenchimentos suaves e comparações em destaque',
@@ -64,9 +66,9 @@ export const presets={
 const initialCharts={vertical:{'report-volume':{style:'capsule'}},trend:{evolution:{style:'highlighted'},'km-trend':{style:'dots'}},
   horizontal:{'report-avg':{style:'capsule'},territory:{style:'ranking'}}};
 
-const enumFields={palette:Object.keys(chartPalettes),markers:['auto','show','hide'],compare:['dashed','dotted','solid'],grid:['dashed','solid','none']};
+const enumFields={palette:Object.keys(chartPalettes),markers:['auto','show','hide'],compare:['dashed','dotted','solid'],grid:['dashed','solid','none'],valueLabels:['show','hide'],tooltips:['show','hide']};
 export const ranges={gradient:[0,1,.05],fill:[0,.75,.05],width:[8,48,1],gap:[8,65,1],radius:[0,15,1],
-  line:[1,5,.2],curve:[0,.45,.05],marker:[3,13,1],gridOpacity:[0,1,.05],thickness:[12,48,1],
+  line:[1,5,.2],curve:[0,.45,.05],marker:[3,13,1],gridOpacity:[0,1,.05],centerOpacity:[0,1,.05],thickness:[12,48,1],
   separation:[0,6,1],diameter:[60,91,1],track:[0,.85,.05],
   texture:[0,.55,.01],angle:[0,85,1],spacing:[2,12,1],opacity:[.45,1,.01],glow:[0,.6,.01]};
 export const sliders={
@@ -74,6 +76,7 @@ export const sliders={
   trend:['gradient','fill','line','curve','marker','glow'],
   radial:['gradient','thickness','separation','diameter','radius','texture','angle','spacing','opacity','glow'],
   horizontal:['gradient','width','gap','radius','track','separation','texture','angle','spacing','opacity','glow'],
+  divergent:['gradient','width','gap','radius','centerOpacity','gridOpacity'],
   spark:['gradient','fill','line','curve','marker','glow'],
   chrome:['gridOpacity','opacity'],
 };
@@ -91,7 +94,7 @@ export function checkedStyle(family,source,id){
     if(key==='style'){
       assert(Object.hasOwn(families[family].styles,value)&&chartCompatible(family,value,id)&&
         (family!=='radial'||value!=='multi'),'Estilo incompatível com o destino.');
-    }else if(key==='color')assert(typeof value==='string'&&(value===''||/^#[0-9a-f]{6}$/i.test(value)),'Cor inválida.');
+    }else if(['color','positiveColor','negativeColor'].includes(key))assert(typeof value==='string'&&(value===''||/^#[0-9a-f]{6}$/i.test(value)),'Cor inválida.');
     else if(Object.hasOwn(ranges,key)){
       const [min,max]=ranges[key];assert(Number.isFinite(value)&&value>=min&&value<=max,'Controle fora do intervalo.');
     }else if(Object.hasOwn(enumFields,key))assert(enumFields[key].includes(value),'Opção visual inválida.');
@@ -128,7 +131,7 @@ export function resolveStyle(settings,family,id,identity){
   const specific=settings.preset==='recommended'?initialCharts:preset.charts;
   const identityStyle=settings.preset==='recommended'&&identity==='graphite'?
     family==='radial'&&id==='composition'?{style:'floating'}:family==='chrome'?{style:'glass'}:null:null;
-  return {...defaults,...preset.families[family],...specific?.[family]?.[id],...identityStyle,...settings.families[family],...settings.charts[family]?.[id]};
+  return {...defaults,...(family==='divergent'?{style:'gradient'}:{}),...preset.families[family],...specific?.[family]?.[id],...identityStyle,...settings.families[family],...settings.charts[family]?.[id]};
 }
 export const originalStyle=(family)=>resolveStyle(newSettings('original'),family);
 
