@@ -2,7 +2,7 @@ import {START,END,days,iso,generate,dimensions,metrics,format,number,filtered,co
 import {chart,dispose,spark,trend,grouped,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs';
 import {alpha,statusPalette} from './chart-styles.mjs';
 import {createStudio} from './chart-studio.mjs';
-import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity} from './identity.mjs';
+import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance} from './identity.mjs';
 
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -50,6 +50,9 @@ const studio=createStudio({dialog:$('chart-studio'),rows:()=>rows,icons,identity
   identity=config;
   if(theme)prefs.theme=theme;
   applyPrefs();
+},page:()=>({theme:prefs.theme,density:prefs.density,radius:prefs.radius,shadow:prefs.shadow,surface:prefs.surface,
+  palette:prefs.palette,hero:prefs.hero,duration:prefs.duration,motion:prefs.motion,stagger:prefs.stagger}),applyPage:config=>{
+  prefs={...prefs,...config};applyPrefs();update();
 },onApply:()=>{
   setOverviewStyle(studio.settings(),state.page==='overview');
   if(state.page==='overview'&&$('content').dataset.page==='overview'){
@@ -857,7 +860,7 @@ function showDesign(){
       '<label class="studio-check"><input type="checkbox" id="identity-integrated" '+(identity.integrated?'checked':'')+'> KPIs integrados</label>'+
       Object.entries(identityRanges).map(([k,[min,max,step]])=>'<label><span>'+identityLabels[k]+' · <output id="identity-value-'+k+'">'+identity[k]+'</output></span><input id="identity-'+k+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+identity[k]+'"></label>').join(''):'')+
     '</div></section>'+
-    '<div class="design-grid">'+field('Preset','design-preset',{'':'Personalizado',...Object.fromEntries(Object.keys(presets).map(k=>[k,k]))},'')+
+    '<div class="design-grid">'+field('Preset','design-preset',{'':'Personalizado',graphiteReference:'Graphite & Petroleum — Referência homologada',...Object.fromEntries(Object.keys(presets).map(k=>[k,k]))},'')+
     (identity.name==='original'?field('Superfícies','design-surface',{clean:'Neutras',tonal:'Tonais'},prefs.surface)+
     field('Sombras','design-shadow',{0:'Nenhuma',1:'Suave',2:'Difusa'},prefs.shadow)+
     field('KPI principal','design-hero',{gradient:'Gradiente',ink:'Sólido', 'soft-hero':'Tonal'},prefs.hero):'')+
@@ -879,13 +882,20 @@ function showDesign(){
   };
   for(const key of ['name','finish','font','integrated'])$('identity-'+key)?.addEventListener('change',e=>
     identityChange(key,key==='integrated'?e.target.checked:e.target.value,key==='name'||key==='finish'));
-  $('design-preset').addEventListener('change',e=>{if(presets[e.target.value]){prefs={...presets[e.target.value],theme:prefs.theme};applyPrefs();update();showDesign()}});
+  $('design-preset').addEventListener('change',e=>{
+    if(e.target.value==='graphiteReference'){
+      prefs={...referencePageAppearance,theme:prefs.theme};identity={...identityDefault};
+      studio.applyReference();showDesign();return;
+    }
+    if(presets[e.target.value]){prefs={...presets[e.target.value],theme:prefs.theme};applyPrefs();update();showDesign()}
+  });
   if(!$('design').open)$('design').showModal();icons();
 }
 function navigate(page){
   if(!nav[page])return;
   state.page=page;
   const [title,,sub]=nav[page];$('title').textContent=title;$('crumb').textContent=title;$('subtitle').textContent=sub;
+  $('open-studio').hidden=page!=='overview';
   for(const n of $('navigation').querySelectorAll('button')){
     const here=n.dataset.action==='nav:'+page;n.classList.toggle('active',here);n.setAttribute('aria-current',here?'page':'false');
   }

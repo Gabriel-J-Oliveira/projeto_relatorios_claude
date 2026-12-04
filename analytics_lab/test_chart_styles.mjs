@@ -1,19 +1,39 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {newSettings,resolveStyle,validateSettings,readSettings,presets,statusPalette,barFinish} from './assets/lab-static/chart-styles.mjs';
-import {finishes,identityDefault,shortPeriodWidth,validateIdentity} from './assets/lab-static/identity.mjs';
+import {newSettings,resolveStyle,validateSettings,readSettings,presets,statusPalette,barFinish,paletteFor} from './assets/lab-static/chart-styles.mjs';
+import {finishes,identityDefault,referencePageAppearance,shortPeriodWidth,validateIdentity} from './assets/lab-static/identity.mjs';
 
 test('defaults and presets have distinct finishes without analytical fields',()=>{
   const recommended=newSettings();
   assert.equal(resolveStyle(recommended,'trend','evolution').style,'highlighted');
   assert.equal(resolveStyle(recommended,'trend','km-trend').style,'dots');
   assert.equal(resolveStyle(recommended,'vertical','report-volume').style,'capsule');
-  assert.ok(['original','finance','modern','editorial','graphite','textures'].every(id=>Object.hasOwn(presets,id)));
+  assert.ok(['original','finance','modern','editorial','graphite','graphiteReference','textures'].every(id=>Object.hasOwn(presets,id)));
   assert.equal(resolveStyle(newSettings('modern'),'radial','composition').style,'segments');
   assert.equal(resolveStyle(newSettings('editorial'),'radial','composition').style,'thin');
   assert.equal(resolveStyle(newSettings('original'),'radial','composition').style,'classic');
   assert.equal(statusPalette.light.length,5);
   assert.equal(new Set(statusPalette.dark).size,5);
+});
+
+test('Deep Chromatic resolves distinct accessible colorways for both themes',()=>{
+  const forTheme=theme=>paletteFor('deepChromatic',{closest:()=>({dataset:{theme}})});
+  const light=forTheme('light'),dark=forTheme('dark');
+  assert.deepEqual(light,['#356CB5','#278B79','#A9741F','#7959AD','#B45365','#24798A','#687786']);
+  assert.deepEqual(dark,['#6F9FE0','#45AD94','#D6A14B','#A78BDD','#DB7182','#57B4C5','#A0ADBA']);
+  assert.equal(new Set(light).size,7);
+  assert.equal(new Set(dark).size,7);
+  assert.ok(light.every(color=>/^#[0-9A-F]{6}$/.test(color)));
+});
+
+test('reference preset and consolidated page appearance validate without changing legacy bundles',()=>{
+  const reference=validateSettings({...newSettings('graphiteReference'),identity:{...identityDefault,theme:'dark'},page:{...referencePageAppearance,theme:'dark'}});
+  assert.equal(resolveStyle(reference,'radial','composition','graphite').style,'floating');
+  assert.equal(resolveStyle(reference,'trend','evolution','graphite').style,'highlighted');
+  assert.equal(resolveStyle(reference,'chrome','evolution','graphite').style,'glass');
+  assert.equal(reference.page.theme,'dark');
+  assert.equal(validateSettings(newSettings()).page,undefined);
+  assert.throws(()=>validateSettings({...newSettings(),page:{theme:'auto'}}));
 });
 
 test('Graphite defaults do not override saved styles or the original identity',()=>{

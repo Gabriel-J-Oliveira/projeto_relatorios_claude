@@ -1,5 +1,5 @@
 import {format, metrics, value, compact} from './data.mjs';
-import {alpha,barFinish,lineFinish,ringFinish,chartPalettes,newSettings,originalStyle,resolveStyle,targets} from './chart-styles.mjs';
+import {alpha,barFinish,lineFinish,ringFinish,paletteFor,statusPalette,newSettings,originalStyle,resolveStyle,targets} from './chart-styles.mjs';
 import {shortPeriodWidth} from './identity.mjs';
 
 const $ = id=>document.getElementById(id);
@@ -40,7 +40,9 @@ export function chartStyle(id,family){return overview&&Object.hasOwn(targets[fam
 export function visual(id,family,options={}){
   const node=$(id), style=options.style||chartStyle(id,family);
   const get=key=>node?getComputedStyle(node).getPropertyValue('--'+key).trim()||theme(key):theme(key);
-  const palette=chartPalettes[style.palette]||colors(node||document.documentElement);
+  const nodeTheme=node?.closest?.('[data-theme]')?.dataset.theme||document.documentElement.dataset.theme||'light';
+  const palette=id==='report-status'?statusPalette[nodeTheme==='dark'?'dark':'light']:
+    paletteFor(style.palette,node)||colors(node||document.documentElement);
   const petroleum=design.identity==='graphite'&&style.palette==='theme'&&family==='trend'?get('petroleum-line'):'';
   const tuned=design.identity==='graphite'?{...style,glow:style.glow*design.glow/.29}:style;
   return {style:tuned,palette,color:style.color||petroleum||palette[0],compare:palette[1],surface:get('surface'),text:get('text'),muted:get('muted'),

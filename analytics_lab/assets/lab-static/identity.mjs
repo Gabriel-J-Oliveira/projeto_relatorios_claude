@@ -8,6 +8,20 @@ export const identityRanges={gradient:[0,1,.01],glow:[0,.6,.01],shadow:[0,1,.01]
 export const identityOptions={graphite:'Graphite & Petroleum',original:'Original'};
 export const fontOptions={current:'Fonte atual',geist:'Geist',inter:'Inter'};
 export const identityDefault={name:'graphite',finish:'balanced',font:'geist',integrated:true,...finishes.balanced};
+export const referencePageAppearance={density:18,radius:8,shadow:1,surface:'clean',palette:'mixed',hero:'gradient',duration:740,motion:1,stagger:28};
+const pageRanges={density:[8,27],radius:[0,8],duration:[200,1200],motion:[0,2],stagger:[0,80]};
+const pageEnums={theme:['light','dark'],shadow:[0,1,2],surface:['clean','tonal'],palette:['mixed','blue','warm'],hero:['gradient','ink','soft-hero']};
+
+export function validatePageAppearance(source){
+  if(!source||Object.getPrototypeOf(source)!==Object.prototype)throw new TypeError('Aparência da página inválida.');
+  const out={};
+  for(const [key,value] of Object.entries(source)){
+    const range=pageRanges[key], allowed=pageEnums[key];
+    if(!(range?Number.isFinite(value)&&value>=range[0]&&value<=range[1]:allowed?.includes(value)))throw new TypeError('Controle da página inválido.');
+    out[key]=value;
+  }
+  return out;
+}
 
 export function validateIdentity(source){
   if(!source||Object.getPrototypeOf(source)!==Object.prototype)throw new TypeError('Identidade visual inválida.');

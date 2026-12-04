@@ -12,6 +12,8 @@ Para os estilos aplicáveis, o significado das referências e o procedimento de
 validação desta rodada, consulte [Chart Studio 03](chart-studio-03.md).
 
 A identidade atual está em [Graphite & Petroleum](graphite-petroleum-04.md).
+Os refinamentos e tokens consolidados da quinta iteração estão em
+[Analytics Lab 05](analytics-lab-05.md).
 
 ## Executar localmente
 

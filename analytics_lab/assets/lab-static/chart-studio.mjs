@@ -1,6 +1,7 @@
 import {chart,dispose,trend,grouped,spark,summaryDonut,colors} from './charts.mjs';
-import {ringFinish,families,targets,ranges,sliders,presets,newSettings,readSettings,resolveStyle,validateSettings,checkedStyle,chartPalettes} from './chart-styles.mjs';
+import {ringFinish,families,targets,ranges,sliders,presets,newSettings,readSettings,resolveStyle,validateSettings,checkedStyle,paletteFor} from './chart-styles.mjs';
 import {END,days,iso,filtered,groups,alignedTrend,comparison,value,format,number,statuses} from './data.mjs';
+import {identityDefault,referencePageAppearance} from './identity.mjs';
 
 const storageKey='rv.analytics.03.charts';
 const collectionKey='rv.analytics.03.saved';
@@ -12,6 +13,7 @@ const labels={gradient:'Intensidade do gradiente',fill:'Opacidade do preenchimen
   thickness:'Espessura do anel',separation:'Separação dos segmentos',diameter:'Diâmetro do anel',track:'Intensidade do trilho',
   texture:'Intensidade da textura',angle:'Inclinação da textura',spacing:'Espaçamento da textura',opacity:'Opacidade',glow:'Iluminação no destaque'};
 const symbols={vertical:'chart-column',trend:'chart-spline',radial:'chart-pie',horizontal:'chart-bar',spark:'activity',chrome:'message-square',preset:'swatch-book'};
+const paletteOptions={theme:'Paleta do tema',slate:'Ardósia',coast:'Costa',deepChromatic:'Deep Chromatic'};
 const safeRead=k=>{try{return localStorage.getItem(k)}catch{return null}};
 const safeWrite=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
 
@@ -34,7 +36,7 @@ function multiRing(id,records,style,mini,select){
   const node=document.getElementById(id), css=getComputedStyle(node);
   const token=key=>css.getPropertyValue('--'+key).trim();
   const surface=token('surface');
-  const chartColors=chartPalettes[style.palette]||colors(node);
+  const chartColors=paletteFor(style.palette,node)||colors(node);
   const series=records.map((r,i)=>{
     const ratio=r.denominator?r.numerator/r.denominator:0;
     const color=i===0&&style.color?style.color:chartColors[i];
@@ -64,7 +66,7 @@ function sampleChart(id,family,style,model,ui,{mini=false,onPick}={}){
   }
   if(family==='radial'){
     if(style.style==='multi')return multiRing(id,model.rings,style,mini,onPick);
-    const palette=chartPalettes[style.palette]||colors(document.getElementById(id));
+    const palette=paletteFor(style.palette,document.getElementById(id))||colors(document.getElementById(id));
     return summaryDonut(id,composition.map((g,i)=>({...g,color:i===0&&style.color?style.color:palette[i%palette.length]})),'total',
       p=>choose(p.name,'total',p),{style,mini,center:!mini});
   }
@@ -80,9 +82,9 @@ function sampleChart(id,family,style,model,ui,{mini=false,onPick}={}){
     onPick:p=>choose(p.name,'total',p)});
 }
 
-export function createStudio({dialog,rows,icons,identity,applyIdentity,onApply}){
+export function createStudio({dialog,rows,icons,identity,applyIdentity,page,applyPage,onApply}){
   let settings=readSettings(safeRead(storageKey)), model, frame;
-  const ui={family:'vertical',draft:null,chart:'report-volume',right:'gradient',theme:'light',
+  const ui={family:'vertical',draft:null,chart:'report-volume',right:'gradient',rightPalette:'theme',theme:'light',
     compare:false,comparison:true,short:false,card:true,preset:settings.preset==='recommended'?'finance':settings.preset};
   const byId=id=>document.getElementById(id);
   const button=(cmd,text,icon,soft=false)=>'<button class="button '+(soft?'soft':'')+'" type="button" data-studio="'+cmd+'">'+glyph(icon)+escape(text)+'</button>';
@@ -101,10 +103,12 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,onApply})
     byId('studio-feedback').classList.toggle('studio-error',error);
   };
   function commit(next,message,{restoreIdentity=false}={}){
-    const clean=validateSettings(next), design=clean.identity;
+    const clean=validateSettings(next), design=clean.identity, pageConfig=clean.page;
     delete clean.identity;
+    delete clean.page;
     settings=clean;
     const persisted=safeWrite(storageKey,settings);
+    if(restoreIdentity&&pageConfig)applyPage(pageConfig);
     if(restoreIdentity&&design)applyIdentity(design);
     onApply();
     status(message+(persisted?'':' O navegador bloqueou a gravação local.'));
@@ -115,6 +119,7 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,onApply})
     ui.chart=target;
     if(ui.family==='preset')return;
     ui.draft=resolveStyle(settings,ui.family,target,identity().name);
+    ui.rightPalette=ui.draft.palette;
     const styles=Object.keys(families[ui.family].styles);
     ui.right=styles.find(k=>k!==ui.draft.style&&k!=='classic')||styles[0];
   }
@@ -122,7 +127,7 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,onApply})
     if(!dialog.open||!model)return;
     const family=ui.family==='preset'?'trend':ui.family;
     const a=ui.family==='preset'?resolveStyle(newSettings(ui.preset),'trend','evolution'):ui.draft;
-    const b={...a,style:ui.right};
+    const b={...a,style:ui.right,palette:ui.rightPalette};
     for(const [side,style] of [['a',a],['b',b]]){
       const panel=byId('studio-panel-'+side);if(!panel)continue;
       panel.dataset.theme=ui.theme;panel.dataset.card=String(ui.card);
@@ -136,7 +141,7 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,onApply})
       }});
       const key=byId('studio-ring-key-'+side);
       if(family==='radial'&&style.style==='multi'){
-        const palette=chartPalettes[style.palette]||colors(panel);
+        const palette=paletteFor(style.palette,panel)||colors(panel);
         key.innerHTML=model.rings.map((r,i)=>'<div><i style="background:'+(i===0&&style.color?style.color:palette[i])+'"></i><b>'+r.name+'</b><span>'+
           (r.denominator?number.format(100*r.numerator/r.denominator):'—')+'% · '+r.description+'</span></div>').join('');
       }else key.replaceChildren();
@@ -187,12 +192,13 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,onApply})
         '<article class="studio-plot" id="studio-panel-'+side+'"><div class="studio-plot-head"><span id="studio-caption-'+side+'"></span>'+
         '<strong id="studio-metric-'+side+'"></strong></div><div class="chart studio-canvas" id="studio-chart-'+side+'"></div>'+
         '<p class="studio-selection" id="studio-selection-'+side+'" hidden></p><div class="studio-ring-key" id="studio-ring-key-'+side+'"></div></article>').join('')+'</div>'+
-      (modelOptions.compare?field('Estilo B','studio-style-b',Object.fromEntries(Object.entries(families[family].styles).filter(([id])=>id!=='multi')),ui.right):'')+'</section>'+
+      (modelOptions.compare?'<div class="studio-compare-controls">'+field('Estilo B','studio-style-b',Object.fromEntries(Object.entries(families[family].styles).filter(([id])=>id!=='multi')),ui.right)+
+        (family!=='chrome'?field('Paleta B','studio-palette-b',paletteOptions,ui.rightPalette):'')+'</div>':'')+'</section>'+
       '<aside class="studio-options">'+(presetsTab?'<h3>Visão Geral</h3><p class="meta">'+presets[ui.preset].description+'</p>'+
         button('apply-preset','Aplicar preset','check',true)+button('reset-preset','Restaurar preset aplicado','rotate-ccw')+
         button('reset-original','Restaurar Original','history'):
         '<h3>Acabamento</h3><div class="studio-parameters">'+(family!=='chrome'?'<label class="studio-color">Cor principal <input type="color" data-param="color" value="'+(selected.color||colors()[0])+'"></label>'+
-        field('Paleta de categorias','studio-palette',{theme:'Paleta do tema',slate:'Ardósia',coast:'Costa'},selected.palette):'')+
+        field('Paleta de categorias','studio-palette',paletteOptions,selected.palette):'')+
         (family==='chrome'?field('Tipo de grade','studio-grid',{dashed:'Tracejada',solid:'Contínua',none:'Sem grade'},selected.grid):'')+
         (family==='trend'||family==='spark'?field('Marcadores','studio-markers',{auto:'Automático',show:'Visíveis',hide:'Ocultos'},selected.markers):'')+
         (family==='trend'?field('Traçado comparativo','studio-compare-line',{dashed:'Tracejado',dotted:'Pontilhado',solid:'Contínuo'},selected.compare):'')+
@@ -200,6 +206,7 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,onApply})
           '</output><input type="range" data-param="'+k+'" aria-label="'+labels[k]+'" min="'+ranges[k][0]+'" max="'+ranges[k][1]+'" step="'+ranges[k][2]+'" value="'+selected[k]+'"></label>').join('')+
         '</div><div class="studio-apply"><h3>Aplicar estilo</h3>'+field('Destino','studio-target',targets[family],ui.chart)+
         '<div class="tools">'+button('apply-chart','Este gráfico','check',true)+button('apply-family','Toda a família','layers')+'</div>'+
+        '<div class="tools">'+button('apply-global-palette','Aplicar paleta globalmente','paintbrush')+'</div>'+
         '<div class="tools">'+button('reset-chart','Restaurar gráfico','undo-2')+button('reset-family','Restaurar família','rotate-ccw')+'</div>'+
         (family==='radial'&&selected.style==='multi'?'<p class="meta">Multi Ring: somente prévia, com denominadores independentes.</p>':'<p class="meta">Ajustes ficam na prévia até aplicar.</p>')+'</div>')+
       '</aside></div></div></div>'+
@@ -256,6 +263,17 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,onApply})
         else{next.families[ui.family]=config;delete next.charts[ui.family]}
         return commit(next,cmd==='apply-chart'?'Aplicado: '+targets[ui.family][ui.chart]+'.':'Aplicado à família '+families[ui.family].label+'.');
       }
+      case 'apply-global-palette':{
+        const next=structuredClone(settings);
+        for(const [family,ids] of Object.entries(targets)){
+          for(const id of Object.keys(ids)){
+            if(id==='territory'||family==='radial'&&id==='report-status')continue;
+            const style={...resolveStyle(settings,family,id,identity().name),palette:ui.draft.palette};
+            (next.charts[family]??={})[id]=checkedStyle(family,style,id);
+          }
+        }
+        return commit(next,'Paleta aplicada globalmente aos gráficos compatíveis.');
+      }
       case 'reset-chart':
       case 'reset-family':{
         const next=structuredClone(settings), family=ui.family;
@@ -271,7 +289,7 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,onApply})
         return commit(newSettings(chosen),'Preset aplicado: '+(presets[chosen]?.label||'Recomendado')+'.');
       }
       case 'export':{
-        const a=document.createElement('a'), url=URL.createObjectURL(new Blob([JSON.stringify({...settings,identity:identity()},null,2)],{type:'application/json'}));
+        const a=document.createElement('a'), url=URL.createObjectURL(new Blob([JSON.stringify({...settings,identity:identity(),page:page()},null,2)],{type:'application/json'}));
         a.href=url;a.download='analytics-lab-chart-style.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),800);
         return status('Configuração exportada.');
       }
@@ -280,7 +298,7 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,onApply})
       case 'save':{
         const input=byId('studio-save-name'), name=input.value.trim();
         if(!name){input.focus();return status('Informe um nome.',true)}
-        const saved=[...readLibrary().filter(r=>r.name!==name),{name,settings:{...settings,identity:identity()}}].slice(-12);
+        const saved=[...readLibrary().filter(r=>r.name!==name),{name,settings:{...settings,identity:identity(),page:page()}}].slice(-12);
         if(!safeWrite(collectionKey,saved))return status('Não foi possível gravar neste navegador.',true);
         showLibrary();showLibrary();return status('Configuração salva: '+name+'.');
       }
@@ -304,6 +322,7 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,onApply})
       case 'studio-target':ui.chart=t.value;return;
       case 'studio-style-b':ui.right=t.value;break;
       case 'studio-palette':ui.draft.palette=t.value;break;
+      case 'studio-palette-b':ui.rightPalette=t.value;break;
       case 'studio-grid':ui.draft.grid=t.value;break;
       case 'studio-markers':ui.draft.markers=t.value;break;
       case 'studio-compare-line':ui.draft.compare=t.value;break;
@@ -321,5 +340,10 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,onApply})
     }
     schedule();
   });
-  return {open,settings:()=>settings};
+  function applyReference(){
+    const theme=page().theme||'light';
+    return commit({...newSettings('graphiteReference'),identity:{...identityDefault,theme},page:{...referencePageAppearance,theme}},
+      'Referência Graphite & Petroleum restaurada.',{restoreIdentity:true});
+  }
+  return {open,settings:()=>settings,applyReference};
 }

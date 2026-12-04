@@ -1,4 +1,4 @@
-import {validateIdentity} from './identity.mjs';
+import {validateIdentity,validatePageAppearance} from './identity.mjs';
 
 export const families = {
   vertical:{label:'Barras verticais', styles:{classic:'Classic',capsule:'Capsule',gradient:'Soft Gradient',ghost:'Ghost',striped:'Striped',lollipop:'Lollipop'}},
@@ -25,7 +25,19 @@ export const statusPalette = {
 export const chartPalettes={
   theme:null, slate:['#526fbb','#288d84','#8a69bc','#b77731','#4888b4','#b6657b','#6b7d96'],
   coast:['#157f91','#4273ce','#308966','#a270ca','#b86e31','#b35070','#627b91'],
+  deepChromatic:{
+    light:['#356CB5','#278B79','#A9741F','#7959AD','#B45365','#24798A','#687786'],
+    dark:['#6F9FE0','#45AD94','#D6A14B','#A78BDD','#DB7182','#57B4C5','#A0ADBA'],
+  },
 };
+export function paletteFor(key,node=globalThis.document?.documentElement){
+  const palette=chartPalettes[key];
+  if(!palette)return null;
+  if(Array.isArray(palette))return palette;
+  if(palette===null)return null;
+  const theme=node?.closest?.('[data-theme]')?.dataset.theme||globalThis.document?.documentElement?.dataset.theme||'light';
+  return palette[theme==='dark'?'dark':'light'];
+}
 const defaults={style:'classic', color:'', palette:'theme', gradient:.65, fill:.30, width:29, gap:24,
   radius:7, line:2.8, curve:.29, marker:6, markers:'auto', compare:'dashed',
   grid:'dashed', gridOpacity:.68, thickness:29, separation:3, diameter:84, track:.36,
@@ -42,6 +54,10 @@ export const presets={
   graphite:{label:'Graphite & Petroleum',description:'Anel flutuante, linhas petróleo e tooltips elevados',
     families:{vertical:{style:'capsule'},trend:{style:'aurora'},radial:{style:'soft'},horizontal:{style:'ranking'},spark:{style:'aurora'},chrome:{style:'glass'}},
     charts:{radial:{composition:{style:'floating'}},trend:{evolution:{style:'highlighted'}}}},
+  graphiteReference:{label:'Graphite & Petroleum — Referência homologada',description:'Identidade e estilos aprovados no Analytics Lab 04',
+    families:{vertical:{style:'capsule'},trend:{style:'aurora'},radial:{style:'soft'},horizontal:{style:'ranking'},spark:{style:'aurora'},chrome:{style:'glass'}},
+    charts:{vertical:{'report-volume':{style:'capsule'}},trend:{evolution:{style:'highlighted'},'km-trend':{style:'dots'}},
+      radial:{composition:{style:'floating'},'report-status':{style:'soft'}},horizontal:{'report-avg':{style:'capsule'},territory:{style:'ranking'}}}},
   textures:{label:'Striped Segment',description:'Textura diagonal em composições e rankings',
     families:{horizontal:{style:'striped-segment'},chrome:{style:'glass'}},charts:{radial:{composition:{style:'striped-segment'}}}},
 };
@@ -85,11 +101,12 @@ export function checkedStyle(family,source,id){
   return out;
 }
 export function validateSettings(source){
-  assert(object(source)&&source.version===1&&Object.keys(source).every(k=>['version','preset','families','charts','identity'].includes(k)),'Formato de configuração inválido.');
+  assert(object(source)&&source.version===1&&Object.keys(source).every(k=>['version','preset','families','charts','identity','page'].includes(k)),'Formato de configuração inválido.');
   assert(source.preset==='recommended'||Object.hasOwn(presets,source.preset),'Preset desconhecido.');
   assert(object(source.families)&&object(source.charts),'Escopo inválido.');
   const out=newSettings(source.preset);
   if(Object.hasOwn(source,'identity'))out.identity=validateIdentity(source.identity);
+  if(Object.hasOwn(source,'page'))out.page=validatePageAppearance(source.page);
   for(const [family,style] of Object.entries(source.families)){
     assert(Object.hasOwn(families,family),'Família desconhecida.');
     out.families[family]=checkedStyle(family,style);

@@ -27,6 +27,17 @@
   --interactive-glow:0 0 18px color-mix(in srgb,var(--accent) calc(var(--glow,.29)*25%),transparent);
 }
 [data-identity=graphite] .brand-icon{background:var(--petroleum)}
+[data-identity=graphite] .studio-entry{
+  background:linear-gradient(120deg,color-mix(in srgb,var(--petroleum-line) 15%,var(--surface)),var(--surface));
+  border-color:color-mix(in srgb,var(--petroleum-line) 38%,var(--line));
+  color:var(--text);box-shadow:0 2px 8px color-mix(in srgb,var(--petroleum-line) 8%,transparent);
+  transition:background var(--fast),border-color var(--fast),box-shadow var(--fast),transform var(--fast) var(--ease);
+}
+[data-identity=graphite] .studio-entry svg{color:var(--accent)}
+[data-identity=graphite] .studio-entry:hover{border-color:var(--petroleum-line);box-shadow:var(--interactive-glow);transform:translateY(-1px)}
+[data-identity=graphite] .studio-entry:active{transform:translateY(0)}
+[data-identity=graphite] .studio-compare-controls{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-top:10px}
+[data-identity=graphite] .studio-compare-controls .filter-field{min-width:min(220px,100%)}
 [data-identity=graphite] :is(.sidebar,.topbar,.filters,.panel){border-color:var(--edge)}
 [data-identity=graphite] :is(.sidebar,.topbar){background:var(--surface)}
 [data-identity=graphite] .filters{background:var(--panel-paint)}

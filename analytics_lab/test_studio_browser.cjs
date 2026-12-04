@@ -20,7 +20,7 @@ async function run(){
     const currentTotal=()=>page.locator('#value-total').getAttribute('data-value');
     const option=id=>page.evaluate(i=>{
       const c=echarts.getInstanceByDom(document.getElementById(i)), o=c.getOption();
-      return {width:c.getWidth(),height:c.getHeight(),series:o.series,axes:o.yAxis,tooltip:o.tooltip};
+      return {width:c.getWidth(),height:c.getHeight(),series:o.series,axes:o.yAxis,tooltip:o.tooltip,visualMap:o.visualMap};
     },id);
     const compositionLayout=()=>page.locator('#composition-panel').evaluate(panel=>{
       const canvas=panel.querySelector('#composition'), legend=panel.querySelector('#composition-legend');
@@ -44,6 +44,25 @@ async function run(){
     await page.locator('#report-status canvas').first().waitFor({timeout:20000});
     await page.locator('#geo-chart canvas').first().waitFor();
     await page.waitForTimeout(850);
+    assert.equal(await page.locator('#open-studio').innerText(),'Personalizar gráficos');
+    const actionOrder=await page.evaluate(()=>{
+      const button=document.querySelector('#open-studio').getBoundingClientRect();
+      const title=document.querySelector('#subtitle').getBoundingClientRect();
+      const filters=document.querySelector('.filters').getBoundingClientRect();
+      return button.left<=title.left+1&&button.top>=title.bottom-1&&button.bottom<=filters.top;
+    });
+    assert.equal(actionOrder,true);
+    await shot('17-visao-geral-claro',undefined,true);
+    await page.locator('#theme').click();
+    await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+    await shot('18-visao-geral-escuro',undefined,true);
+    await page.locator('#theme').click();
+    await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+    await page.locator('[data-action="nav:clients"]').click();
+    assert.equal(await page.locator('#open-studio').isHidden(),true);
+    await page.locator('[data-action="nav:overview"]').click();
+    assert.equal(await page.locator('#open-studio').isVisible(),true);
+    await page.locator('#report-status canvas').first().waitFor();
     const total=await currentTotal();
     const status=await option('report-status');
     assert.ok(status.height>=230);
@@ -75,6 +94,23 @@ async function run(){
     await open();
     await page.locator('#studio-chart-a canvas').first().waitFor();
     await shot('05-chart-studio','#chart-studio');
+    await click('family:radial');
+    await page.locator('#studio-palette').selectOption('deepChromatic');
+    await click('ab');
+    await page.locator('#studio-palette-b').selectOption('theme');
+    await page.waitForFunction(()=>JSON.stringify(echarts.getInstanceByDom(document.getElementById('studio-chart-a')).getOption().series[0].data).includes('#356CB5'));
+    const paletteA=await option('studio-chart-a'),paletteB=await option('studio-chart-b');
+    assert.ok(JSON.stringify(paletteA.series[0].data).includes('#356CB5'));
+    assert.notEqual(JSON.stringify(paletteA.series[0].data),JSON.stringify(paletteB.series[0].data));
+    await shot('20-deep-chromatic-comparacao-clara','#chart-studio');
+    await click('theme');
+    await page.waitForFunction(()=>document.querySelector('#studio-panel-a').dataset.theme==='dark');
+    await page.waitForFunction(()=>JSON.stringify(echarts.getInstanceByDom(document.getElementById('studio-chart-a')).getOption().series[0].data).includes('#6F9FE0'));
+    await shot('21-deep-chromatic-comparacao-escura','#chart-studio');
+    await click('theme');
+    await click('ab');
+    await page.locator('#studio-palette').selectOption('theme');
+    await click('family:vertical');
     await click('ab');
     await page.locator('#studio-style-b').selectOption('ghost');
     await page.waitForFunction(()=>echarts.getInstanceByDom(document.getElementById('studio-chart-b')).getOption().series[0].showBackground);
@@ -115,6 +151,7 @@ async function run(){
     assert.equal((await setting()).families.radial.style,'thin');
     await click('family:horizontal');
     await click('style:bullet');
+    await page.waitForFunction(()=>echarts.getInstanceByDom(document.getElementById('studio-chart-a')).getOption().series.some(x=>x.id==='reference'));
     assert.equal((await option('studio-chart-a')).series.some(x=>x.id==='reference'),true);
     await click('family:chrome');
     await click('style:editorial');
@@ -129,7 +166,11 @@ async function run(){
     await click('export');
     const file=await downloaded;
     const valid=fs.readFileSync(await file.path());
-    assert.equal(JSON.parse(valid.toString()).version,1);
+    const bundle=JSON.parse(valid.toString());
+    assert.equal(bundle.version,1);
+    assert.equal(bundle.identity.name,'graphite');
+    assert.equal(bundle.page.theme,'light');
+    assert.equal(bundle.page.density,18);
     await page.locator('#studio-import').setInputFiles({name:'invalido.json',mimeType:'application/json',buffer:Buffer.from('{"version":7}')});
     await page.getByText(/Importação recusada/).waitFor();
     await page.locator('#studio-import').setInputFiles({name:'estilos.json',mimeType:'application/json',buffer:valid});
@@ -230,8 +271,31 @@ async function run(){
     assert.equal(await page.locator('#chart-studio').evaluate(el=>el.scrollWidth-el.clientWidth),0);
     assert.equal(await page.evaluate(()=>echarts.getInstanceByDom(document.getElementById('studio-chart-a')).getOption().animation),false);
     await click('close');
+    await page.locator('#playground').click();
+    await page.locator('#design-preset').selectOption('graphiteReference');
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('rv.analytics.03.charts')).preset==='graphiteReference');
+    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rv.analytics.01.identity')).name),'graphite');
+    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rv.analytics.01.design')).density),18);
+    assert.equal((await setting()).preset,'graphiteReference');
+    assert.equal(await page.locator('#composition').evaluate(el=>el.parentElement.classList.contains('floating-donut')),true);
+    await shot('22-preset-referencia-homologada',undefined,true);
+    await page.locator('#design').evaluate(el=>el.close());
+
+    const statusBefore=await option('report-status'), mapBefore=await option('geo-chart');
+    await open();
+    await click('family:vertical');
+    await page.locator('#studio-palette').selectOption('deepChromatic');
+    await click('apply-global-palette');
+    const globalSettings=await setting();
+    assert.equal(globalSettings.charts.vertical['report-volume'].palette,'deepChromatic');
+    assert.equal(globalSettings.charts.spark['spark-km'].palette,'deepChromatic');
+    assert.notEqual(globalSettings.charts.radial['report-status']?.palette,'deepChromatic');
+    assert.equal(globalSettings.charts.chrome?.territory,undefined);
+    assert.deepEqual((await option('report-status')).series[0].data.map(d=>d.itemStyle.color),statusBefore.series[0].data.map(d=>d.itemStyle.color));
+    assert.deepEqual((await option('geo-chart')).visualMap,mapBefore.visualMap);
+    await click('close');
     assert.deepEqual(errors,[]);
-    console.log('Chart Studio Playwright OK: estilos, A/B, preview, escopos, presets, JSON, persistência, cross-filtering e isolamento da aparência.');
+    console.log('Chart Studio Playwright OK: Deep Chromatic A/B, aplicação global, preset de referência, JSON consolidado, status semânticos, mapa, persistência e cross-filtering.');
   }finally{await browser.close()}
 }
 run().catch(e=>{console.error(e);process.exitCode=1});
