@@ -1,7 +1,7 @@
-import {chart,dispose,trend,grouped,spark,summaryDonut,colors} from './charts.mjs';
-import {ringFinish,families,targets,ranges,sliders,presets,newSettings,readSettings,resolveStyle,validateSettings,checkedStyle,paletteFor} from './chart-styles.mjs';
+import {chart,dispose,trend,grouped,spark,summaryDonut,colors} from './charts.mjs?v=05';
+import {ringFinish,families,targets,ranges,sliders,presets,newSettings,readSettings,resolveStyle,validateSettings,checkedStyle,paletteFor} from './chart-styles.mjs?v=05';
 import {END,days,iso,filtered,groups,alignedTrend,comparison,value,format,number,statuses} from './data.mjs';
-import {identityDefault,referencePageAppearance} from './identity.mjs';
+import {identityDefault,referencePageAppearance} from './identity.mjs?v=05';
 
 const storageKey='rv.analytics.03.charts';
 const collectionKey='rv.analytics.03.saved';

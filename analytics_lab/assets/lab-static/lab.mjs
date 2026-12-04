@@ -1,8 +1,8 @@
 import {START,END,days,iso,generate,dimensions,metrics,format,number,filtered,comparison,value,groups,alignedTrend,periodOf,categories,statuses,reportTypes,rangeLabels,setReportTotals} from './data.mjs';
-import {chart,dispose,spark,trend,grouped,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs';
-import {alpha,statusPalette} from './chart-styles.mjs';
-import {createStudio} from './chart-studio.mjs';
-import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance} from './identity.mjs';
+import {chart,dispose,spark,trend,grouped,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs?v=05';
+import {alpha,statusPalette} from './chart-styles.mjs?v=05';
+import {createStudio} from './chart-studio.mjs?v=05';
+import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance} from './identity.mjs?v=05';
 
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
