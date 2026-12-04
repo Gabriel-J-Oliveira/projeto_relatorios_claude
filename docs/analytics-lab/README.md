@@ -11,6 +11,8 @@ decisões sobre período, filtros de relatório e reconciliação financeira.
 Para os estilos aplicáveis, o significado das referências e o procedimento de
 validação desta rodada, consulte [Chart Studio 03](chart-studio-03.md).
 
+A identidade atual está em [Graphite & Petroleum](graphite-petroleum-04.md).
+
 ## Executar localmente
 
 ```powershell

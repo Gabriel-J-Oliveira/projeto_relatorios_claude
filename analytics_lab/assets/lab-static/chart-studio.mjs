@@ -9,7 +9,8 @@ const escape=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 const opts=(values,current)=>Object.entries(values).map(([id,name])=>'<option value="'+escape(id)+'"'+(id===current?' selected':'')+'>'+escape(name)+'</option>').join('');
 const labels={gradient:'Intensidade do gradiente',fill:'Opacidade do preenchimento',width:'Largura',gap:'Espaçamento',
   radius:'Arredondamento',line:'Espessura da linha',curve:'Curvatura',marker:'Tamanho dos pontos',gridOpacity:'Opacidade da grade',
-  thickness:'Espessura do anel',separation:'Separação dos segmentos',diameter:'Diâmetro do anel',track:'Intensidade do trilho'};
+  thickness:'Espessura do anel',separation:'Separação dos segmentos',diameter:'Diâmetro do anel',track:'Intensidade do trilho',
+  texture:'Intensidade da textura',angle:'Inclinação da textura',spacing:'Espaçamento da textura',opacity:'Opacidade',glow:'Iluminação no destaque'};
 const symbols={vertical:'chart-column',trend:'chart-spline',radial:'chart-pie',horizontal:'chart-bar',spark:'activity',chrome:'message-square',preset:'swatch-book'};
 const safeRead=k=>{try{return localStorage.getItem(k)}catch{return null}};
 const safeWrite=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
@@ -29,18 +30,20 @@ function fixtures(rows,short){
   ]};
 }
 
-function multiRing(id,records,style,mini,theme,select){
-  const surface=theme==='dark'?'#1e2531':'#fff';
-  const chartColors=chartPalettes[style.palette]||colors();
+function multiRing(id,records,style,mini,select){
+  const node=document.getElementById(id), css=getComputedStyle(node);
+  const token=key=>css.getPropertyValue('--'+key).trim();
+  const surface=token('surface');
+  const chartColors=chartPalettes[style.palette]||colors(node);
   const series=records.map((r,i)=>{
     const ratio=r.denominator?r.numerator/r.denominator:0;
     const color=i===0&&style.color?style.color:chartColors[i];
     const diameter=style.diameter-i*(22+style.separation), ring=ringFinish({...style,diameter,thickness:Math.min(17,style.thickness/2)},color,surface);
     return {type:'pie',id:r.name,radius:ring.radius,center:['50%','50%'],silent:mini,label:{show:false},itemStyle:ring.itemStyle,
-      data:[{name:r.name,value:ratio*100,itemStyle:{color}},{name:'Saldo da referência',value:(1-ratio)*100,tooltip:{show:false},itemStyle:{color:theme==='dark'?'#343e4f':'#edf1f7'}}]};
+      data:[{name:r.name,value:ratio*100,itemStyle:{color}},{name:'Saldo da referência',value:(1-ratio)*100,tooltip:{show:false},itemStyle:{color:token('line')}}]};
   });
   return chart(id,{tooltip:{show:!mini,renderMode:'richText',confine:true,backgroundColor:surface,
-    textStyle:{color:theme==='dark'?'#eef2f8':'#171f2e'},formatter:p=>{
+    textStyle:{color:token('text')},formatter:p=>{
       const r=records[p.seriesIndex];return r.name+'\n'+format(r.metric,r.numerator)+' de '+format(r.metric,r.denominator)+'\n'+r.description;
     }},series},{click:p=>{const r=records[p.seriesIndex];select?.(r.name,format(r.metric,r.numerator)+' de '+format(r.metric,r.denominator))}});
 }
@@ -60,10 +63,10 @@ function sampleChart(id,family,style,model,ui,{mini=false,onPick}={}){
       {style,mini,reference:ui.comparison?reference:null,max:Math.max(1,...rank.map(x=>x.value),...(ui.comparison?[...reference.values()].map(x=>x||0):[]))*1.08});
   }
   if(family==='radial'){
-    if(style.style==='multi')return multiRing(id,model.rings,style,mini,ui.theme,onPick);
-    const palette=chartPalettes[style.palette]||colors();
+    if(style.style==='multi')return multiRing(id,model.rings,style,mini,onPick);
+    const palette=chartPalettes[style.palette]||colors(document.getElementById(id));
     return summaryDonut(id,composition.map((g,i)=>({...g,color:i===0&&style.color?style.color:palette[i%palette.length]})),'total',
-      p=>choose(p.name,'total',p),{style,mini});
+      p=>choose(p.name,'total',p),{style,mini,center:!mini});
   }
   if(family==='spark'){
     const data=line.now;
@@ -77,7 +80,7 @@ function sampleChart(id,family,style,model,ui,{mini=false,onPick}={}){
     onPick:p=>choose(p.name,'total',p)});
 }
 
-export function createStudio({dialog,rows,icons,onApply}){
+export function createStudio({dialog,rows,icons,identity,applyIdentity,onApply}){
   let settings=readSettings(safeRead(storageKey)), model, frame;
   const ui={family:'vertical',draft:null,chart:'report-volume',right:'gradient',theme:'light',
     compare:false,comparison:true,short:false,card:true,preset:settings.preset==='recommended'?'finance':settings.preset};
@@ -97,9 +100,12 @@ export function createStudio({dialog,rows,icons,onApply}){
     byId('studio-feedback').textContent=text;
     byId('studio-feedback').classList.toggle('studio-error',error);
   };
-  function commit(next,message){
-    settings=validateSettings(next);
+  function commit(next,message,{restoreIdentity=false}={}){
+    const clean=validateSettings(next), design=clean.identity;
+    delete clean.identity;
+    settings=clean;
     const persisted=safeWrite(storageKey,settings);
+    if(restoreIdentity&&design)applyIdentity(design);
     onApply();
     status(message+(persisted?'':' O navegador bloqueou a gravação local.'));
   }
@@ -108,7 +114,7 @@ export function createStudio({dialog,rows,icons,onApply}){
     const target=Object.keys(targets[ui.family]||{})[0];
     ui.chart=target;
     if(ui.family==='preset')return;
-    ui.draft=resolveStyle(settings,ui.family,target);
+    ui.draft=resolveStyle(settings,ui.family,target,identity().name);
     const styles=Object.keys(families[ui.family].styles);
     ui.right=styles.find(k=>k!==ui.draft.style&&k!=='classic')||styles[0];
   }
@@ -130,7 +136,7 @@ export function createStudio({dialog,rows,icons,onApply}){
       }});
       const key=byId('studio-ring-key-'+side);
       if(family==='radial'&&style.style==='multi'){
-        const palette=chartPalettes[style.palette]||colors();
+        const palette=chartPalettes[style.palette]||colors(panel);
         key.innerHTML=model.rings.map((r,i)=>'<div><i style="background:'+(i===0&&style.color?style.color:palette[i])+'"></i><b>'+r.name+'</b><span>'+
           (r.denominator?number.format(100*r.numerator/r.denominator):'—')+'% · '+r.description+'</span></div>').join('');
       }else key.replaceChildren();
@@ -141,16 +147,21 @@ export function createStudio({dialog,rows,icons,onApply}){
   }
   function updateControls(){
     const style=ui.draft?.style;
+    const striped=style==='striped-segment',segmented=striped||style==='segments';
     for(const el of dialog.querySelectorAll('[data-control]')){
       const key=el.dataset.control;
       el.hidden=(key==='gradient'&&(
         ui.family==='vertical'&&style!=='gradient'||
-        ui.family==='horizontal'&&!['ranking','bullet'].includes(style)||
-        ui.family==='radial'&&style!=='soft'||
+        ui.family==='horizontal'&&!['ranking','bullet','striped-segment'].includes(style)||
+        ui.family==='radial'&&!['soft','floating','striped-segment'].includes(style)||
         ['trend','spark'].includes(ui.family)&&style==='dual'))||
-        (key==='track'&&!['ghost','capsule','ranking','bullet','progress'].includes(style))||
+        (key==='track'&&!['ghost','capsule','ranking','bullet','progress','striped-segment'].includes(style))||
         (key==='fill'&&style==='dual')||
-        (ui.family==='radial'&&style==='segments'&&['thickness','diameter'].includes(key));
+        (ui.family==='radial'&&segmented&&['thickness','diameter'].includes(key))||
+        (ui.family==='radial'&&key==='width'&&!striped)||
+        (['texture','angle','spacing'].includes(key)&&!striped)||
+        (key==='opacity'&&!(striped||style==='glass'||style==='floating'))||
+        (ui.family==='horizontal'&&key==='separation'&&!striped);
     }
   }
   function rebuild(){
@@ -251,7 +262,7 @@ export function createStudio({dialog,rows,icons,onApply}){
         if(cmd==='reset-family'){delete next.families[family];delete next.charts[family]}
         else if(next.charts[family])delete next.charts[family][ui.chart];
         commit(next,'Configuração restaurada.');
-        ui.draft=resolveStyle(settings,family,ui.chart);rebuild();status('Configuração restaurada.');return;
+        ui.draft=resolveStyle(settings,family,ui.chart,identity().name);rebuild();status('Configuração restaurada.');return;
       }
       case 'apply-preset':
       case 'reset-preset':
@@ -260,7 +271,7 @@ export function createStudio({dialog,rows,icons,onApply}){
         return commit(newSettings(chosen),'Preset aplicado: '+(presets[chosen]?.label||'Recomendado')+'.');
       }
       case 'export':{
-        const a=document.createElement('a'), url=URL.createObjectURL(new Blob([JSON.stringify(settings,null,2)],{type:'application/json'}));
+        const a=document.createElement('a'), url=URL.createObjectURL(new Blob([JSON.stringify({...settings,identity:identity()},null,2)],{type:'application/json'}));
         a.href=url;a.download='analytics-lab-chart-style.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),800);
         return status('Configuração exportada.');
       }
@@ -269,14 +280,14 @@ export function createStudio({dialog,rows,icons,onApply}){
       case 'save':{
         const input=byId('studio-save-name'), name=input.value.trim();
         if(!name){input.focus();return status('Informe um nome.',true)}
-        const saved=[...readLibrary().filter(r=>r.name!==name),{name,settings}].slice(-12);
+        const saved=[...readLibrary().filter(r=>r.name!==name),{name,settings:{...settings,identity:identity()}}].slice(-12);
         if(!safeWrite(collectionKey,saved))return status('Não foi possível gravar neste navegador.',true);
         showLibrary();showLibrary();return status('Configuração salva: '+name+'.');
       }
       case 'load':{
         const selected=byId('studio-saved').value;
         if(selected==='')return status('Selecione uma configuração salva.',true);
-        return commit(readLibrary()[+selected].settings,'Configuração salva aplicada.');
+        return commit(readLibrary()[+selected].settings,'Configuração salva aplicada.',{restoreIdentity:true});
       }
     }
   });
@@ -303,7 +314,7 @@ export function createStudio({dialog,rows,icons,onApply}){
           if(file.size>65536)throw new TypeError('O arquivo deve ter até 64 KB.');
           const next=validateSettings(JSON.parse(await file.text()));
           if(!dialog.open)return;
-          commit(next,'Configuração importada e aplicada.');
+          commit(next,'Configuração importada e aplicada.',{restoreIdentity:true});
         }catch(error){if(dialog.open)status('Importação recusada: '+error.message,true)}
         t.value='';return;
       }

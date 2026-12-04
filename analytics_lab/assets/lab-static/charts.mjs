@@ -1,5 +1,6 @@
 import {format, metrics, value, compact} from './data.mjs';
 import {alpha,barFinish,lineFinish,ringFinish,chartPalettes,newSettings,originalStyle,resolveStyle,targets} from './chart-styles.mjs';
+import {shortPeriodWidth} from './identity.mjs';
 
 const $ = id=>document.getElementById(id);
 const theme = key=>getComputedStyle(document.documentElement).getPropertyValue('--'+key).trim();
@@ -9,21 +10,41 @@ const palettes = {
   warm:['#b85370','#f09257','#399689','#536fdd','#daaa40','#924dc0','#8ba3bc'],
 };
 const pool=new Map();
-const resize=new ResizeObserver(entries=>entries.forEach(e=>pool.get(e.target)?.resize()));
+const compactPeriods=new WeakMap();
+const resize=new ResizeObserver(entries=>entries.forEach(({target})=>{
+  const c=pool.get(target);
+  if(!c)return;
+  c.resize();
+  const count=compactPeriods.get(target);
+  if(count)c.setOption({grid:{width:shortPeriodWidth(count,target.clientWidth)}});
+}));
 export let design={palette:'mixed',duration:740,motion:1,stagger:30};
 export function setChartDesign(p){design=p}
 export const reduce = ()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 export const motion=()=>!reduce()&&Number(design.motion)>0;
-export const colors=()=>palettes[design.palette]||palettes.mixed;
+function mixHex(from,to,weight){
+  return '#'+[1,3,5].map(i=>Math.round(parseInt(from.slice(i,i+2),16)*(1-weight)+parseInt(to.slice(i,i+2),16)*weight).toString(16).padStart(2,'0')).join('');
+}
+export const colors=(node=document.documentElement)=>{
+  const base=palettes[design.palette]||palettes.mixed;
+  if(design.identity!=='graphite'||design.palette!=='mixed')return base;
+  const css=getComputedStyle(node);
+  const tokens=base.map((fallback,i)=>css.getPropertyValue('--data-'+(i+1)).trim()||fallback);
+  const petroleum=css.getPropertyValue('--petroleum-line').trim();
+  if(/^#[0-9a-f]{6}$/i.test(petroleum))tokens[0]=mixHex(petroleum,tokens[0],design.cobalt);
+  return tokens;
+};
 let styling=newSettings(), overview=false;
 export function setOverviewStyle(settings,active){styling=settings;overview=active}
-export function chartStyle(id,family){return overview&&Object.hasOwn(targets[family],id)?resolveStyle(styling,family,id):originalStyle(family)}
+export function chartStyle(id,family){return overview&&Object.hasOwn(targets[family],id)?resolveStyle(styling,family,id,design.identity):originalStyle(family)}
 export function visual(id,family,options={}){
   const node=$(id), style=options.style||chartStyle(id,family);
   const get=key=>node?getComputedStyle(node).getPropertyValue('--'+key).trim()||theme(key):theme(key);
-  const palette=chartPalettes[style.palette]||colors();
-  return {style,palette,color:style.color||palette[0],compare:palette[1],surface:get('surface'),text:get('text'),muted:get('muted'),
-    line:get('line'),chrome:options.chrome||chartStyle(id,'chrome')};
+  const palette=chartPalettes[style.palette]||colors(node||document.documentElement);
+  const petroleum=design.identity==='graphite'&&style.palette==='theme'&&family==='trend'?get('petroleum-line'):'';
+  const tuned=design.identity==='graphite'?{...style,glow:style.glow*design.glow/.29}:style;
+  return {style:tuned,palette,color:style.color||petroleum||palette[0],compare:palette[1],surface:get('surface'),text:get('text'),muted:get('muted'),
+    line:get('line'),tooltip:get('tooltip'),chrome:options.chrome||chartStyle(id,'chrome')};
 }
 export function dispose(root){
   for(const [node,chart] of pool)if(root.contains(node)){resize.unobserve(node);chart.dispose();pool.delete(node);}
@@ -42,7 +63,7 @@ export function chart(id,options,events={}){
     pool.set(el,c);resize.observe(el);
   }
   const base={
-    color:colors(),textStyle:{color:theme('muted'),fontFamily:'Segoe UI, sans-serif'},
+    color:colors(el),textStyle:{color:theme('muted'),fontFamily:getComputedStyle(el).fontFamily},
     animation:motion(),animationDuration:+design.duration,animationDurationUpdate:Math.round(design.duration*.52),
     animationEasing:'cubicOut',aria:{enabled:true},
   };
@@ -53,10 +74,12 @@ export function chart(id,options,events={}){
   return c;
 }
 
-const axis = v => ({axisLine:{lineStyle:{color:v?.line||theme('line')}},axisTick:{show:false},axisLabel:{color:v?.muted||theme('muted'),margin:10},
+const axis = v => ({axisLine:{lineStyle:{color:v?.line||theme('line')}},axisTick:{show:false},axisLabel:{color:v?.muted||theme('muted'),margin:10,hideOverlap:true},
   splitLine:{show:v?.chrome.grid!=='none',lineStyle:{color:alpha(v?.line||theme('line'),v?.chrome.gridOpacity??1),type:v?.chrome.grid==='solid'?'solid':'dashed'}}});
-const tooltip = v => ({renderMode:'richText',backgroundColor:v?.surface||theme('surface'),borderColor:v?.line||theme('line'),
-  padding:v?.chrome.style==='editorial'?[6,9]:[9,12],borderRadius:v?.chrome.style==='soft'?7:4,
+const tooltip = v => ({renderMode:'richText',backgroundColor:v?.chrome.style==='glass'?alpha(v.tooltip||v.surface,.90+(v.chrome.opacity-.45)/.55*.10):
+  v?.surface||theme('surface'),borderColor:v?.line||theme('line'),
+  padding:v?.chrome.style==='editorial'?[6,9]:[9,12],borderRadius:v?.chrome.style==='glass'?10:v?.chrome.style==='soft'?7:4,
+  ...(v?.chrome.style==='glass'?{shadowBlur:14,shadowColor:'#00000032',shadowOffsetY:4}:{}),
   textStyle:{color:v?.text||theme('text'),fontSize:12},confine:true});
 const legendFinish=(v)=>({textStyle:{color:v.muted,fontSize:v.chrome.style==='editorial'?10:11},icon:v.chrome.style==='soft'?'roundRect':undefined,
   itemWidth:v.chrome.style==='editorial'?10:14,itemHeight:7});
@@ -64,6 +87,13 @@ const tipValue = (key,v) => v == null ? '—' : format(key,v);
 const dateLabel = date => date?.split('-').reverse().join('/') || '';
 const axisValue = (key,v)=>({type:'value',...axis(v),axisLabel:{...axis(v).axisLabel,formatter:n=>format(key,n,true)}});
 const grid={left:9,top:23,bottom:15,right:12,containLabel:true};
+function volumeGrid(id,count){
+  const node=$(id);
+  if(id!=='report-volume'||!node)return {};
+  if(count>0&&count<=5)compactPeriods.set(node,count);
+  else compactPeriods.delete(node);
+  return {width:shortPeriodWidth(count,node.clientWidth)};
+}
 const delay = i => Math.min(i,14)*design.stagger;
 const data = (g,label) => g.map((p,i)=>({name:label(p.name),value:p.value,group:i}));
 const nonAdditive=new Set(['average','median','reports','tripAvg','reportAvg','kmAvg','trips','visits','clients','techs','perKm']);
@@ -123,7 +153,7 @@ export function trend(id,series,key,{kind='area',labelPrevious=true,onPick,onRan
     }},
     legend:!mini&&(before.length||shown!==now)&&labelPrevious?{top:0,left:8,...legendFinish(v),
       data:['Período atual',...(before.length?['Comparação']:[]),...(shown!==now?['Fora do recorte']:[])]}:undefined,
-    grid:mini?{top:4,bottom:3,left:3,right:3}:{...grid, top:before.length||shown!==now?37:22,bottom:zoom?42:15},
+    grid:mini?{top:4,bottom:3,left:3,right:3}:{...grid,...volumeGrid(id,isBar?titles.length:0),top:before.length||shown!==now?37:22,bottom:zoom?42:15},
     xAxis:{type:'category',...axis(v),show:!mini,data:titles,boundaryGap:isBar},
     yAxis:{...axisValue(key,v),show:!mini,max},
     dataZoom:zoom?[{type:'slider',height:17,bottom:5,brushSelect:false,showDetail:false}]:undefined,
@@ -171,7 +201,7 @@ export function grouped(id,g,key,kind,label,onPick,options={}){
   }
   const rank=kind==='ranking';
   const v=visual(id,rank?'horizontal':'vertical',options), names=g.map(x=>label(x.name)), max=options.max;
-  const reference=rank&&v.style.style==='bullet'?options.reference:null;
+  const reference=rank&&['bullet','striped-segment'].includes(v.style.style)?options.reference:null;
   const anchors=reference?g.flatMap((g,i)=>reference.get(g.name)==null?[]:[{value:[reference.get(g.name),i],group:i}]):[];
   const scaleMax=anchors.length?Math.max(max||0,...anchors.map(x=>x.value[0]),...g.map(x=>x.value||0)):max;
   const xValue=axisValue(key,v), mini=options.mini;
@@ -191,7 +221,7 @@ export function grouped(id,g,key,kind,label,onPick,options={}){
       return label(group.name)+'\n'+tipValue(key,group.value)+(ref==null?'':'\nPeríodo comparado: '+tipValue(key,ref));
     }},
     legend:!mini&&anchors.length?{top:0,left:8,data:['Período comparado'],...legendFinish(v)}:undefined,
-    xAxis:rank?{...xValue,show:!mini,max:scaleMax,axisLabel:{...xValue.axisLabel,showMaxLabel:false}}:
+    xAxis:rank?{...xValue,show:!mini,max:scaleMax,splitNumber:3,axisLabel:{...xValue.axisLabel,showMaxLabel:false}}:
       {type:'category',...axis(v),show:!mini,data:names},
     yAxis:rank?{type:'category',inverse:true,...axis(v),show:!mini,axisLabel:{...axis(v).axisLabel,width:128,overflow:'truncate'},data:names}:
       {...axisValue(key,v),show:!mini,max},
@@ -200,7 +230,7 @@ export function grouped(id,g,key,kind,label,onPick,options={}){
 }
 
 export function spark(id,points,hero,options={}){
-  const v=visual(id,'spark',options), color=hero&&!v.style.color?'#68dfbd':v.color;
+  const v=visual(id,'spark',options), color=hero&&!v.style.color?theme('hero-line'):v.color;
   const preview=Boolean(options.interactive);
   const s=v.style.style==='classic'?{...v.style,line:1.65,curve:.4,fill:.27}:v.style.style==='editorial'?{...v.style,line:1.2,curve:0,fill:.08}:v.style;
   return chart(id,{aria:{enabled:preview},tooltip:preview?{...tooltip(v),trigger:'axis',formatter:p=>dateLabel(points[p[0].dataIndex]?.name)+'\n'+format(options.metric||'total',p[0].value)}:undefined,
@@ -213,20 +243,30 @@ export function spark(id,points,hero,options={}){
 export function summaryDonut(id,groups,key,onPick,options={}){
   const total=groups.reduce((sum,g)=>sum+g.value,0);
   if(!total)return chart(id,null);
-  const v=visual(id,'radial',options), ring=ringFinish(v.style,v.color,v.surface), segmented=v.style.style==='segments';
+  const v=visual(id,'radial',options), ring=ringFinish(v.style,v.color,v.surface);
+  const textured=v.style.style==='striped-segment',segmented=textured||v.style.style==='segments',floating=v.style.style==='floating'&&!options.mini;
   const pick=p=>onPick?.(groups[segmented?p.seriesIndex:p.dataIndex]);
   const diagram=segmented?{
     grid:{top:'28%',bottom:'28%',left:0,right:0},
     xAxis:{type:'value',max:total,show:false},yAxis:{type:'category',show:false,data:['Total']},
-    series:groups.map((g,i)=>({id:g.name,type:'bar',stack:'categories',data:[g.value],barWidth:'85%',
-      itemStyle:{color:g.color,borderColor:v.surface,borderWidth:Math.min(2,v.style.separation)/2,
-        borderRadius:i===0?[v.style.radius,0,0,v.style.radius]:i===groups.length-1?[0,v.style.radius,v.style.radius,0]:0}}))
+    series:groups.map((g,i)=>{
+      const finish=textured?barFinish(v.style,g.color,v.surface,{horizontal:true,background:false}):null;
+      return {id:g.name,type:'bar',stack:'categories',data:[g.value],barWidth:textured?v.style.width:'85%',emphasis:finish?.emphasis,
+        itemStyle:{color:g.color,borderColor:v.surface,borderWidth:Math.min(2,v.style.separation)/2,
+          borderRadius:i===0?[v.style.radius,0,0,v.style.radius]:i===groups.length-1?[0,v.style.radius,v.style.radius,0]:0,
+          ...finish?.itemStyle}};
+    })
   }:{
-    series:[{id:'composition',type:'pie',...ring,center:['50%','50%'],label:{show:false},
+    series:[{id:'composition',type:'pie',...ring,center:['50%','50%'],label:{show:false},labelLayout:{hideOverlap:true},
       selectedMode:'single',selectedOffset:2,data:groups.map(g=>({name:g.name,value:g.value,selected:g.selected===true,
+        label:floating?{show:g.value/total>=.064,position:'inside',formatter:(g.value/total*100).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%',
+          color:v.text,backgroundColor:v.tooltip||v.surface,fontSize:10,fontWeight:700,borderRadius:8,padding:[3,4],
+          shadowBlur:4,shadowColor:'#00000030'}:undefined,
         itemStyle:{color:ringFinish(v.style,g.color,v.surface).color,borderColor:g.selected?v.text:v.surface}}))}]
   };
-  return chart(id,{...diagram,tooltip:{...tooltip(v),show:!options.mini,formatter:p=>{
+  return chart(id,{...diagram,...(options.center&&floating?{graphic:[{type:'text',silent:true,left:'center',top:'middle',
+    style:{text:format(key,total,true),font:'bold 14px sans-serif',fill:v.text}}]}:{}),
+    tooltip:{...tooltip(v),show:!options.mini,formatter:p=>{
     const g=groups[segmented?p.seriesIndex:p.dataIndex];
     return g.name+'\n'+format(key,g.value)+' · '+(g.value/total*100).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%'+
       (key==='reports'?' dos relatórios':' do total\n'+g.rows.length+' despesas');
@@ -240,7 +280,7 @@ export function segmentedVolume(id,series,segments,lookup,onPick,options={}){
     ...(type==='bar'?barFinish(v.style,color,v.surface,{stacked:Boolean(stack),background:idx===0}):{lineStyle:{type:'dashed',width:2}}),
     animationDelay:delay,symbol:'none'});
   chart(id,{
-    grid:{...grid,top:38,bottom:35},legend:{type:'scroll',top:0,...legendFinish(v),
+    grid:{...grid,...volumeGrid(id,series.now.length),top:38,bottom:35},legend:{type:'scroll',top:0,...legendFinish(v),
       data:[...segments,...(series.before.length?['Comparação · total']:[])]},
     tooltip:{...tooltip(v),trigger:'axis',formatter:ps=>ps[0].axisValue+'\n'+ps.map(p=>p.seriesName+': '+format('reports',p.value)).join('\n')},
     xAxis:{type:'category',...axis(v),data:series.now.map(g=>dateLabel(g.name))},yAxis:{...axisValue('reports',v),minInterval:1},

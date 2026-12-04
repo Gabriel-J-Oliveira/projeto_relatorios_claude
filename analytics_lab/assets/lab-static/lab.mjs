@@ -2,6 +2,7 @@ import {START,END,days,iso,generate,dimensions,metrics,format,number,filtered,co
 import {chart,dispose,spark,trend,grouped,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs';
 import {alpha,statusPalette} from './chart-styles.mjs';
 import {createStudio} from './chart-studio.mjs';
+import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity} from './identity.mjs';
 
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -29,6 +30,7 @@ const presets={
   'Lightdash Inspired':{...defaultPrefs,density:15,radius:7,surface:'tonal',hero:'soft-hero',palette:'warm',duration:680,stagger:20},
 };
 let prefs={...defaultPrefs,...local.get('design',{})};
+let identity=readIdentity(local.get('identity',identityDefault));
 const state={
   page:'overview',start:iso(days(END)-89),end:END,compare:'prev',filters:{},ranges:{},cross:{},range:null,
   extra:new Set(),metric:'total',grain:'week',chartStyle:'area',spot:null,spotDimension:'date',sim:'',expanded:new Set(),
@@ -44,7 +46,11 @@ const kpiKeys=['total','average','reports','km'], kpiIcons=['wallet','receipt-te
 let geo=[], rows=[], labels={}, current=[], previous=[], previousDates=null, cityByState={}, datasetFilters={};
 let filterWidgets=new Map(), calculation=0, mapJob=0, schedule, dates={}, scope={};
 let filterArrival;
-const studio=createStudio({dialog:$('chart-studio'),rows:()=>rows,icons,onApply:()=>{
+const studio=createStudio({dialog:$('chart-studio'),rows:()=>rows,icons,identity:()=>({...identity,theme:prefs.theme}),applyIdentity:({theme,...config})=>{
+  identity=config;
+  if(theme)prefs.theme=theme;
+  applyPrefs();
+},onApply:()=>{
   setOverviewStyle(studio.settings(),state.page==='overview');
   if(state.page==='overview'&&$('content').dataset.page==='overview'){
     renderKpis();renderOverview();refreshMap();icons();
@@ -56,16 +62,25 @@ const niceDate=d=>d.split('-').reverse().join('/');
 const rangeText=(a,b)=>niceDate(a)+' até '+niceDate(b);
 const animate=(target,vars)=>motion()&&window.gsap?.fromTo(target,{opacity:0,y:8*prefs.motion},{opacity:1,y:0,duration:.25,ease:'power2.out',...vars,clearProps:'opacity,transform'});
 function applyPrefs(){
-  document.documentElement.dataset.theme=prefs.theme;
-  document.documentElement.dataset.bsTheme=prefs.theme;
-  const style=document.documentElement.style;
+  const root=document.documentElement;
+  root.dataset.theme=prefs.theme;
+  root.dataset.bsTheme=prefs.theme;
+  root.dataset.identity=identity.name;
+  root.dataset.font=identity.font;
+  root.dataset.integrated=String(identity.integrated);
+  const style=root.style;
   style.setProperty('--space',prefs.density+'px');
-  style.setProperty('--radius',prefs.radius+'px');
-  style.setProperty('--shadow',prefs.shadow===0?'none':prefs.shadow===2?'0 6px 19px #15233b1a':'0 2px 4px #192b4210');
+  style.setProperty('--radius',(identity.name==='graphite'?identity.radius:prefs.radius)+'px');
+  if(identity.name==='graphite')style.removeProperty('--shadow');
+  else style.setProperty('--shadow',prefs.shadow===0?'none':prefs.shadow===2?'0 6px 19px #15233b1a':'0 2px 4px #192b4210');
+  for(const [key,prop] of Object.entries({gradient:'ambient',glow:'glow',shadow:'depth',border:'edge-strength',glass:'glass',cobalt:'cobalt'})){
+    style.setProperty('--'+prop,identity[key]);
+  }
   statusPalette[prefs.theme==='dark'?'dark':'light'].forEach((color,i)=>style.setProperty('--report-color-'+i,color));
-  document.documentElement.classList.toggle('tonal',prefs.surface==='tonal');
+  root.classList.toggle('tonal',identity.name==='original'&&prefs.surface==='tonal');
   $('theme').innerHTML=icon(prefs.theme==='dark'?'sun':'moon');
-  local.set('design',prefs);setChartDesign(prefs);icons();
+  local.set('design',prefs);local.set('identity',identity);
+  setChartDesign({...prefs,identity:identity.name,glow:identity.glow,cobalt:identity.cobalt});icons();
 }
 applyPrefs();
 function panel(id,title,subtitle,body,tools='',classes=''){
@@ -251,8 +266,10 @@ function metricCount(el,key,val){
   },onComplete(){el.textContent=format(key,val)}});
 }
 function renderKpis(replay=false){
+  $('kpis').classList.toggle('is-overview',state.page==='overview');
   if(!$('kpi-total')){
-    $('kpis').innerHTML=kpiKeys.map((k,i)=>'<button id="kpi-'+k+'" class="kpi" data-action="spot:'+k+'" aria-controls="spotlight" aria-pressed="false" title="'+esc(metrics[k].description)+'"><span class="kpi-top"><span>'+icon(kpiIcons[i])+'<span id="kpi-title-'+k+'"></span></span>'+icon('arrow-up-right')+'</span><strong class="kpi-val" id="value-'+k+'"></strong><small class="kpi-detail" id="detail-'+k+'"></small><small class="kpi-note" id="note-'+k+'"></small><div class="spark" id="spark-'+k+'" aria-hidden="true"></div></button>').join('');
+    const tiles=kpiKeys.map((k,i)=>'<button id="kpi-'+k+'" class="kpi" data-action="spot:'+k+'" aria-controls="spotlight" aria-pressed="false" title="'+esc(metrics[k].description)+'"><span class="kpi-top"><span>'+icon(kpiIcons[i])+'<span id="kpi-title-'+k+'"></span></span>'+icon('arrow-up-right')+'</span><strong class="kpi-val" id="value-'+k+'"></strong><small class="kpi-detail" id="detail-'+k+'"></small><small class="kpi-note" id="note-'+k+'"></small><div class="spark" id="spark-'+k+'" aria-hidden="true"></div></button>');
+    $('kpis').innerHTML=tiles[0]+'<div class="kpi-group">'+tiles.slice(1).join('')+'</div>';
     animate('.kpi',{stagger:prefs.stagger/1000});
   }
   kpiKeys.forEach((key,i)=>{
@@ -275,7 +292,7 @@ function renderKpis(replay=false){
     note.textContent=delta!==null?(delta>=0?'+':'−')+number.format(Math.abs(delta*100))+'% vs. comparação':previousDates?'Sem referência comparável':'Período selecionado';
     note.classList.toggle('flat',delta===null);
     if(replay)$('value-'+key).dataset.value=0;
-    metricCount($('value-'+key),key,val);spark('spark-'+key,groups(current,'date',key,'week'),i===0&&prefs.hero!=='soft-hero');
+    metricCount($('value-'+key),key,val);spark('spark-'+key,groups(current,'date',key,'week'),i===0&&(identity.name==='graphite'||prefs.hero!=='soft-hero'));
   });
 }
 const kpiTarget={total:'evolution-panel',average:'category-avg-panel',reports:'report-volume-panel',km:'km-trend-panel'};
@@ -671,7 +688,8 @@ function renderOverview(){
       selected:state.cross[dimension]?.value===name}));
     const total=value(current,metric);
     const centerValue=format(metric,total,metric==='total');
-    $(id).parentElement.classList.toggle('segmented-donut',v.style.style==='segments');
+    $(id).parentElement.classList.toggle('segmented-donut',['segments','striped-segment'].includes(v.style.style));
+    $(id).parentElement.classList.toggle('floating-donut',v.style.style==='floating');
     $(id+'-center').innerHTML=total?'<strong>'+esc(metric==='total'?centerValue.replace(/^R\$\s*/, ''):centerValue)+'</strong><small>'+(metric==='reports'?'relatórios':'R$ · solicitado')+'</small>':'';
     $(id+'-legend').innerHTML=g.map((p,i)=>'<button class="legend-entry" data-action="'+id+'-pick" data-index="'+i+'" aria-pressed="'+(state.cross[dimension]?.value===p.name)+'"'+(!p.rows.length?' disabled':'')+'><i style="background:'+p.color+'"></i><span>'+esc(p.name)+'</span><b>'+format(metric,p.value,metric==='total')+'</b><small>'+number.format(total?100*p.value/total:0)+'%</small></button>').join('');
     const pick=p=>pickGroup(p,dimension,title);
@@ -826,21 +844,41 @@ function showDesign(){
     density:['Espaçamento',8,27,1],radius:['Arredondamento',0,8,1],duration:['Duração (ms)',200,1200,20],
     motion:['Intensidade',0,2,.25],stagger:['Stagger (ms)',0,80,1],
   };
+  const identityLabels={gradient:'Gradiente',glow:'Iluminação',shadow:'Profundidade',border:'Contraste das bordas',
+    radius:'Arredondamento da identidade',glass:'Transparência',cobalt:'Azul cobalto'};
   $('design').innerHTML='<div class="panel-head"><div><h2>Design Playground</h2><p>Acabamento e movimento</p></div>'+btn('close:design','x','Fechar')+'</div>'+
     '<div class="analysis-bar">'+btn('chart-studio','swatch-book','Chart Studio',true)+'</div>'+
+    '<section class="identity-controls"><h3>Identidade visual</h3><div class="design-grid">'+
+    field('Identidade','identity-name',identityOptions,identity.name)+
+    field('Tema','design-theme',identity.name==='graphite'?{light:'Petroleum Light',dark:'Graphite Dark'}:{light:'Claro',dark:'Escuro'},prefs.theme)+
+    (identity.name==='graphite'?
+      field('Acabamento','identity-finish',{subtle:'Subtle',balanced:'Balanced',expressive:'Expressive'},identity.finish)+
+      field('Fonte','identity-font',fontOptions,identity.font)+
+      '<label class="studio-check"><input type="checkbox" id="identity-integrated" '+(identity.integrated?'checked':'')+'> KPIs integrados</label>'+
+      Object.entries(identityRanges).map(([k,[min,max,step]])=>'<label><span>'+identityLabels[k]+' · <output id="identity-value-'+k+'">'+identity[k]+'</output></span><input id="identity-'+k+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+identity[k]+'"></label>').join(''):'')+
+    '</div></section>'+
     '<div class="design-grid">'+field('Preset','design-preset',{'':'Personalizado',...Object.fromEntries(Object.keys(presets).map(k=>[k,k]))},'')+
-    field('Tema','design-theme',{light:'Claro',dark:'Escuro'},prefs.theme)+field('Superfícies','design-surface',{clean:'Neutras',tonal:'Tonais'},prefs.surface)+
+    (identity.name==='original'?field('Superfícies','design-surface',{clean:'Neutras',tonal:'Tonais'},prefs.surface)+
     field('Sombras','design-shadow',{0:'Nenhuma',1:'Suave',2:'Difusa'},prefs.shadow)+
+    field('KPI principal','design-hero',{gradient:'Gradiente',ink:'Sólido', 'soft-hero':'Tonal'},prefs.hero):'')+
     field('Paleta','design-palette',{mixed:'Equilibrada',blue:'Corporativa',warm:'Territorial'},prefs.palette)+
-    field('KPI principal','design-hero',{gradient:'Gradiente',ink:'Sólido', 'soft-hero':'Tonal'},prefs.hero)+
-    Object.entries(ranges).map(([k,[t,min,max,step]])=>'<label><span>'+t+' · <output id="design-value-'+k+'">'+prefs[k]+'</output></span><input id="design-'+k+'" type="range" value="'+prefs[k]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('')+'</div>'+
+    Object.entries(ranges).filter(([k])=>k!=='radius'||identity.name==='original').map(([k,[t,min,max,step]])=>'<label><span>'+t+' · <output id="design-value-'+k+'">'+prefs[k]+'</output></span><input id="design-'+k+'" type="range" value="'+prefs[k]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('')+'</div>'+
     '<h3 class="mt-3 fs-6">Motion Lab</h3><div class="analysis-bar">'+[
       ['entrance','play','Entrada'],['kpi','activity','KPIs'],['spot','scan','Spotlight'],['map','map-pin','Mapa'],
       ['refresh','rotate-cw','Atualização'],['slow','hourglass','Carregamento lento'],['empty','inbox','Estado vazio'],['default','undo-2','Restaurar padrão'],
     ].map(([k,i,l])=>btn('motion:'+k,i,l,true)).join('')+'</div>';
-  const keys=['theme','surface','shadow','palette','hero'];
+  const keys=['theme','surface','shadow','palette','hero'].filter(k=>$('design-'+k));
   controls(Object.fromEntries(keys.map(k=>['design-'+k,k])),(k,v)=>{prefs[k]=k==='shadow'?Number(v):v;applyPrefs();update()});
-  for(const k of Object.keys(ranges))$('design-'+k).addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs();update()});
+  for(const k of Object.keys(ranges))$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs();update()});
+  for(const k of Object.keys(identityRanges))$('identity-'+k)?.addEventListener('input',e=>{
+    identity[k]=Number(e.target.value);$('identity-value-'+k).value=e.target.value;applyPrefs();update();
+  });
+  const identityChange=(key,value,rebuild=false)=>{
+    identity={...identity,[key]:value,...(key==='finish'?finishes[value]:{})};applyPrefs();update();
+    if(rebuild){showDesign();$('identity-'+key).focus()}
+  };
+  for(const key of ['name','finish','font','integrated'])$('identity-'+key)?.addEventListener('change',e=>
+    identityChange(key,key==='integrated'?e.target.checked:e.target.value,key==='name'||key==='finish'));
   $('design-preset').addEventListener('change',e=>{if(presets[e.target.value]){prefs={...presets[e.target.value],theme:prefs.theme};applyPrefs();update();showDesign()}});
   if(!$('design').open)$('design').showModal();icons();
 }
@@ -953,7 +991,7 @@ document.addEventListener('click',e=>{
     return update();
   }
   if(op==='motion'){
-    if(arg==='default'){prefs={...defaultPrefs};state.sim='';applyPrefs();showDesign();update();return;}
+    if(arg==='default'){prefs={...defaultPrefs};identity={...identityDefault};state.sim='';applyPrefs();showDesign();update();return;}
     $('design').close();
     if(arg==='kpi')renderKpis(true);
     if(arg==='entrance'){state.sim='';update({refresh:true});animate('.kpi',{stagger:prefs.stagger/1000});}
