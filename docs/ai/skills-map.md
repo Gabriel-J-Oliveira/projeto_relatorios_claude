@@ -23,5 +23,5 @@ O ERP mantém `AGENTS.md`, `controlsul-design-system`, `analytics-dashboard` e o
 ## Limites
 
 - Skills de UI não substituem testes, autorização, regras de negócio ou revisão humana.
-- Não publicar nos documentos deste mapa resultados do benchmark de motion X/Y/Z; seu registro não faz parte da integração do Harness na `main`.
+- Resultados do benchmark de motion X/Y/Z não fazem parte desta integração com a `main`.
 - Conteúdo do Analytics Lab continua documentação/tooling do protótipo; a aplicação não é incluída nesta consolidação.

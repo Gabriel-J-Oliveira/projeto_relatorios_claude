@@ -9,7 +9,7 @@ Implement the requested movement with the smallest technique that fits the exist
 
 ## Workflow
 
-1. Find the source of truth for state, trigger, and current transitions. Check for a project `motion-profile.md` and preserve approved behavior.
+1. Find the source of truth for state, trigger, and current transitions. Check for a target-project motion profile, if one exists, and preserve its approved behavior.
 2. Prefer CSS transitions/animations for simple state changes; use Web Animations API when imperative playback/cancellation is useful; use GSAP Timeline/Flip only when GSAP is already present and its coordination or geometry features materially help.
 3. For SVG, verify viewBox, transform origin/box, responsive geometry, and accessible meaning; choose path drawing or geometry interpolation that the current stack can actually support.
 4. Design interruption around the latest user intent: cancel or retarget only the relevant animation, settle into the authoritative state, and clean up listeners/timelines when targets are removed.
@@ -22,5 +22,5 @@ Prefer opacity and transforms where appropriate, but measure before making perfo
 ## References
 
 - Read [implementation-notes.md](references/implementation-notes.md) for API selection, lifecycle, and interruption patterns.
-- When working in this repository, use [the ERP motion profile](../../../docs/ai/motion-profile.md) for observed behavior. It must not dictate NightOwl or other projects.
+- Consult the target project's own motion profile when available. This shared Skill contains no product-specific profile or stack assumptions.
 - For design intent not yet specified, use `motion-design`; for auditing an existing animation, use `motion-review`.

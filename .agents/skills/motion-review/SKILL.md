@@ -19,4 +19,4 @@ Review the rendered behavior and its implementation, not just the declared durat
 ## References
 
 - Read [review-checklist.md](references/review-checklist.md) when performing a full motion audit.
-- For a known product, inspect its own `motion-profile.md`; never treat the ERP profile as a NightOwl standard.
+- For a known product, inspect that product's own motion profile; do not transfer another project's profile by default.

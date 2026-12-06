@@ -10,7 +10,7 @@ Shape the movement before choosing its API. Decide what should attract attention
 ## Workflow
 
 1. Identify the user action, state change, importance, context, and any approved visual reference.
-2. Check for a project `motion-profile.md`. Treat it as project-specific guidance; do not assume another project's profile or stack.
+2. Check whether the target project has a `motion-profile.md` or equivalent. Treat it as project-specific guidance; this toolkit does not provide a default profile or assume the project's stack.
 3. Describe the motion in terms of origin, destination, leading/following elements, overlap, duration range, easing character, and interruption behavior.
 4. Give elements distinct roles: lead with the most meaningful change, group related changes, and leave unrelated content still.
 5. Prefer continuity that helps users preserve orientation. Use shared geometry only when it clarifies that two states belong together.
@@ -23,4 +23,4 @@ Keep timing and easing as hypotheses until tested in context. Honor the user's c
 
 - Read [motion-brief.md](references/motion-brief.md) when translating a vague aesthetic goal into a motion specification.
 - Read [research-sources.md](references/research-sources.md) for curated inspiration provenance and license notes.
-- For this repository's approved timing and implementation, consult [the ERP motion profile](../../../docs/ai/motion-profile.md). It is not a default for other projects.
+- For timing and implementation preferences, consult the target project's own motion profile when one exists. Do not transfer a profile between projects without validation.
