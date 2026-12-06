@@ -1,45 +1,27 @@
-# Mapa de conhecimento para Skills do repositório
+# Skills do repositório ERP
 
-As Skills específicas do projeto ficam em `.agents/skills/<nome>/SKILL.md`,
-estrutura reconhecida pelo Codex. O mapa separa a Skill já criada das áreas
-ainda planejadas; cada pasta mantém suas próprias referências.
+As Skills do projeto ficam em `.agents/skills/<nome>/SKILL.md` e são descobertas localmente pelo Codex. Este mapa indica o escopo e as fontes principais; as instruções completas permanecem nas Skills e referências vinculadas.
 
-| Skill | Estado | Fontes de referência | Escopo sugerido e salvaguardas |
-|---|---|---|---|
-| `controlsul-design-system` | Criada na Fase 03A | `static/css/custom.css`, `static/css/motion.css`, `templates/base.html`, `templates/partials/_navbar.html`, `docs/analytics-lab/`, `analytics_lab/assets/lab-static/` | Aplicar tokens e componentes existentes por produto; manter tokens do Lab como fonte única; validar claro/escuro e não misturar identidades do ERP e do protótipo. |
-| `motion-design` | Criada na Fase 03B | `.agents/skills/motion-design/`, `docs/ai/motion-profile.md` (somente neste ERP) | Especificar intenção, hierarquia, continuidade e coreografia antes da implementação. Acionamento conceitual; sem preferência de framework. |
-| `motion-engineering` | Criada na Fase 03B | `.agents/skills/motion-engineering/`, `static/css/motion.css`, `static/js/motion.js`, `analytics_lab/assets/lab-static/lab.mjs` | Implementar no ciclo de vida e stack existentes; ERP e Analytics Lab têm runtimes diferentes. Não adicionar dependências por padrão. |
-| `motion-review` | Criada na Fase 03B | `.agents/skills/motion-review/`, `tests_js/motion_browser.cjs`, `analytics_lab/test_*_browser.cjs` | Auditar movimento existente com evidências; separar defeitos reproduzíveis de refinamentos subjetivos. |
-| `analytics-dashboard` | Mapeada | `docs/analytics-lab/README.md`, `docs/analytics-lab/analytics-lab-*.md`, `global-theme.md`, `navbar-11.md`, `analytics_lab/test_data.mjs`, `analytics_lab/assets/lab-static/{data,lab,charts,chart-studio}.mjs` | Trabalhar apenas com dados simulados e backend dummy; respeitar semântica de filtros, drill-down e visualizações documentada; nunca conectar o protótipo ao banco do ERP. |
-| `visual-quality` | Mapeada | `analytics_lab/test_*_browser.cjs`, `tests_js/*_browser.cjs`, `docs/analytics-lab/README.md`, `analytics_lab/assets/lab-static/identity.css` | Executar smoke local, inspecionar screenshots em tamanhos e temas representativos e relatar limitações; não publicar nem tratar screenshot como substituto de teste funcional. |
-| `django-engineering` | Mapeada | `README.md`, `CONTEXTO_PROJETO.md`, `relatorios/services/`, `relatorios/tests.py`, `app_relatorios/settings/`, `docs/central-permissoes/`, `docs/security.md` | Direcionar para serviço e testes proprietários da regra; preservar permissões, workflow, dados históricos e isolamento do banco; usar settings e virtualenv locais explicitamente. |
-| `development-delivery` | Mapeada | `docs/analytics-lab/README.md` (execução, empacotamento, ativação/desativação), `analytics_lab/deploy/`, `README.md` (procedimentos do ERP) | Separar commit, push, homologação e produção; validar destino, revisão e conteúdo do pacote; deployment do Lab não pode reiniciar o ERP. Exigir autorização explícita para cada publicação. |
+| Skill | Origem/estado | Escopo e referências |
+|---|---|---|
+| `controlsul-design-system` | Skill própria do ERP, Fase 03A | Identidade ERP/Analytics Lab e componentes em `static/css/`, `templates/base.html`, `templates/partials/` e `docs/analytics-lab/`. Não misturar identidades de produtos. |
+| `analytics-dashboard` | Skill própria, Fase 04 | Princípios de métricas, visualizações e exploração; referências em `.agents/skills/analytics-dashboard/references/`. Semântica fictícia do Analytics Lab está em `docs/ai/analytics-lab-dashboard.md` e não deve ser inferida para o ERP oficial. |
+| `motion-design` | Controlsul AI Toolkit 1.1.0 | Concepção e coreografia; consultar o perfil Premium Corporate em `docs/ai/motion-profile.md`. |
+| `motion-engineering` | Controlsul AI Toolkit 1.1.0 | Implementação no ciclo de vida e stack existentes; não impõe dependências. |
+| `motion-review` | Controlsul AI Toolkit 1.1.0 | Revisão de fluidez, conflitos, acessibilidade e evidências. |
+| `fixing-motion-performance` | Externa, MIT, opt-in no Toolkit | Diagnóstico e correção de jank/performance; complementar à revisão geral de motion. |
+| `gsap-core`, `gsap-timeline`, `gsap-plugins`, `gsap-performance` | Externas, MIT, opt-in no Toolkit; selecionadas no ERP | Orientação GSAP para os contextos que realmente utilizam GSAP, incluindo o Analytics Lab. Não são dependências do backend nem devem ser propagadas a outros projetos sem avaliar sua stack. |
 
-## Compartilhamento futuro com NightOwl
+## Controlsul AI Toolkit
 
-1. Extrair `motion-design`, `motion-engineering` e `motion-review` como pacote genérico, mantendo referências opcionais e links relativos internos às próprias Skills.
-2. Levar apenas as três Skills genéricas para uma biblioteca compartilhada; manter perfis (`motion-profile.md`) dentro de cada repositório consumidor.
-3. Criar um perfil NightOwl após inspecionar seu produto e stack. “Precision Corporate” é proposta de direção, não regra implementada.
-4. Validar roteamento e referências no NightOwl sem copiar tokens, dependências, configurações ou suposições do ERP.
-5. Versionar e adotar a biblioteca compartilhada separadamente, com migração reversível e revisão explícita das diferenças locais.
+O Toolkit privado está em `https://github.com/Gabriel-J-Oliveira/controlsul-ai-toolkit`, com a branch `main` e tags `v1.0.0` e `v1.1.0`. A versão 1.1.0 contém três Skills próprias de motion e cinco Skills externas catalogadas separadamente. O ERP consome as oito Skills selecionadas pelo lock `.agents/controlsul-ai-toolkit.lock.json`, com procedência e hashes SHA-256.
 
-As Skills 03B são genéricas e complementares a `controlsul-design-system`: este último governa identidade e padrões específicos do ERP/Lab; as Skills de motion tratam concepção, implementação e revisão de movimento sem duplicar paletas nem impor aquele design system a outros produtos.
+Para instalação ou atualização, autentique-se no GitHub, clone o Toolkit, faça checkout explícito da tag aprovada e use o sincronizador oficial `scripts/sync_skills.py` com `sync` e depois `check`. Consulte o README do Toolkit para exemplos portáveis. O lock do consumidor registra a versão/commit adotados; a seleção externa é explícita e não há atualização automática.
 
-## Validação de acionamento — Fase 03B
+O ERP mantém `AGENTS.md`, `controlsul-design-system`, `analytics-dashboard` e o perfil Premium Corporate como conhecimento específico do consumidor. A origem e a adoção estão registradas em `docs/ai/harness-roadmap.md`.
 
-| Solicitação conceitual | Acionamento esperado |
-|---|---|
-| Transformar Connected Tabs | `motion-design` para continuidade/coreografia e `motion-engineering` se a tarefa incluir implementação; consultar o perfil do Analytics Lab, não o do ERP. |
-| Coreografar entrada de KPIs | `motion-design` para a sequência e `motion-engineering` para implementá-la; preservar hierarquia e evitar atrasar dados úteis. |
-| Expandir contexto de endpoint RMM | `motion-engineering` para a interação e seu lifecycle; carregar `motion-design` se direção/coreografia também for pedida. Inspecionar stack e perfil próprios antes de escolher técnica. |
-| Investigar animação lenta | `motion-review` primeiro para evidenciar causa; `motion-engineering` apenas se também houver pedido de correção. |
-| Alteração exclusivamente backend | Nenhuma das três Skills de motion; `controlsul-design-system` também não é necessária sem impacto de interface. |
+## Limites
 
-Essa validação verifica limites e roteamento por intenção; não implementa nenhum dos cinco cenários.
-
-## Critério para a próxima fase
-
-Ao transformar um mapa em Skill, manter `SKILL.md` conciso, com descrição de
-ativação precisa e passos verificáveis. Referências longas ficam em arquivos
-separados dentro da pasta da Skill. Manter comandos e scripts como fonte
-executável no repositório em vez de copiá-los para instruções duplicadas.
+- Skills de UI não substituem testes, autorização, regras de negócio ou revisão humana.
+- Não publicar nos documentos deste mapa resultados do benchmark de motion X/Y/Z; seu registro não faz parte da integração do Harness na `main`.
+- Conteúdo do Analytics Lab continua documentação/tooling do protótipo; a aplicação não é incluída nesta consolidação.
