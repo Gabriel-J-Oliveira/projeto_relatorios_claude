@@ -8,23 +8,38 @@ export const identityRanges={gradient:[0,1,.01],glow:[0,.6,.01],shadow:[0,1,.01]
 export const identityOptions={graphite:'Graphite & Petroleum',original:'Original'};
 export const fontOptions={current:'Fonte atual',geist:'Geist',inter:'Inter'};
 export const identityDefault={name:'graphite',finish:'balanced',font:'geist',integrated:true,...finishes.balanced};
-export const sidebarPalettes={
-  corporateSapphire:'Corporate Sapphire',corporateSteel:'Corporate Steel',sapphireMetal:'Sapphire Metal',
-  petroleumObsidian:'Petroleum Obsidian',deepAtlantic:'Deep Atlantic',
+export const globalPalettes={
+  dark:{
+    corporateSapphire:['Corporate Sapphire','#101B30','#203C65','#111722','#1B2431','#2C3748'],
+    corporateSteel:['Corporate Steel','#001A40','#003780','#10151C','#19232F','#29394B'],
+    sapphireMetal:['Sapphire Metal','#10174F','#1647A6','#12141E','#1D2330','#30394D'],
+    petroleumObsidian:['Petroleum Obsidian','#101D29','#203E53','#0F1519','#192429','#2B383F'],
+    deepAtlantic:['Deep Atlantic','#101E25','#20434F','#10191C','#1A292D','#2C3E43'],
+  },
+  light:{
+    silverMetallic:['Silver Metallic','#A5A8AA','#CFD2D4','#C5C8CA','#DFE2E4','#B4BABF'],
+    titanium:['Titanium','#939EA7','#BEC7CE','#C7D0D7','#E0E5E9','#B0BCC5'],
+    petroleumIce:['Petroleum Ice','#91ABBF','#C6D9E6','#CCDCE7','#E4EDF3','#B1C5D4'],
+    sapphireIce:['Sapphire Ice','#9EB8DF','#D5E3F7','#E0E7F0','#F0F4F9','#C5D2E3'],
+    pearlObsidian:['Pearl Obsidian','#B2BEBC','#E0E8E5','#DDE4E1','#EFF3F1','#C7D2CE'],
+  },
 };
 export const sidebarFinishes={liquidGlass:'Liquid Glass',anodizedMetal:'Anodized Metal',lateralSweep:'Lateral Sweep',satin:'Satin',matte:'Matte'};
-export const sidebarDefaults={sidebarPalette:'corporateSapphire',sidebarFinish:'liquidGlass'};
+export const sidebarDefaults={globalPaletteDark:'corporateSapphire',globalPaletteLight:'petroleumIce',sidebarFinish:'liquidGlass'};
+export const globalPaletteKey=theme=>theme==='dark'?'globalPaletteDark':'globalPaletteLight';
 export const sidebarMarkerSpeed=570;
 const legacySidebarFinishes={deepGradient:'liquidGlass',frostedGlass:'satin',sapphireSweep:'lateralSweep',original:'matte'};
 export function normalizeSidebarFinish(value){
   return Object.hasOwn(legacySidebarFinishes,value)?legacySidebarFinishes[value]:value;
 }
 export function readPagePreferences(source){
-  const {sidebarPalette,sidebarFinish,...rest}=source??{};
+  const {sidebarPalette,sidebarFinish,globalPaletteDark,globalPaletteLight,...rest}=source??{};
   for(const key of Object.keys(rest))if(key.startsWith('sidebar')&&key!=='sidebarTint')delete rest[key];
   const finish=normalizeSidebarFinish(sidebarFinish);
   return {...rest,
-    sidebarPalette:Object.hasOwn(sidebarPalettes,sidebarPalette)?sidebarPalette:sidebarDefaults.sidebarPalette,
+    theme:rest.theme==='dark'?'dark':'light',
+    globalPaletteDark:[globalPaletteDark,sidebarPalette,sidebarDefaults.globalPaletteDark].find(key=>Object.hasOwn(globalPalettes.dark,key)),
+    globalPaletteLight:Object.hasOwn(globalPalettes.light,globalPaletteLight)?globalPaletteLight:sidebarDefaults.globalPaletteLight,
     sidebarFinish:Object.hasOwn(sidebarFinishes,finish)?finish:sidebarDefaults.sidebarFinish};
 }
 export const referencePageAppearance={density:18,radius:8,shadow:1,surface:'clean',palette:'mixed',hero:'gradient',duration:740,motion:1,stagger:28,
@@ -40,7 +55,8 @@ const pageRanges={density:[8,27],radius:[0,8],duration:[200,1200],motion:[0,2],s
   sidebarSweepDarkExtent:[0,1],sidebarSweepDarkIntensity:[0,1],sidebarSweepDarkSoftness:[0,.8],sidebarSweepDarkDirection:[0,360],
   sidebarHighlightExtent:[.4,1],sidebarHighlightDirection:[0,360],sidebarHighlightBlur:[0,48],sidebarMarkerSize:[4,12],sidebarMarkerDistance:[3,18],sidebarSpeed:[180,800]};
 const pageEnums={theme:['light','dark'],shadow:[0,1,2],surface:['clean','tonal'],palette:['mixed','blue','warm'],hero:['gradient','ink','soft-hero'],frame:['original','petroleum'],navigation:['connected','classic'],
-  sidebarPalette:Object.keys(sidebarPalettes),sidebarFinish:Object.keys(sidebarFinishes)};
+  sidebarPalette:Object.keys(globalPalettes.dark),globalPaletteDark:Object.keys(globalPalettes.dark),globalPaletteLight:Object.keys(globalPalettes.light),
+  sidebarFinish:Object.keys(sidebarFinishes)};
 const pageColors=new Set(['sidebarCustomColor','sidebarMarkerColor','sidebarSweepLightStart','sidebarSweepLightEnd','sidebarSweepDarkStart','sidebarSweepDarkEnd']);
 
 export function validatePageAppearance(source){
@@ -52,8 +68,9 @@ export function validatePageAppearance(source){
     const validColor=pageColors.has(key)&&typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value);
     const validBoolean=key==='sidebarMarker'&&typeof value==='boolean';
     if(!(range?Number.isFinite(value)&&value>=range[0]&&value<=range[1]:allowed?.includes(value)||validColor||validBoolean))throw new TypeError('Controle da página inválido.');
-    if(!key.startsWith('sidebar')||['sidebarTint','sidebarPalette','sidebarFinish'].includes(key))out[key]=value;
+    if(!key.startsWith('sidebar')||['sidebarTint','sidebarFinish'].includes(key))out[key]=value;
   }
+  if(!Object.hasOwn(out,'globalPaletteDark')&&Object.hasOwn(source,'sidebarPalette'))out.globalPaletteDark=source.sidebarPalette;
   return out;
 }
 

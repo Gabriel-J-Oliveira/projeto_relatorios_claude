@@ -36,17 +36,17 @@ test('reference preset and consolidated page appearance validate without changin
   assert.equal(reference.page.navigation,'connected');
   assert.equal(reference.page.tabActiveSize,30);
   const pageDefaults=validatePageAppearance(referencePageAppearance);
-  assert.equal(pageDefaults.sidebarPalette,'corporateSapphire');
+  assert.equal(pageDefaults.globalPaletteDark,'corporateSapphire');
+  assert.equal(pageDefaults.globalPaletteLight,'petroleumIce');
   assert.equal(pageDefaults.sidebarFinish,'liquidGlass');
   for(const [old,current] of Object.entries({original:'matte',deepGradient:'liquidGlass',liquidGlass:'liquidGlass',frostedGlass:'satin',sapphireSweep:'lateralSweep'})){
     assert.deepEqual(validatePageAppearance({sidebarPalette:'deepAtlantic',sidebarFinish:old,sidebarMarker:false,sidebarSpeed:430}),
-      {sidebarPalette:'deepAtlantic',sidebarFinish:current});
+      {globalPaletteDark:'deepAtlantic',sidebarFinish:current});
   }
-  for(const sidebarPalette of ['corporateSapphire','corporateSteel','sapphireMetal','petroleumObsidian','deepAtlantic']){
-    for(const sidebarFinish of ['liquidGlass','anodizedMetal','lateralSweep','satin','matte']){
-      assert.deepEqual(validatePageAppearance({sidebarPalette,sidebarFinish}),{sidebarPalette,sidebarFinish});
-    }
-  }
+  assert.deepEqual(validatePageAppearance({sidebarPalette:'sapphireMetal',globalPaletteDark:'corporateSteel',globalPaletteLight:'silverMetallic'}),
+    {globalPaletteDark:'corporateSteel',globalPaletteLight:'silverMetallic'});
+  assert.throws(()=>validatePageAppearance({globalPaletteLight:'deepAtlantic'}));
+  assert.throws(()=>validatePageAppearance({globalPaletteDark:'petroleumIce'}));
   assert.throws(()=>validatePageAppearance({sidebarCustomColor:'url(https://invalid.local)'}));
   assert.equal(validatePageAppearance({frame:'petroleum',frameGap:10,frameRadius:20,contentRadius:18,contentPadding:20,shellShadow:.5,surfaceContrast:.5,sidebarTint:.4}).frame,'petroleum');
   assert.equal(validateSettings(newSettings()).page,undefined);

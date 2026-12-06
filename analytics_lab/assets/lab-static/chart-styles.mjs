@@ -1,4 +1,4 @@
-import {validateIdentity,validatePageAppearance} from './identity.mjs?v=11';
+import {validateIdentity,validatePageAppearance} from './identity.mjs?v=12';
 
 export const families = {
   vertical:{label:'Barras verticais', styles:{classic:'Classic',capsule:'Capsule',gradient:'Soft Gradient',ghost:'Ghost',striped:'Striped',lollipop:'Lollipop'}},

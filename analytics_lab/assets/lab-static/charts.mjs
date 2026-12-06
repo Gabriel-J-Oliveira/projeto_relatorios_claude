@@ -190,7 +190,7 @@ export function grouped(id,g,key,kind,label,onPick,options={}){
     if(kind==='heatmap'){
       return chart(id,{grid:{...grid,bottom:43},tooltip:{...tooltip(),formatter:p=>label(names[p.value[0]])+' · '+label(segs[p.value[1]])+'\n'+tipValue(key,p.value[2])},
         xAxis:{type:'category',...axis(),data:names.map(label)},yAxis:{type:'category',...axis(),data:segs.map(label)},
-        visualMap:{min:0,max:Math.max(1,...g.map(x=>x.value)),calculable:true,orient:'horizontal',left:'center',bottom:2,inRange:{color:[theme('soft'),p[0]]}},
+        visualMap:{min:0,max:Math.max(1,...g.map(x=>x.value)),calculable:true,orient:'horizontal',left:'center',bottom:2,inRange:{color:[theme('heat-scale-min'),p[0]]}},
         series:[{type:'heatmap',data:g.map((x,i)=>({value:[names.indexOf(x.name),segs.indexOf(x.segment),x.value],group:i}))}]},
       {click:p=>onPick?.(g[p.data.group])});
     }
@@ -345,7 +345,7 @@ export function mapChart(id,mesh,features,selected,mode,metric,choose){
   const tint=colors()[0], muted=theme('soft'), line=theme('line'), text=theme('text');
   const tooltipText=p=>{const item=dataByCode.get(p.name);return (item?.label||p.name)+'\n'+(item?.value==null?'Sem dados':tipValue(metric,item.value));};
   const region=(f)=>({name:f.code,value:f.value==null?NaN:f.value,selected:f.code===selected,
-    itemStyle:f.value==null?{areaColor:muted}:f.value===0?{areaColor:theme('accent-soft')}:undefined});
+    itemStyle:f.value==null?{areaColor:muted}:f.value===0?{areaColor:theme('map-scale-min')}:undefined});
   const common={map:mesh,left:'center',top:16,bottom:33,layoutCenter:['50%','48%'],layoutSize:overview&&mesh==='ibge-br'?'93%':'89%',
     ...(overview?{aspectScale:1}:{}),
     roam:true,scaleLimit:{min:1,max:6},itemStyle:{areaColor:muted,borderColor:line,borderWidth:1},
@@ -353,7 +353,7 @@ export function mapChart(id,mesh,features,selected,mode,metric,choose){
   chart(id,{
     tooltip:{...tooltip(visual('territory','chrome')),formatter:tooltipText},
     visualMap:mode==='fill'?{min:0,max,seriesIndex:0,orient:'horizontal',left:'center',bottom:0,showLabel:false,
-      calculable:false,itemWidth:10,itemHeight:90,text:['Maior','Menor'],textStyle:{color:theme('muted')},inRange:{color:[theme('accent-soft'),tint]}}:undefined,
+      calculable:false,itemWidth:10,itemHeight:90,text:['Maior','Menor'],textStyle:{color:theme('muted')},inRange:{color:[theme('map-scale-min'),tint]}}:undefined,
     geo:mode==='circles'?{...common,regions:features.map(f=>({name:f.code,selected:f.code===selected}))}:undefined,
     series:mode==='fill'?[{type:'map',...common,data:features.map(region)}]:[{type:'scatter',coordinateSystem:'geo',
       data:features.filter(f=>f.value!=null).map(f=>({name:f.code,value:[f.lon,f.lat,f.value]})),
