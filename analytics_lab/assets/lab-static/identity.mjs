@@ -12,7 +12,7 @@ export const globalPalettes={
   dark:{
     corporateSapphire:['Corporate Sapphire','#101B30','#203C65','#111722','#1B2431','#2C3748'],
     corporateSteel:['Corporate Steel','#001A40','#003780','#10151C','#19232F','#29394B'],
-    sapphireMetal:['Sapphire Metal','#10174F','#1647A6','#12141E','#1D2330','#30394D'],
+    sapphireMetal:['Sapphire Metal','#10174F','#1647A6','#181F36','#293552','#3B4967'],
     petroleumObsidian:['Petroleum Obsidian','#101D29','#203E53','#0F1519','#192429','#2B383F'],
     deepAtlantic:['Deep Atlantic','#101E25','#20434F','#10191C','#1A292D','#2C3E43'],
   },
