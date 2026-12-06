@@ -1,0 +1,16 @@
+{
+  "name": "projeto-relatorios-dev-tools",
+  "private": true,
+  "description": "Ferramentas JavaScript locais para validar o Analytics Lab e scripts de navegador do ERP.",
+  "engines": {
+    "node": ">=24.22.0"
+  },
+  "scripts": {
+    "test:lab:unit": "node --test analytics_lab/test_data.mjs analytics_lab/test_chart_styles.mjs analytics_lab/test_metric_spotlight.mjs",
+    "smoke:lab:visual": "node scripts/run-analytics-lab-smoke.cjs",
+    "install:playwright-browser": "playwright install chromium"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}
