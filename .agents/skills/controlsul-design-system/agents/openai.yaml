@@ -1,0 +1,5 @@
+interface:
+  display_name: "Controlsul Design System"
+  short_description: "Projetar e revisar a interface ControlSul"
+policy:
+  allow_implicit_invocation: true
