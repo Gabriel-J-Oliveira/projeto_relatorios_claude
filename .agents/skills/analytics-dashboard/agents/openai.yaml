@@ -1,0 +1,4 @@
+interface:
+  display_name: "Analytics Dashboard"
+  short_description: "Design trustworthy, interactive analytics dashboards"
+  default_prompt: "Use $analytics-dashboard to plan or refine an interactive analytics dashboard."
