@@ -22,6 +22,6 @@ Help users move from a trustworthy summary to the records and context that expla
 - Read [visual analytics](references/visual-analytics.md) when selecting charts, filters, maps, or drill-down behavior.
 - Read [metric and data contracts](references/metric-data-contracts.md) when a dashboard combines metrics, comparisons, aggregations, or record-level detail.
 - Read [research and provenance](references/research-and-provenance.md) for evaluated public references and licensing notes.
-- In a project with local dashboard guidance, read only the relevant project profile. For this ERP repository, see [`docs/ai/analytics-lab-dashboard.md`](../../../docs/ai/analytics-lab-dashboard.md); it describes a fictional-data prototype and is not a general rule.
+- In a project with local dashboard guidance, read only that project profile. Do not infer its business semantics, data, or visual identity for another system.
 
 Use the target project's existing design system and motion profile when relevant; this Skill does not set visual identity, animation language, library, or product-specific business rules.

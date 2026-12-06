@@ -4,8 +4,8 @@ As Skills do projeto ficam em `.agents/skills/<nome>/SKILL.md` e são descoberta
 
 | Skill | Origem/estado | Escopo e referências |
 |---|---|---|
-| `controlsul-design-system` | Skill própria do ERP, Fase 03A | Identidade ERP/Analytics Lab e componentes em `static/css/`, `templates/base.html`, `templates/partials/` e `docs/analytics-lab/`. Não misturar identidades de produtos. |
-| `analytics-dashboard` | Skill própria, Fase 04 | Princípios de métricas, visualizações e exploração; referências em `.agents/skills/analytics-dashboard/references/`. Semântica fictícia do Analytics Lab está em `docs/ai/analytics-lab-dashboard.md` e não deve ser inferida para o ERP oficial. |
+| `controlsul-design-system` | Skill própria do ERP, Fase 03A | Identidade e componentes do ERP em `static/css/`, `templates/base.html` e `templates/partials/`. Preserve a identidade do sistema. |
+| `analytics-dashboard` | Skill própria, Fase 04 | Princípios reutilizáveis de métricas, visualizações e exploração; referências em `.agents/skills/analytics-dashboard/references/`. Use a semântica e o perfil analítico do sistema consumidor. |
 | `motion-design` | Controlsul AI Toolkit 1.1.0 | Concepção e coreografia; consultar o perfil Premium Corporate em `docs/ai/motion-profile.md`. |
 | `motion-engineering` | Controlsul AI Toolkit 1.1.0 | Implementação no ciclo de vida e stack existentes; não impõe dependências. |
 | `motion-review` | Controlsul AI Toolkit 1.1.0 | Revisão de fluidez, conflitos, acessibilidade e evidências. |
@@ -23,5 +23,4 @@ O ERP mantém `AGENTS.md`, `controlsul-design-system`, `analytics-dashboard` e o
 ## Limites
 
 - Skills de UI não substituem testes, autorização, regras de negócio ou revisão humana.
-- Resultados do benchmark de motion X/Y/Z não fazem parte desta integração com a `main`.
-- Conteúdo do Analytics Lab continua documentação/tooling do protótipo; a aplicação não é incluída nesta consolidação.
+- O protótipo Analytics Lab e seu tooling específico não fazem parte desta integração na `main`.

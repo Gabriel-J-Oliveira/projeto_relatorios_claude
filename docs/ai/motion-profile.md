@@ -15,7 +15,7 @@ This profile records observed and approved motion for the official ERP. It is pr
 
 The 850 ms theme reveal is specifically approved and must not be shortened as part of generic tuning. Do not infer other product durations from the motion browser-test recording waits; those waits let CSS animations finish and are not duration tokens.
 
-The ERP currently uses CSS and the browser View Transition API for these navbar interactions. Do not introduce GSAP solely because the separate Analytics Lab uses it. The Lab's GSAP/Flip implementation is documented in `docs/analytics-lab/analytics-lab-08.md` and is not the ERP runtime.
+The ERP uses CSS and the browser View Transition API for its current navbar interactions. Do not add GSAP or another animation library solely because a Skill is available; adopt a runtime dependency only when an approved feature requires it.
 
 ## Starting points for future ERP motion
 
