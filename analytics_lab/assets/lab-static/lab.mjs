@@ -1,8 +1,8 @@
 import {START,END,days,iso,generate,dimensions,metrics,format,number,filtered,comparison,value,groups,alignedTrend,periodOf,categories,statuses,reportTypes,rangeLabels,setReportTotals} from './data.mjs';
 import {chart,dispose,spark,trend,grouped,divergentBars,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs?v=07';
-import {alpha,statusPalette} from './chart-styles.mjs?v=07';
-import {createStudio} from './chart-studio.mjs?v=08';
-import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance} from './identity.mjs?v=10';
+import {alpha,statusPalette} from './chart-styles.mjs?v=08';
+import {createStudio} from './chart-studio.mjs?v=09';
+import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance,sidebarDefaults,sidebarPalettes,sidebarFinishes,sidebarMarkerSpeed,readPagePreferences} from './identity.mjs?v=11';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
 
 const $=id=>document.getElementById(id);
@@ -27,19 +27,14 @@ const nav={
 const defaultPrefs={theme:'light',density:18,radius:8,shadow:1,surface:'clean',palette:'mixed',hero:'gradient',duration:740,motion:1,stagger:28,
   frame:'petroleum',frameGap:10,frameRadius:20,contentRadius:18,contentPadding:20,shellShadow:.5,surfaceContrast:.5,sidebarTint:.4,
   navigation:'connected',tabActiveSize:30,tabInactiveSize:14,tabCurve:18,tabSpeed:560,
-  sidebarPalette:'corporateSapphire',sidebarFinish:'frostedGlass',sidebarCustomColor:'#507DB4',sidebarBlueIntensity:.69,sidebarBrightness:0,
-  sidebarGradientIntensity:.45,sidebarGradientDirection:316,sidebarTransparency:.29,sidebarGlow:.64,sidebarReflections:0,sidebarBlur:9,
-  sidebarSweepLightStart:'#001A40',sidebarSweepLightEnd:'#003780',sidebarSweepLightExtent:.32,sidebarSweepLightIntensity:.92,sidebarSweepLightSoftness:.3,sidebarSweepLightDirection:90,
-  sidebarSweepDarkStart:'#001A40',sidebarSweepDarkEnd:'#003780',sidebarSweepDarkExtent:.32,sidebarSweepDarkIntensity:.92,sidebarSweepDarkSoftness:.3,sidebarSweepDarkDirection:90,
-  sidebarShadow:.34,sidebarRadius:24,sidebarHighlight:1,sidebarHighlightExtent:.71,sidebarHighlightDirection:109,sidebarHighlightBlur:9,
-  sidebarMarkerColor:'#B9D9FF',sidebarMarkerSize:6,sidebarMarkerDistance:11,sidebarSpeed:570,sidebarMarker:true};
+  ...sidebarDefaults};
 const presets={
   'Padrão 01':{...defaultPrefs},
   Corporate:{...defaultPrefs,density:13,radius:5,shadow:0,hero:'ink',palette:'blue',duration:600,stagger:15},
   'Modern SaaS':{...defaultPrefs,density:21,shadow:2,palette:'mixed',duration:800,stagger:34},
   'Lightdash Inspired':{...defaultPrefs,density:15,radius:7,surface:'tonal',hero:'soft-hero',palette:'warm',duration:680,stagger:20},
 };
-let prefs={...defaultPrefs,...local.get('design',{})};
+let prefs={...defaultPrefs,...readPagePreferences(local.get('design',{}))};
 let identity=readIdentity(local.get('identity',identityDefault));
 const state={
   page:'overview',start:iso(days(END)-89),end:END,compare:'prev',filters:{},ranges:{},cross:{},range:null,
@@ -101,31 +96,7 @@ function applyPrefs(){
     style.setProperty('--'+prop,prefs[key]+'px');
   }
   for(const [key,prop] of Object.entries({tabActiveSize:'tab-active-size',tabInactiveSize:'tab-inactive-size',tabCurve:'tab-curve',tabSpeed:'tab-speed'}))style.setProperty('--'+prop,prefs[key]+(key==='tabSpeed'?'ms':'px'));
-  const sidebarVars={
-    sidebarCustomColor:['sidebar-custom-color',v=>v],sidebarMarkerColor:['sidebar-marker-color',v=>v],
-    sidebarBlueIntensity:['sidebar-blue-intensity',v=>Math.round(v*100)+'%'],sidebarBrightness:['sidebar-brightness',v=>Math.round(v*100)+'%'],
-    sidebarGradientIntensity:['sidebar-gradient-intensity',v=>Math.round(v*100)+'%'],sidebarGradientDirection:['sidebar-gradient-direction',v=>v+'deg'],
-    sidebarTransparency:['sidebar-transparency',v=>Math.round(v*100)+'%'],sidebarGlow:['sidebar-glow',v=>Math.round(v*100)+'%'],
-    sidebarReflections:['sidebar-reflections',v=>Math.round(v*100)+'%'],sidebarBlur:['sidebar-blur',v=>v+'px'],
-    sidebarShadow:['sidebar-shadow',v=>Math.round(v*100)+'%'],sidebarRadius:['sidebar-radius',v=>v+'px'],
-    sidebarHighlight:['sidebar-highlight',v=>Math.round(v*100)+'%'],sidebarHighlightExtent:['sidebar-highlight-extent',v=>v],
-    sidebarHighlightDirection:['sidebar-highlight-direction',v=>v+'deg'],sidebarHighlightBlur:['sidebar-highlight-blur',v=>v+'px'],
-    sidebarMarkerSize:['sidebar-marker-size',v=>v+'px'],sidebarMarkerDistance:['sidebar-marker-distance',v=>v+'px'],sidebarSpeed:['sidebar-speed',v=>v+'ms'],
-  };
-  for(const [key,[name,formatValue]] of Object.entries(sidebarVars))style.setProperty('--'+name,formatValue(prefs[key]));
-  const sweepTheme=prefs.theme==='dark'?'Dark':'Light';
-  for(const [key,name,formatValue] of [
-    ['sidebarSweep'+sweepTheme+'Start','sidebar-sweep-start',v=>v],['sidebarSweep'+sweepTheme+'End','sidebar-sweep-end',v=>v],
-    ['sidebarSweep'+sweepTheme+'Extent','sidebar-sweep-extent',v=>Math.round(v*100)+'%'],['sidebarSweep'+sweepTheme+'Intensity','sidebar-sweep-intensity',v=>Math.round(v*100)+'%'],
-    ['sidebarSweep'+sweepTheme+'Softness','sidebar-sweep-softness',v=>Math.round(v*100)+'%'],['sidebarSweep'+sweepTheme+'Direction','sidebar-sweep-direction',v=>v+'deg']])style.setProperty('--'+name,formatValue(prefs[key]));
-  style.setProperty('--sidebar-light-lift',Math.round(prefs.sidebarBrightness*26)+'%');
-  style.setProperty('--sidebar-dark-lift',Math.round(prefs.sidebarBrightness*12)+'%');
-  style.setProperty('--sidebar-reflection-active',Math.round(prefs.sidebarReflections*(prefs.theme==='dark'?.22:1)*100)+'%');
-  style.setProperty('--sidebar-specular-active',Math.round(prefs.sidebarReflections*(prefs.theme==='dark'?.18:.4)*100)+'%');
-  style.setProperty('--sidebar-reflection-dark',Math.round(prefs.sidebarReflections*.22*100)+'%');
-  style.setProperty('--sidebar-specular-dark',Math.round(prefs.sidebarReflections*.18*100)+'%');
-  style.setProperty('--sidebar-specular-light',Math.round(prefs.sidebarReflections*.4*100)+'%');
-  root.style.setProperty('--sidebar-marker-display',prefs.sidebarMarker?'block':'none');
+  style.setProperty('--sidebar-speed',sidebarMarkerSpeed+'ms');
   for(const [key,prop] of Object.entries({shellShadow:'shell-shadow',surfaceContrast:'surface-contrast'})){
     style.setProperty('--'+prop,Math.round(prefs[key]*100)+'%');
   }
@@ -975,18 +946,7 @@ function showDesign(){
   };
   const tabRanges={tabActiveSize:['Tamanho da aba ativa',28,34,1],tabInactiveSize:['Tamanho das abas inativas',12,16,1],
     tabCurve:['Raio das curvas côncavas',10,28,1],tabSpeed:['Velocidade da transição',350,750,10]};
-  const sidebarRanges={sidebarBlueIntensity:['Intensidade do azul',0,1,.01],sidebarBrightness:['Luminosidade da superfície',0,1,.01],
-    sidebarGradientIntensity:['Intensidade do gradiente',0,1,.01],sidebarGradientDirection:['Direção do gradiente',0,360,1],sidebarTransparency:['Transparência',0,.45,.01],
-    sidebarGlow:['Brilho',0,1,.01],sidebarReflections:['Reflexos',0,1,.01],sidebarBlur:['Desfoque',0,24,1],sidebarShadow:['Sombras',0,1,.01],
-    sidebarRadius:['Arredondamento',4,24,1],sidebarHighlight:['Intensidade do highlight',0,1,.01],sidebarHighlightExtent:['Extensão do highlight',.4,1,.01],
-    sidebarHighlightDirection:['Direção do highlight',0,360,1],sidebarHighlightBlur:['Difusão da iluminação',0,48,1],sidebarMarkerSize:['Tamanho do marcador',4,12,1],
-    sidebarMarkerDistance:['Distância do marcador',3,18,1],sidebarSpeed:['Velocidade da transição',180,800,10]};
-  const sidebarSweepRanges={
-    sidebarSweepLightExtent:['Alcance do azul escuro · claro',0,.8,.01],sidebarSweepLightIntensity:['Intensidade · claro',0,1,.01],
-    sidebarSweepLightSoftness:['Suavidade da transição · claro',0,.8,.01],sidebarSweepLightDirection:['Direção · claro',0,360,1],
-    sidebarSweepDarkExtent:['Alcance do azul escuro · escuro',0,.8,.01],sidebarSweepDarkIntensity:['Intensidade · escuro',0,1,.01],
-    sidebarSweepDarkSoftness:['Suavidade da transição · escuro',0,.8,.01],sidebarSweepDarkDirection:['Direção · escuro',0,360,1]};
-  const sidebarSweepSliders=keys=>Object.entries(sidebarSweepRanges).filter(([key])=>keys.includes(key)).map(([key,[label,min,max,step]])=>'<label class="studio-slider"><span>'+label+' · <output id="design-value-'+key+'">'+prefs[key]+'</output></span><input id="design-'+key+'" type="range" value="'+prefs[key]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('');
+
   const identityLabels={gradient:'Gradiente',glow:'Iluminação',shadow:'Profundidade',border:'Contraste das bordas',
     radius:'Arredondamento da identidade',glass:'Transparência',cobalt:'Azul cobalto'};
   const sidebarPreview=theme=>'<div class="sidebar-preview" data-theme="'+theme+'" aria-label="Prévia da navbar no tema '+(theme==='dark'?'escuro':'claro')+'"><div class="sidebar-preview-brand"><i></i><span><b>CONTROLSUL</b><small>ANALYTICS LAB</small></span></div><div class="sidebar-preview-label">ESPAÇO DE ANÁLISE</div><div class="sidebar-preview-item">▦ <span>Visão geral</span></div><div class="sidebar-preview-item selected">◫ <span>Despesas</span><i></i></div><div class="sidebar-preview-item">⌖ <span>Clientes</span></div><div class="sidebar-preview-item">↗ <span>Técnicos e viagens</span></div><div class="sidebar-preview-foot">← Voltar ao ERP</div></div>';
@@ -1013,12 +973,9 @@ function showDesign(){
      '</div></section><section class="shell-controls identity-controls"><h3>Petroleum Connected Tabs</h3><p class="meta">Navegação conectada experimental; a estrutura lateral original pode ser restaurada.</p><div class="design-grid">'+
      field('Navegação','design-navigation',{connected:'Abas conectadas',classic:'Menu lateral original'},prefs.navigation)+
      Object.entries(tabRanges).map(([k,[t,min,max,step]])=>'<label><span>'+t+' · <output id="design-value-'+k+'">'+prefs[k]+'</output></span><input id="design-'+k+'" type="range" value="'+prefs[k]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('')+
-     '</div></section><section class="identity-controls sidebar-studio"><h3>Navbar lateral</h3><p class="meta">Paletas e materiais combináveis; as amostras acompanham os dois temas.</p><div class="sidebar-preview-grid">'+sidebarPreview('light')+sidebarPreview('dark')+'</div><div class="design-grid">'+
-     field('Paleta','design-sidebarPalette',{corporateSapphire:'Corporate Sapphire',petroleumObsidian:'Petroleum Obsidian',deepAtlantic:'Deep Atlantic'},prefs.sidebarPalette)+
-     field('Acabamento','design-sidebarFinish',{original:'Original',deepGradient:'Deep Gradient',frostedGlass:'Frosted Glass',liquidGlass:'Liquid Glass',sapphireSweep:'Sapphire Sweep'},prefs.sidebarFinish)+
-     '<label class="sidebar-color-control"><span>Cor principal personalizada</span><input id="design-sidebarCustomColor" type="color" value="'+prefs.sidebarCustomColor+'"></label>'+
-     '<label class="sidebar-color-control"><span>Cor do marcador</span><input id="design-sidebarMarkerColor" type="color" value="'+prefs.sidebarMarkerColor+'"></label><div class="sidebar-sweep-controls"><h4>Sapphire Sweep · claro</h4><label class="sidebar-color-control"><span>Início · esquerda</span><input id="design-sidebarSweepLightStart" type="color" value="'+prefs.sidebarSweepLightStart+'"></label><label class="sidebar-color-control"><span>Final · interior</span><input id="design-sidebarSweepLightEnd" type="color" value="'+prefs.sidebarSweepLightEnd+'"></label>'+sidebarSweepSliders(['sidebarSweepLightExtent','sidebarSweepLightIntensity','sidebarSweepLightSoftness','sidebarSweepLightDirection'])+'<h4>Sapphire Sweep · escuro</h4><label class="sidebar-color-control"><span>Início · esquerda</span><input id="design-sidebarSweepDarkStart" type="color" value="'+prefs.sidebarSweepDarkStart+'"></label><label class="sidebar-color-control"><span>Final · interior</span><input id="design-sidebarSweepDarkEnd" type="color" value="'+prefs.sidebarSweepDarkEnd+'"></label>'+sidebarSweepSliders(['sidebarSweepDarkExtent','sidebarSweepDarkIntensity','sidebarSweepDarkSoftness','sidebarSweepDarkDirection'])+'</div>'+Object.entries(sidebarRanges).map(([k,[t,min,max,step]])=>'<label class="studio-slider"><span>'+t+' · <output id="design-value-'+k+'">'+prefs[k]+'</output></span><input id="design-'+k+'" type="range" value="'+prefs[k]+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>').join('')+
-     '<label class="studio-check"><input id="design-sidebarMarker" type="checkbox" '+(prefs.sidebarMarker?'checked':'')+'> Exibir marcador</label></div></section>'+
+     '</div></section><section class="identity-controls sidebar-studio"><h3>Navbar lateral</h3><div class="sidebar-preview-grid">'+sidebarPreview('light')+sidebarPreview('dark')+'</div><div class="design-grid">'+
+     field('Paleta de cores','design-sidebarPalette',sidebarPalettes,prefs.sidebarPalette)+
+     field('Acabamento','design-sidebarFinish',sidebarFinishes,prefs.sidebarFinish)+'</div></section>'+
     '<h3 class="mt-3 fs-6">Motion Lab</h3><div class="analysis-bar">'+[
       ['entrance','play','Entrada'],['kpi','activity','KPIs'],['spot','scan','Spotlight'],['map','map-pin','Mapa'],
       ['refresh','rotate-cw','Atualização'],['slow','hourglass','Carregamento lento'],['empty','inbox','Estado vazio'],['default','undo-2','Restaurar padrão'],
@@ -1026,9 +983,7 @@ function showDesign(){
   const keys=['theme','surface','shadow','palette','hero','frame','navigation','sidebarPalette','sidebarFinish'].filter(k=>$('design-'+k));
   controls(Object.fromEntries(keys.map(k=>['design-'+k,k])),(k,v)=>{prefs[k]=k==='shadow'?Number(v):v;applyPrefs();if(k==='navigation'){renderConnectedNavigation(true);positionSidebarSelection(false)}if(['theme','surface','shadow','palette','hero'].includes(k))update()});
   for(const k of Object.keys(ranges))$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs();update()});
-  for(const k of [...Object.keys(shellRanges),...Object.keys(tabRanges),...Object.keys(sidebarRanges),...Object.keys(sidebarSweepRanges)])$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs()});
-  for(const key of ['sidebarCustomColor','sidebarMarkerColor','sidebarSweepLightStart','sidebarSweepLightEnd','sidebarSweepDarkStart','sidebarSweepDarkEnd'])$('design-'+key)?.addEventListener('input',e=>{prefs[key]=e.target.value.toUpperCase();applyPrefs()});
-  $('design-sidebarMarker')?.addEventListener('change',e=>{prefs.sidebarMarker=e.target.checked;applyPrefs()});
+  for(const k of [...Object.keys(shellRanges),...Object.keys(tabRanges)])$('design-'+k)?.addEventListener('input',e=>{prefs[k]=Number(e.target.value);$('design-value-'+k).value=e.target.value;applyPrefs()});
   for(const k of Object.keys(identityRanges))$('identity-'+k)?.addEventListener('input',e=>{
     identity[k]=Number(e.target.value);$('identity-value-'+k).value=e.target.value;applyPrefs();update();
   });
@@ -1112,7 +1067,7 @@ function positionSidebarSelection(animateMove=true){
   const navRect=root.getBoundingClientRect(),itemRect=active.getBoundingClientRect();
   if(!itemRect.width||!itemRect.height)return;
   const target={x:itemRect.left-navRect.left,y:itemRect.top-navRect.top,width:itemRect.width,height:itemRect.height,opacity:1};
-  if(animateMove&&motion()&&window.gsap)gsap.to(marker,{...target,duration:prefs.sidebarSpeed/1000,ease:'power3.inOut',overwrite:'auto'});
+  if(animateMove&&motion()&&window.gsap)gsap.to(marker,{...target,duration:sidebarMarkerSpeed/1000,ease:'power3.inOut',overwrite:'auto'});
   else Object.assign(marker.style,{transform:`translate(${target.x}px,${target.y}px)`,width:target.width+'px',height:target.height+'px',opacity:'1'});
 }
 function highlightTarget(target){

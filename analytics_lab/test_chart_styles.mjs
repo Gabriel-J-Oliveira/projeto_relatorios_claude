@@ -37,38 +37,16 @@ test('reference preset and consolidated page appearance validate without changin
   assert.equal(reference.page.tabActiveSize,30);
   const pageDefaults=validatePageAppearance(referencePageAppearance);
   assert.equal(pageDefaults.sidebarPalette,'corporateSapphire');
-  assert.equal(pageDefaults.sidebarFinish,'frostedGlass');
-  assert.equal(pageDefaults.sidebarCustomColor,'#507DB4');
-  assert.equal(pageDefaults.sidebarMarkerColor,'#B9D9FF');
-  assert.equal(pageDefaults.sidebarBlueIntensity,.69);
-  assert.equal(pageDefaults.sidebarBrightness,0);
-  assert.equal(pageDefaults.sidebarGradientIntensity,.45);
-  assert.equal(pageDefaults.sidebarGradientDirection,316);
-  assert.equal(pageDefaults.sidebarTransparency,.29);
-  assert.equal(pageDefaults.sidebarGlow,.64);
-  assert.equal(pageDefaults.sidebarReflections,0);
-  assert.equal(pageDefaults.sidebarBlur,9);
-  assert.equal(pageDefaults.sidebarShadow,.34);
-  assert.equal(pageDefaults.sidebarRadius,24);
-  assert.equal(pageDefaults.sidebarHighlight,1);
-  assert.equal(pageDefaults.sidebarHighlightExtent,.71);
-  assert.equal(pageDefaults.sidebarHighlightDirection,109);
-  assert.equal(pageDefaults.sidebarHighlightBlur,9);
-  assert.equal(pageDefaults.sidebarMarkerSize,6);
-  assert.equal(pageDefaults.sidebarMarkerDistance,11);
-  assert.equal(pageDefaults.sidebarSpeed,570);
-  assert.equal(pageDefaults.sidebarMarker,true);
-  assert.equal(pageDefaults.sidebarSweepLightStart,'#001A40');
-  assert.equal(pageDefaults.sidebarSweepLightEnd,'#003780');
-  assert.equal(pageDefaults.sidebarSweepDarkStart,'#001A40');
-  assert.equal(pageDefaults.sidebarSweepDarkEnd,'#003780');
-  assert.equal(validatePageAppearance({sidebarFinish:'sapphireSweep'}).sidebarFinish,'sapphireSweep');
-  assert.equal(validatePageAppearance({navigation:'classic',tabActiveSize:34,tabInactiveSize:12,tabCurve:10,tabSpeed:750}).navigation,'classic');
-  const sidebar=validatePageAppearance({sidebarPalette:'deepAtlantic',sidebarFinish:'liquidGlass',sidebarCustomColor:'#3571AA',
-    sidebarMarkerColor:'#B9D9FF',sidebarMarker:false,sidebarReflections:.68,sidebarSpeed:430});
-  assert.equal(sidebar.sidebarPalette,'deepAtlantic');
-  assert.equal(sidebar.sidebarFinish,'liquidGlass');
-  assert.equal(sidebar.sidebarMarker,false);
+  assert.equal(pageDefaults.sidebarFinish,'liquidGlass');
+  for(const [old,current] of Object.entries({original:'matte',deepGradient:'liquidGlass',liquidGlass:'liquidGlass',frostedGlass:'satin',sapphireSweep:'lateralSweep'})){
+    assert.deepEqual(validatePageAppearance({sidebarPalette:'deepAtlantic',sidebarFinish:old,sidebarMarker:false,sidebarSpeed:430}),
+      {sidebarPalette:'deepAtlantic',sidebarFinish:current});
+  }
+  for(const sidebarPalette of ['corporateSapphire','corporateSteel','sapphireMetal','petroleumObsidian','deepAtlantic']){
+    for(const sidebarFinish of ['liquidGlass','anodizedMetal','lateralSweep','satin','matte']){
+      assert.deepEqual(validatePageAppearance({sidebarPalette,sidebarFinish}),{sidebarPalette,sidebarFinish});
+    }
+  }
   assert.throws(()=>validatePageAppearance({sidebarCustomColor:'url(https://invalid.local)'}));
   assert.equal(validatePageAppearance({frame:'petroleum',frameGap:10,frameRadius:20,contentRadius:18,contentPadding:20,shellShadow:.5,surfaceContrast:.5,sidebarTint:.4}).frame,'petroleum');
   assert.equal(validateSettings(newSettings()).page,undefined);

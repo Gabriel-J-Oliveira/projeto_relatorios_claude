@@ -1,8 +1,8 @@
 import {chart,dispose,trend,grouped,spark,summaryDonut,divergentBars,colors} from './charts.mjs?v=07';
-import {ringFinish,families,targets,ranges,sliders,presets,newSettings,readSettings,resolveStyle,validateSettings,checkedStyle,paletteFor} from './chart-styles.mjs?v=07';
+import {ringFinish,families,targets,ranges,sliders,presets,newSettings,readSettings,resolveStyle,validateSettings,checkedStyle,paletteFor} from './chart-styles.mjs?v=08';
 import {END,days,iso,filtered,groups,alignedTrend,comparison,value,format,number,statuses} from './data.mjs';
 import {expenseCategoryVariations} from './metric-spotlight.mjs';
-import {identityDefault,referencePageAppearance} from './identity.mjs?v=07';
+import {identityDefault,referencePageAppearance} from './identity.mjs?v=11';
 
 const storageKey='rv.analytics.03.charts';
 const collectionKey='rv.analytics.03.saved';

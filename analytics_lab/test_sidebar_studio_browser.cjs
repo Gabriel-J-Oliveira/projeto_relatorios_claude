@@ -13,8 +13,9 @@ async function run(){
     page.on('console',message=>{if(message.type()==='error')errors.push(message.text())});
     await page.goto(url);await page.locator('#report-status canvas').first().waitFor();
     await page.evaluate(()=>{
+      localStorage.setItem('rv.analytics.03.charts',JSON.stringify({version:1,preset:'recommended',families:{},charts:{}}));
       const key='rv.analytics.01.design',design=JSON.parse(localStorage.getItem(key)||'{}');
-      Object.assign(design,{frame:'petroleum',navigation:'classic',theme:'dark',sidebarPalette:'corporateSapphire',sidebarFinish:'liquidGlass'});
+      Object.assign(design,{frame:'petroleum',navigation:'classic',theme:'dark',sidebarPalette:'corporateSapphire',sidebarFinish:'deepGradient'});
       localStorage.setItem(key,JSON.stringify(design));
     });
     await page.reload();await page.locator('#report-status canvas').first().waitFor();
@@ -29,37 +30,48 @@ async function run(){
     await page.locator('#playground').click();
     assert.equal(await page.locator('.sidebar-preview').count(),2);
     if(out)await page.locator('.sidebar-preview-grid').screenshot({path:path.join(out,'sidebar-studio-theme-comparison.png')});
-    await page.locator('#design-sidebarPalette').selectOption('deepAtlantic');
-    assert.equal(await root.getAttribute('data-sidebar-palette'),'deepAtlantic');
-    await page.locator('#design-sidebarFinish').selectOption('frostedGlass');
-    assert.equal(await root.getAttribute('data-sidebar-finish'),'frostedGlass');
-    await page.locator('#design-sidebarFinish').selectOption('deepGradient');
-    await page.locator('#design-sidebarFinish').selectOption('original');
-    await page.locator('#design-sidebarFinish').selectOption('liquidGlass');
-    await page.locator('#design-theme').selectOption('dark');
-    for(const [finish,name] of [['original','sidebar-original-dark'],['deepGradient','sidebar-deep-gradient-dark'],['frostedGlass','sidebar-frosted-glass-dark'],['liquidGlass','sidebar-liquid-glass-dark'],['sapphireSweep','sidebar-sapphire-sweep-dark']]){
-      await page.locator('#design-sidebarFinish').selectOption(finish);
-      if(out)await page.locator('.sidebar').screenshot({path:path.join(out,name+'.png')});
+    const paletteSelect=page.locator('#design-sidebarPalette'),finishSelect=page.locator('#design-sidebarFinish');
+    assert.equal(await paletteSelect.locator('option').count(),5);
+    assert.equal(await finishSelect.locator('option').count(),5);
+    assert.equal(await page.locator('.sidebar-studio input[type=range]').count(),0);
+    const sidebar=page.locator('.sidebar');
+    const snapshot=()=>sidebar.evaluate(el=>{
+      const style=getComputedStyle(el);
+      const marker=getComputedStyle(el.querySelector('.sidebar-selection'),'::after');
+      return {paint:getComputedStyle(el,'::before').backgroundImage,border:style.borderTopWidth,
+        marker:[marker.width,marker.height,marker.right,marker.backgroundColor]};
+    });
+    const palettes=['corporateSapphire','corporateSteel','sapphireMetal','petroleumObsidian','deepAtlantic'];
+    const finishes=['liquidGlass','anodizedMetal','lateralSweep','satin','matte'];
+    for(const theme of ['dark','light']){
+      await page.locator('#design-theme').selectOption(theme);
+      const liquidPaints=new Set();
+      for(const palette of palettes){
+        await paletteSelect.selectOption(palette);
+        assert.equal(await root.getAttribute('data-sidebar-finish'),await finishSelect.inputValue());
+        const paints=new Set();
+        let markerGeometry;
+        for(const finish of finishes){
+          await finishSelect.selectOption(finish);
+          assert.equal(await root.getAttribute('data-sidebar-palette'),palette);
+          assert.equal(await root.getAttribute('data-sidebar-finish'),finish);
+          const {paint,border,marker}=await snapshot();
+          assert.notEqual(paint,'none');
+          assert.equal(border,'0px');
+          markerGeometry??=marker;
+          assert.deepEqual(marker,markerGeometry);
+          paints.add(paint);
+          if(finish==='liquidGlass')liquidPaints.add(paint);
+          if(out&&(palette==='corporateSapphire'||theme==='dark'&&finish==='liquidGlass')){
+            await page.locator('.sidebar-preview[data-theme='+theme+']').screenshot({path:path.join(out,theme+'-'+palette+'-'+finish+'.png')});
+          }
+        }
+        assert.equal(paints.size,5);
+      }
+      assert.equal(liquidPaints.size,5);
     }
-    const sweep=page.locator('.sidebar');
-    assert.match(await sweep.evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient\(90deg/);
-    await page.locator('#design-sidebarSweepDarkStart').fill('#001A40');
-    await page.locator('#design-sidebarSweepDarkEnd').fill('#003780');
-    await page.locator('#design-sidebarSweepDarkExtent').fill('0.32');
-    await page.locator('#design-sidebarSweepDarkIntensity').fill('0.92');
-    await page.locator('#design-sidebarSweepDarkSoftness').fill('0.3');
-    await page.locator('#design-sidebarSweepDarkDirection').fill('90');
-    await page.locator('#design-theme').selectOption('light');
-    await page.locator('#design-sidebarFinish').selectOption('sapphireSweep');
-    assert.match(await sweep.evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient\(90deg/);
-    if(out)await sweep.screenshot({path:path.join(out,'sidebar-sapphire-sweep-light.png')});
-    await page.locator('#design-sidebarCustomColor').fill('#3571AA');
-    assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--sidebar-custom-color').trim()),'#3571AA');
-    await page.locator('#design-sidebarGlow').fill('0.9');
-    assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--sidebar-glow').trim()),'90%');
-    await page.locator('#design-sidebarMarker').uncheck();
-    assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--sidebar-marker-display').trim()),'none');
-    await page.locator('#design-sidebarMarker').check();
+    await paletteSelect.selectOption('deepAtlantic');
+    await finishSelect.selectOption('liquidGlass');
     assert.equal(await page.locator('#content').getAttribute('data-page'),'overview');
     assert.equal(await page.locator('#navigation .nav-btn.active').count(),1);
     assert.deepEqual(errors,[]);
@@ -78,7 +90,7 @@ async function run(){
     await page.getByText('Alterações aplicadas salvas.').waitFor();
     assert.equal(await page.evaluate(()=>localStorage.getItem('rv.analytics.03.charts')),chartsBeforeSave);
     await page.locator('#chart-studio').waitFor({state:'hidden'});
-    await page.locator('[data-action="chart-studio"]').click();
+    await page.locator('#open-studio').click();
     await page.locator('#chart-studio[open]').waitFor();
     assert.equal(await page.locator('[data-studio^="style:"][aria-pressed="true"]').getAttribute('data-studio'),trendStyleBeforeSave);
     const download=page.waitForEvent('download');
@@ -87,18 +99,18 @@ async function run(){
     const exported=JSON.parse(fs.readFileSync(pathName,'utf8'));
     assert.equal(exported.page.sidebarPalette,'deepAtlantic');
     assert.equal(exported.page.sidebarFinish,'liquidGlass');
-    assert.equal(exported.page.sidebarCustomColor,'#3571AA');
+    assert.equal(Object.hasOwn(exported.page,'sidebarCustomColor'),false);
     exported.page.sidebarPalette='petroleumObsidian';
     exported.page.sidebarFinish='deepGradient';
     await page.locator('#studio-import').setInputFiles({name:'sidebar.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(exported))});
     await page.getByText('Configuração importada e aplicada.').waitFor();
     assert.equal(await root.getAttribute('data-sidebar-palette'),'petroleumObsidian');
-    assert.equal(await root.getAttribute('data-sidebar-finish'),'deepGradient');
+    assert.equal(await root.getAttribute('data-sidebar-finish'),'liquidGlass');
     await page.locator('#chart-studio [data-studio="close"]').click();
     await page.reload();await page.locator('#report-status canvas').first().waitFor();
     assert.equal(await root.getAttribute('data-sidebar-palette'),'petroleumObsidian');
-    assert.equal(await root.getAttribute('data-sidebar-finish'),'deepGradient');
-    console.log('Sidebar Studio Playwright OK: Sapphire Sweep claro/escuro, controles ao vivo, exportação/importação e salvamento sem aplicar previews pendentes.');
+    assert.equal(await root.getAttribute('data-sidebar-finish'),'liquidGlass');
+    console.log('Sidebar Studio Playwright OK: 25 combinações em cada tema, marcador fixo, importação legada e persistência.');
   }finally{await browser.close()}
 }
 run().catch(error=>{console.error(error);process.exitCode=1});
