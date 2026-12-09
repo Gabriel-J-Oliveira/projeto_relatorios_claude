@@ -1390,6 +1390,12 @@ class RelatorioTecnico(models.Model):
         return _valor_monetario(total)
 
     @property
+    def total_despesas_itens(self):
+        return _valor_monetario(
+            self.total_despesas_tecnico + self.total_despesas_empresa
+        )
+
+    @property
     def total_km(self):
         total = Decimal("0.00")
         for trecho in self.trechos.all():

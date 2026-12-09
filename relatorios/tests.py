@@ -7460,6 +7460,35 @@ class RelatorioTecnicoFlowTests(TestCase):
         self.assertEqual(relatorio.total_aprovado, Decimal("215.00"))
         self.assertEqual(relatorio.valor_removido_reembolso, Decimal("137.50"))
 
+    def test_total_despesas_renderiza_centavos_sem_truncar(self):
+        relatorio = self.criar_relatorio("RT-2026-CENTAVOS")
+        ItemDespesa.objects.create(
+            relatorio=relatorio,
+            ordem=0,
+            data="2026-05-02",
+            tipo="alimentacao",
+            descricao="Despesa paga pelo técnico",
+            valor=Decimal("1200.67"),
+            quem_pagou="tecnico",
+        )
+        ItemDespesa.objects.create(
+            relatorio=relatorio,
+            ordem=1,
+            data="2026-05-02",
+            tipo="hospedagem",
+            descricao="Despesa paga pela empresa",
+            valor=Decimal("80.89"),
+            quem_pagou="empresa",
+        )
+
+        response = self.client.get(
+            reverse("relatorios:relatorio_detail", kwargs={"pk": relatorio.pk})
+        )
+
+        self.assertEqual(relatorio.total_despesas_itens, Decimal("1281.56"))
+        self.assertContains(response, 'id="total-despesas-solicitadas"')
+        self.assertRegex(response.content.decode(), r"R\$\s*1[.,]?281[,.]56")
+
     def test_resumo_financeiro_km_usa_reembolso_tecnico_e_separa_cobranca_cliente(self):
         self.cliente.valor_km = Decimal("1.85")
         self.cliente.save(update_fields=["valor_km"])
