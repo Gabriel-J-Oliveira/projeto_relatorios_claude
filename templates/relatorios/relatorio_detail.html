@@ -625,8 +625,8 @@
             <tfoot class="table-light fw-semibold">
               <tr>
                 <td colspan="3" class="ps-3 small text-end text-muted">Total despesas</td>
-                <td class="small fw-bold text-success">
-                  R$ {{ relatorio.total_despesas_tecnico|add:relatorio.total_despesas_empresa|floatformat:2 }}
+                <td class="small fw-bold text-success" id="total-despesas-solicitadas">
+                  R$ {{ relatorio.total_despesas_itens|floatformat:2 }}
                 </td>
                 <td class="small fw-bold text-success" id="total-aprovado-despesas">R$ {{ relatorio.total_aprovado_despesas|floatformat:2 }}</td>
                 <td colspan="3"></td>
