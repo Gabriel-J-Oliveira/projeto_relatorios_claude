@@ -4187,6 +4187,47 @@ class HospedagemPeriodoTests(TestCase):
         self.assertEqual(despesa.valor_politica, Decimal("1750.00"))
         self.assertFalse(despesa.acima_politica)
 
+    def test_politica_hospedagem_porto_alegre_aplica_limite_por_diaria(self):
+        tecnico = Tecnico.objects.create(
+            nome="Tecnico Porto Alegre",
+            email="hospedagem-porto-alegre@example.com",
+        )
+        cliente = Cliente.objects.create(nome="Cliente Porto Alegre")
+        relatorio = RelatorioTecnico.objects.create(
+            numero=900102,
+            cliente=cliente,
+            tecnico_responsavel=tecnico,
+            cidade_atendimento="Porto Alegre",
+            uf_atendimento="RS",
+            data_inicio=date(2026, 8, 18),
+            data_fim=date(2026, 8, 21),
+            motivo="Hospedagem",
+        )
+        PoliticaValor.objects.create(
+            chave="HOSPEDAGEM_PORTO_ALEGRE",
+            tipo_politica=PoliticaValor.TipoPolitica.HOSPEDAGEM,
+            tipo_despesa=TipoDespesa.HOSPEDAGEM,
+            cidade="Porto Alegre",
+            descricao="Hospedagem Porto Alegre",
+            limite_valor=Decimal("450.00"),
+            vigencia_inicio=date(2026, 1, 1),
+            ativo=True,
+        )
+        despesa = ItemDespesa.objects.create(
+            relatorio=relatorio,
+            data=date(2026, 8, 18),
+            tipo=TipoDespesa.HOSPEDAGEM,
+            descricao="Hotel Porto Alegre",
+            valor=Decimal("2351.16"),
+            data_inicio_hospedagem=date(2026, 8, 18),
+            data_fim_hospedagem=date(2026, 8, 21),
+        )
+
+        self.assertEqual(despesa.quantidade_diarias_hospedagem, 3)
+        self.assertEqual(despesa.valor_politica_diaria, Decimal("450.00"))
+        self.assertEqual(despesa.valor_politica, Decimal("1350.00"))
+        self.assertEqual(despesa.excesso_politica, Decimal("1001.16"))
+
 
 class PoliticaValorEscopoEmpresaTests(TestCase):
     def setUp(self):

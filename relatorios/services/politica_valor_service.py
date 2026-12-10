@@ -204,6 +204,7 @@ def _cidade_chave(cidade):
         "ITAJAI": "ITAJAI",
         "CAMPO GRANDE": "CAMPO_GRANDE",
         "DOURADOS": "DOURADOS",
+        "PORTO ALEGRE": "PORTO_ALEGRE",
     }
     for nome, chave in mapa.items():
         if nome in normalizada:
