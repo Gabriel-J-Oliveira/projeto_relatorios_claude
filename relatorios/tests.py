@@ -4149,7 +4149,10 @@ class HospedagemPeriodoTests(TestCase):
 
     def test_limite_politica_hospedagem_multiplica_diarias(self):
         usuario = get_user_model().objects.create_user("hospedagem")
-        tecnico = Tecnico.objects.create(nome="Tecnico Hospedagem", usuario=usuario)
+        tecnico = Tecnico.objects.create(
+            nome="Tecnico Hospedagem",
+            email="tecnico-hospedagem@example.com",
+        )
         cliente = Cliente.objects.create(nome="Cliente Hospedagem", cidade="Curitiba", uf="PR")
         relatorio = RelatorioTecnico.objects.create(
             numero=900101,
