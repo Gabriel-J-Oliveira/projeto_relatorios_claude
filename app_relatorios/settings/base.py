@@ -234,6 +234,7 @@ SECURE_HSTS_INCLUDE_SUBDOMAINS = config(
     cast=bool,
 )
 SECURE_HSTS_PRELOAD = config("SECURE_HSTS_PRELOAD", default=False, cast=bool)
+CSRF_FAILURE_VIEW = "relatorios.views_csrf.csrf_failure"
 
 
 # Cache operacional. Em producao multiworker pode ser substituido por Redis/Memcached

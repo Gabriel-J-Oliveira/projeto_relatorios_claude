@@ -228,6 +228,11 @@
               Usuário ou senha inválidos.
             </div>
           {% endif %}
+          {% if csrf_refresh_message %}
+            <div class="alert alert-info login-alert py-2 px-3 small mb-3" role="status">
+              {{ csrf_refresh_message }}
+            </div>
+          {% endif %}
 
           <form method="post" novalidate>
             {% csrf_token %}
@@ -279,5 +284,46 @@
       </div>
     </section>
   </main>
+  <script>
+    (() => {
+      const form = document.querySelector('form[method="post"]');
+      if (!form) return;
+      const cookieValue = () => {
+        const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]*)/);
+        return match ? match[1] : "";
+      };
+      let initialCookie = cookieValue();
+      let refreshing = false;
+      const refreshPage = async () => {
+        if (refreshing) return;
+        refreshing = true;
+        let url = new URL(window.location.href);
+        url.searchParams.set("csrf_refresh", "1");
+        try {
+          const response = await fetch(window.location.href, {
+            method: "GET",
+            cache: "no-store",
+            credentials: "same-origin",
+            headers: { "X-Requested-With": "XMLHttpRequest" },
+          });
+          if (!response.ok) throw new Error("login refresh failed");
+          window.location.replace(url.href);
+        } catch {
+          refreshing = false;
+          window.location.reload();
+        }
+      };
+      window.addEventListener("pageshow", (event) => {
+        if (event.persisted || cookieValue() !== initialCookie || !cookieValue()) refreshPage();
+      });
+      form.addEventListener("submit", (event) => {
+        const currentCookie = cookieValue();
+        if (!currentCookie || currentCookie !== initialCookie) {
+          event.preventDefault();
+          refreshPage();
+        }
+      });
+    })();
+  </script>
 </body>
 </html>
