@@ -353,13 +353,23 @@ class PdfInternoVisualTests(SimpleTestCase):
         self.assertEqual(resultado.total_reembolso_tecnico, Decimal("-6.50"))
         self.assertEqual(resultado.status_valor_beneficiario, "Saldo a devolver à empresa")
 
-    def test_nao_reembolsavel_e_rejeitado_nao_sugerem_pagamento_ou_cobranca(self):
+    def test_nao_reembolsavel_preserva_reembolso_tecnico_sem_cobranca_cliente(self):
         pdf = self.criar_pdf_contabil(tipo_reembolso="nao_reembolsavel")
         pdf.totais.total_despesas_tecnico = Decimal("35.00")
         pdf.totais.total_a_reembolsar = Decimal("35.00")
         resultado = _aplicar_visao_contabil(pdf)
-        self.assertEqual(resultado.status_valor_beneficiario, "Custo da empresa responsável")
+        self.assertEqual(resultado.total_reembolso_tecnico, Decimal("35.00"))
+        self.assertEqual(resultado.status_valor_beneficiario, "Valor aprovado para pagamento")
         self.assertFalse(resultado.exibe_cobranca_cliente)
+
+        pdf.relatorio.tecnico_reembolso_nome = "Técnico beneficiário"
+        pdf.relatorio.empresa_grupo_label = "CONTROLSUL"
+        html = render_to_string("relatorios/pdf/interno.html", {"pdf": pdf, "empresa": "CONTROLSUL"})
+        self.assertIn("Técnico beneficiário", html)
+        self.assertIn("Empresa responsável pelo custo: CONTROLSUL", html)
+        self.assertIn("Reembolso ao técnico", html)
+        self.assertIn("Valor líquido a reembolsar ao técnico", html)
+        self.assertNotIn("Saldo contábil (não representa reembolso)", html)
 
         pdf = self.criar_pdf_contabil(status="rejeitado")
         pdf.totais.total_a_reembolsar = Decimal("35.00")

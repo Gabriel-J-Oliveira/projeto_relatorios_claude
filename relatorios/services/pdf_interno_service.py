@@ -860,9 +860,7 @@ def _aplicar_visao_contabil(pdf):
             - _money(pdf.totais.valor_adiantamento)
         )
     pdf.total_reembolso_tecnico = _money(total_reembolso)
-    if pdf.relatorio.tipo_reembolso == "nao_reembolsavel":
-        pdf.status_valor_beneficiario = "Custo da empresa responsável"
-    elif pdf.relatorio.status == StatusRelatorio.REJEITADO:
+    if pdf.relatorio.status == StatusRelatorio.REJEITADO:
         pdf.status_valor_beneficiario = "Relatório rejeitado — valor não liberado para pagamento"
     elif pdf.relatorio.status == StatusRelatorio.APROVADO and pdf.total_reembolso_tecnico < 0:
         pdf.status_valor_beneficiario = "Saldo a devolver à empresa"

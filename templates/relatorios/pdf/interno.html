@@ -77,14 +77,10 @@
   </section>
 
   <section class="beneficiario">
-    {% if pdf.relatorio.tipo_reembolso == "nao_reembolsavel" %}
-    <span class="label">Empresa responsável pelo custo</span>
-    <strong>{{ pdf.relatorio.empresa_grupo_label|default:"Não informado" }}</strong>
-    {% else %}
     <span class="label">Beneficiário do reembolso</span>
     <strong>{{ pdf.relatorio.tecnico_reembolso_nome|default:"Não informado" }}</strong>
     {% if pdf.relatorio.tecnico_reembolso_fallback_historico %}<small>Indicação histórica: único técnico participante.</small>{% endif %}
-    {% endif %}
+    {% if pdf.relatorio.tipo_reembolso == "nao_reembolsavel" %}<small>Empresa responsável pelo custo: {{ pdf.relatorio.empresa_grupo_label|default:"Não informado" }}</small>{% endif %}
     <small>{{ pdf.status_valor_beneficiario }}</small>
   </section>
 
@@ -98,16 +94,16 @@
     {% if pdf.km_divergencia_ressarcivel %}<p class="accounting-note">KM percorrido e KM ressarcível diferem por rejeições ou ajustes. KM elegível ao ressarcimento: <strong>{{ pdf.km_ressarcivel|floatformat:2 }} km</strong>.</p>{% endif %}
     <div class="financial-panels">
       <div class="financial-panel reimbursement-panel">
-        <h3>{% if pdf.relatorio.tipo_reembolso == "nao_reembolsavel" %}Composição financeira do relatório{% else %}Reembolso ao técnico{% endif %}</h3>
-        {% if pdf.relatorio.tipo_reembolso != "nao_reembolsavel" %}<p class="panel-beneficiary"><span>Beneficiário</span><strong>{{ pdf.relatorio.tecnico_reembolso_nome|default:"Não informado" }}</strong></p>{% endif %}
+        <h3>Reembolso ao técnico</h3>
+        <p class="panel-beneficiary"><span>Beneficiário</span><strong>{{ pdf.relatorio.tecnico_reembolso_nome|default:"Não informado" }}</strong></p>
         <dl class="financial-breakdown">
           <div><dt>Despesas aprovadas pagas pelo técnico</dt><dd>R$ {{ pdf.total_despesas_tecnico_aprovadas|floatformat:2 }}</dd></div>
-          <div><dt>{% if pdf.relatorio.tipo_reembolso == "nao_reembolsavel" %}Valor de KM atribuído ao técnico{% else %}Reembolso de quilometragem{% endif %}</dt><dd>R$ {{ pdf.total_km_reembolso_tecnico|floatformat:2 }}</dd></div>
+          <div><dt>Reembolso de quilometragem ao técnico</dt><dd>R$ {{ pdf.total_km_reembolso_tecnico|floatformat:2 }}</dd></div>
           <div><dt>Adiantamentos</dt><dd>− R$ {{ pdf.totais.valor_adiantamento|floatformat:2 }}</dd></div>
           {% if pdf.totais.valor_removido_reembolso %}<div><dt>Valores removidos/ajustados</dt><dd>R$ {{ pdf.totais.valor_removido_reembolso|floatformat:2 }}</dd></div>{% endif %}
           <div><dt>Despesas pagas pela empresa (fora do reembolso)</dt><dd>R$ {{ pdf.total_despesas_empresa_aprovadas|floatformat:2 }}</dd></div>
         </dl>
-        <div class="net-balance"><span>{% if pdf.relatorio.tipo_reembolso == "nao_reembolsavel" %}Saldo contábil (não representa reembolso){% elif pdf.total_reembolso_tecnico < 0 %}Valor líquido a devolver à empresa{% elif pdf.total_reembolso_tecnico == 0 %}Valor líquido{% else %}Valor líquido a receber{% endif %}</span><strong>R$ {{ pdf.total_reembolso_tecnico|floatformat:2 }}</strong></div>
+        <div class="net-balance"><span>{% if pdf.total_reembolso_tecnico < 0 %}Valor líquido a devolver à empresa{% elif pdf.total_reembolso_tecnico == 0 %}Valor líquido do reembolso{% else %}Valor líquido a reembolsar ao técnico{% endif %}</span><strong>R$ {{ pdf.total_reembolso_tecnico|floatformat:2 }}</strong></div>
       </div>
       <div class="financial-panel client-panel">
         {% if pdf.exibe_cobranca_cliente %}
