@@ -60,6 +60,27 @@ class LoginCsrfRecoveryTests(TestCase):
         self.assertIn("csrf_refresh=1", response["Location"])
         self.assertFalse(self.client.session.get("_auth_user_id"))
 
+    def test_two_login_tabs_recover_after_first_tab_rotates_csrf_cookie(self):
+        first_tab = self.client
+        first_token = self.csrf_token()
+        second_tab = Client(enforce_csrf_checks=True)
+        second_response = second_tab.get(reverse("login"))
+        second_token = re.search(
+            rb'name="csrfmiddlewaretoken" value="([^"]+)"', second_response.content
+        ).group(1).decode()
+        first_login = first_tab.post(reverse("login"), {
+            "username": "csrf-user", "password": "Test-password-123!",
+            "csrfmiddlewaretoken": first_token,
+        })
+        self.assertEqual(first_login.status_code, 302)
+        second_tab.cookies["csrftoken"] = first_tab.cookies["csrftoken"].value
+        stale_post = second_tab.post(reverse("login"), {
+            "username": "csrf-user", "password": "not-reused",
+            "csrfmiddlewaretoken": second_token,
+        })
+        self.assertEqual(stale_post.status_code, 302)
+        self.assertIn("csrf_refresh=1", stale_post["Location"])
+
     def test_external_next_is_discarded(self):
         token = self.csrf_token()
         self.client.cookies["csrftoken"] = get_random_string(32)

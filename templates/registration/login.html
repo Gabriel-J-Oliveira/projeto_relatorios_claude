@@ -288,11 +288,12 @@
     (() => {
       const form = document.querySelector('form[method="post"]');
       if (!form) return;
-      const cookieValue = () => {
-        const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]*)/);
-        return match ? match[1] : "";
+      const cookieValues = () => {
+        return Array.from(document.cookie.matchAll(/(?:^|;\s*)csrftoken=([^;]*)/g), match => match[1]);
       };
-      let initialCookie = cookieValue();
+      const initialCookies = cookieValues();
+      const cookieState = (values) => values.length === 1 ? values[0] : "";
+      const initialCookie = cookieState(initialCookies);
       let refreshing = false;
       const refreshPage = async () => {
         if (refreshing) return;
@@ -314,11 +315,13 @@
         }
       };
       window.addEventListener("pageshow", (event) => {
-        if (event.persisted || cookieValue() !== initialCookie || !cookieValue()) refreshPage();
+        const currentCookies = cookieValues();
+        if (event.persisted || currentCookies.length !== 1 || cookieState(currentCookies) !== initialCookie) refreshPage();
       });
       form.addEventListener("submit", (event) => {
-        const currentCookie = cookieValue();
-        if (!currentCookie || currentCookie !== initialCookie) {
+        const currentCookies = cookieValues();
+        const currentCookie = cookieState(currentCookies);
+        if (currentCookies.length !== 1 || !currentCookie || currentCookie !== initialCookie) {
           event.preventDefault();
           refreshPage();
         }
