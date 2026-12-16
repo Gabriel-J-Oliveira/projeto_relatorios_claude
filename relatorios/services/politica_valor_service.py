@@ -201,6 +201,7 @@ def _cidade_chave(cidade):
         "PONTA GROSSA": "PONTA_GROSSA",
         "IRATI": "IRATI",
         "SAO PAULO": "SAO_PAULO",
+        "BRASILIA": "BRASILIA",
         "ITAJAI": "ITAJAI",
         "CAMPO GRANDE": "CAMPO_GRANDE",
         "DOURADOS": "DOURADOS",
@@ -267,6 +268,12 @@ def resolver_politica_despesa(
         cidade_chave = _cidade_chave(texto)
         if cidade_chave:
             chave = f"HOSPEDAGEM_{cidade_chave}"
+            politica_especifica = _buscar_chave(chave, data, empresa_grupo=empresa_grupo)
+            if politica_especifica:
+                return _politica_payload(politica_especifica, valor_informado)
+        localidade = _normalizar(tipo_localidade)
+        if localidade in {"CAPITAL", "INTERIOR"}:
+            chave = f"HOSPEDAGEM_{localidade}"
 
     if not chave:
         return None

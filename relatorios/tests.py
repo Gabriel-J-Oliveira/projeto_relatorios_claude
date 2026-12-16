@@ -4209,7 +4209,7 @@ class HospedagemPeriodoTests(TestCase):
             tipo_despesa=TipoDespesa.HOSPEDAGEM,
             cidade="Porto Alegre",
             descricao="Hospedagem Porto Alegre",
-            limite_valor=Decimal("450.00"),
+            limite_valor=Decimal("400.00"),
             vigencia_inicio=date(2026, 1, 1),
             ativo=True,
         )
@@ -4224,9 +4224,45 @@ class HospedagemPeriodoTests(TestCase):
         )
 
         self.assertEqual(despesa.quantidade_diarias_hospedagem, 3)
-        self.assertEqual(despesa.valor_politica_diaria, Decimal("450.00"))
-        self.assertEqual(despesa.valor_politica, Decimal("1350.00"))
-        self.assertEqual(despesa.excesso_politica, Decimal("1001.16"))
+        self.assertEqual(despesa.valor_politica_diaria, Decimal("400.00"))
+        self.assertEqual(despesa.valor_politica, Decimal("1200.00"))
+        self.assertEqual(despesa.excesso_politica, Decimal("1151.16"))
+
+    def test_politica_hospedagem_usa_faixa_generica_por_localidade(self):
+        tecnico = Tecnico.objects.create(nome="Tecnico Interior")
+        cliente = Cliente.objects.create(nome="Cliente Interior")
+        relatorio = RelatorioTecnico.objects.create(
+            numero=900103,
+            cliente=cliente,
+            tecnico_responsavel=tecnico,
+            cidade_atendimento="Cidade Exemplo",
+            uf_atendimento="PR",
+            tipo_localidade="interior",
+            data_inicio=date(2026, 8, 1),
+            data_fim=date(2026, 8, 2),
+            motivo="Hospedagem",
+        )
+        PoliticaValor.objects.create(
+            chave="HOSPEDAGEM_INTERIOR",
+            tipo_politica=PoliticaValor.TipoPolitica.HOSPEDAGEM,
+            tipo_despesa=TipoDespesa.HOSPEDAGEM,
+            tipo_localidade="interior",
+            descricao="Hospedagem interior",
+            limite_valor=Decimal("350.00"),
+            vigencia_inicio=date(2026, 1, 1),
+            ativo=True,
+        )
+        despesa = ItemDespesa(
+            relatorio=relatorio,
+            data=date(2026, 8, 1),
+            tipo=TipoDespesa.HOSPEDAGEM,
+            descricao="Hotel Cidade Exemplo",
+            valor=Decimal("400.00"),
+            data_inicio_hospedagem=date(2026, 8, 1),
+            data_fim_hospedagem=date(2026, 8, 2),
+        )
+        self.assertEqual(despesa.valor_politica_diaria, Decimal("350.00"))
+        self.assertEqual(despesa.valor_politica, Decimal("350.00"))
 
 
 class PoliticaValorEscopoEmpresaTests(TestCase):
