@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views
+from . import corporate_reports_views, views
 
 app_name = "relatorios"
 
@@ -48,6 +48,13 @@ urlpatterns = [
     path("relatorios/legados/<int:pk>/", views.relatorio_legado_detail_view, name="relatorio_legado_detail"),
     path("relatorios/novo/", views.relatorio_form_view, name="relatorio_create"),
     path("relatorios/autosave/", views.relatorio_autosave_view, name="relatorio_autosave"),
+    path("relatorios/corporativas/api/catalogo/", corporate_reports_views.corporate_catalog, name="corporate_catalog"),
+    path("relatorios/corporativas/api/", corporate_reports_views.corporate_requests, name="corporate_requests"),
+    path("relatorios/corporativas/api/<int:pk>/", corporate_reports_views.corporate_request_detail, name="corporate_request_detail"),
+    path("relatorios/corporativas/api/<int:pk>/enviar/", corporate_reports_views.corporate_request_submit, name="corporate_request_submit"),
+    path("relatorios/corporativas/api/<int:pk>/anexos/", corporate_reports_views.corporate_attachment_upload, name="corporate_attachment_upload"),
+    path("relatorios/corporativas/api/<int:pk>/anexos/<int:attachment_pk>/", corporate_reports_views.corporate_attachment_delete, name="corporate_attachment_delete"),
+    path("relatorios/corporativas/api/<int:pk>/anexos/<int:attachment_pk>/preview/", corporate_reports_views.corporate_attachment_preview, name="corporate_attachment_preview"),
     path("relatorios/<int:pk>/", views.relatorio_detail_view, name="relatorio_detail"),
     path("relatorios/<int:pk>/consulta/", views.relatorio_consulta_view, name="relatorio_consulta"),
     path("relatorios/<int:pk>/pdf-reembolso/", views.relatorio_reembolso_pdf_view, name="relatorio_reembolso_pdf"),

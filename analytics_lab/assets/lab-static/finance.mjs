@@ -1,0 +1,120 @@
+const amountKeys=['requested','approved','removed','undecided'];
+
+function centsFor(row,key){
+  if(row.financeSlice&&Number.isInteger(row.financeSlice[key]))return row.financeSlice[key];
+  if(key==='requested')return row.cents||0;
+  if(key==='approved')return row.approvedCents||0;
+  if(key==='removed')return row.removedCents||0;
+  return (row.cents||0)-(row.approvedCents||0)-(row.removedCents||0);
+}
+
+export function financialTotals(rows){
+  const totals=Object.fromEntries(amountKeys.map(key=>[key,0]));
+  for(const row of rows)for(const key of amountKeys)totals[key]+=centsFor(row,key);
+  return totals;
+}
+
+export function financialAllocationRows(rows,dimension){
+  if(dimension!=='client')return rows;
+  return rows.flatMap(row=>{
+    if(row.financeSlice?.clientAllocation)return [row];
+    const allocations=row.clientAllocations||[{client:row.client,requestedCents:row.cents||0,
+      approvedCents:row.approvedCents||0,removedCents:row.removedCents||0,
+      undecidedCents:(row.cents||0)-(row.approvedCents||0)-(row.removedCents||0),
+      source:'Cliente vinculado (simulado)'}];
+    return allocations.map(allocation=>({...row,client:allocation.client,financeSlice:{
+      requested:allocation.requestedCents,approved:allocation.approvedCents,
+      removed:allocation.removedCents,undecided:allocation.undecidedCents,
+      clientAllocation:true,allocationSource:allocation.source,
+    }}));
+  });
+}
+
+export function financialGroups(rows,dimension,measure='requested'){
+  const bins=new Map();
+  for(const row of financialAllocationRows(rows,dimension)){
+    const name=row[dimension]??'Não informado';
+    if(!bins.has(name))bins.set(name,[]);
+    bins.get(name).push(row);
+  }
+  return [...bins].map(([name,items])=>({
+    name,rows:items,totals:financialTotals(items),
+    expenseCount:new Set(items.map(row=>row.id)).size,
+    reportCount:new Set(items.map(row=>row.report)).size,
+    value:financialTotals(items)[measure],
+  })).sort((a,b)=>b.value-a.value||String(a.name).localeCompare(String(b.name),'pt-BR'));
+}
+
+export function financialReports(rows){
+  const bins=new Map();
+  for(const row of rows){
+    if(!bins.has(row.report))bins.set(row.report,[]);
+    bins.get(row.report).push(row);
+  }
+  return [...bins].map(([number,items])=>({number,rows:items,totals:financialTotals(items),
+    expenseCount:new Set(items.map(row=>row.id)).size,
+    title:items[0]?.reportPurpose||'Relatório simulado'})).sort((a,b)=>a.number-b.number);
+}
+
+export function financeInvestigationLevel(rows,dimension,afterReport,measure){
+  if(afterReport)return rows.map(row=>({
+    type:'expense',segment:{expense:row.id},name:'#'+row.id+' · '+(row.description||row.category),
+    rows:[row],totals:financialTotals([row]),expenseCount:1,reportCount:1,
+  }));
+  if(dimension)return financialGroups(rows,dimension,measure).map(group=>({
+    ...group,type:'group',segment:{dimension,value:group.name},
+  }));
+  return financialReports(rows).map(report=>({
+    ...report,type:'report',segment:{report:report.number},reportCount:1,
+    name:'RV-'+String(report.number).padStart(4,'0')+' · '+report.title,
+  }));
+}
+
+export function financePeriodKey(date,grain='month'){
+  if(grain==='year')return date.slice(0,4);
+  if(grain==='quarter')return `${date.slice(0,4)} · T${Math.floor((Number(date.slice(5,7))-1)/3)+1}`;
+  return date.slice(0,7);
+}
+
+export function financialTimeline(rows,grain='month'){
+  const bins=new Map();
+  for(const row of rows){
+    const key=financePeriodKey(row.date,grain);
+    if(!bins.has(key))bins.set(key,[]);
+    bins.get(key).push(row);
+  }
+  return [...bins].map(([key,items])=>({
+    key,rows:items,totals:financialTotals(items),
+    start:items.reduce((min,row)=>row.date<min?row.date:min,items[0].date),
+    end:items.reduce((max,row)=>row.date>max?row.date:max,items[0].date),
+  })).sort((a,b)=>a.start.localeCompare(b.start));
+}
+
+export function financialTimelineSeries(rows,grain='month',range=null){
+  const buckets=financialTimeline(rows,grain);
+  if(!range||buckets.length<2)return buckets;
+  const rangeStart=Date.parse(`${range[0]}T00:00:00Z`),rangeEnd=Date.parse(`${range[1]}T00:00:00Z`);
+  return buckets.filter(({key})=>{
+    let year,monthStart,monthEnd;
+    if(grain==='year'){
+      year=Number(key);monthStart=1;monthEnd=12;
+    }else if(grain==='quarter'){
+      const match=key.match(/^(\d{4}) · T([1-4])$/);if(!match)return true;
+      year=Number(match[1]);monthStart=(Number(match[2])-1)*3+1;monthEnd=monthStart+2;
+    }else{
+      const match=key.match(/^(\d{4})-(\d{2})$/);if(!match)return true;
+      year=Number(match[1]);monthStart=monthEnd=Number(match[2]);
+    }
+    const bucketStart=Date.UTC(year,monthStart-1,1),bucketEnd=Date.UTC(year,monthEnd,0);
+    const overlap=Math.max(0,Math.min(bucketEnd,rangeEnd)-Math.max(bucketStart,rangeStart)+86400000);
+    return overlap/(bucketEnd-bucketStart+86400000)>=.2;
+  });
+}
+
+export function reconcileFinance(rows){
+  const totals=financialTotals(rows);
+  return {...totals,reconciled:totals.approved+totals.removed+totals.undecided,
+    balanced:totals.requested===totals.approved+totals.removed+totals.undecided,
+    expenseCount:new Set(rows.map(row=>row.id)).size,
+    reportCount:new Set(rows.map(row=>row.report)).size};
+}

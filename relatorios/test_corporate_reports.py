@@ -1,0 +1,473 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from unittest import skipIf
+from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.exceptions import ValidationError
+from django.db import close_old_connections, connection
+from django.test import Client, TestCase, TransactionTestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from relatorios.models import (
+    EstadoPermissaoUsuario,
+    PermissaoUsuarioOverride,
+    PerfilUsuario,
+    RelatorioTecnico,
+    HistoricoSolicitacaoCorporativa,
+    ModalidadeSolicitacaoCorporativa,
+    SolicitacaoCorporativa,
+    StatusSolicitacaoCorporativa,
+    Tecnico,
+)
+from relatorios.services.permissoes_service import (
+    CodigoPermissao,
+    usuario_tem_permissao,
+)
+from relatorios.services.usuarios_permissoes_service import (
+    permissoes_usuario_para_ui,
+)
+from relatorios.services.corporate_reports_service import criar_solicitacao_corporativa
+
+
+@override_settings(
+    PERMISSOES_CENTRAL_ENABLED=True,
+    ERP_FULL_ACCESS_USERS=[],
+)
+class CorporateReportPermissionTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.admin = User.objects.create_user(username="admin", password="test")
+        self.user = User.objects.create_user(username="member", password="test")
+
+    def grant(self, user, code, state=EstadoPermissaoUsuario.PERMITIR):
+        PermissaoUsuarioOverride.objects.update_or_create(
+            usuario=user, codigo=code, defaults={"estado": state}
+        )
+
+    def test_new_capabilities_inherit_effective_trip_create_permission(self):
+        self.grant(self.user, CodigoPermissao.RELATORIOS_CRIAR)
+
+        self.assertTrue(usuario_tem_permissao(
+            self.user, CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS
+        ))
+        self.assertTrue(usuario_tem_permissao(
+            self.user, CodigoPermissao.RELATORIOS_CRIAR_CLIENTES_PARCEIROS
+        ))
+        self.assertFalse(usuario_tem_permissao(self.user, CodigoPermissao.FINANCEIRO_ACESSAR))
+        self.assertFalse(PermissaoUsuarioOverride.objects.filter(
+            usuario=self.user,
+            codigo__in=[
+                CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS,
+                CodigoPermissao.RELATORIOS_CRIAR_CLIENTES_PARCEIROS,
+            ],
+        ).exists())
+
+    def test_new_capabilities_can_be_overridden_independently(self):
+        self.grant(self.user, CodigoPermissao.RELATORIOS_CRIAR, EstadoPermissaoUsuario.NEGAR)
+        self.grant(self.user, CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS)
+
+        self.assertTrue(usuario_tem_permissao(
+            self.user, CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS
+        ))
+        self.assertFalse(usuario_tem_permissao(
+            self.user, CodigoPermissao.RELATORIOS_CRIAR_CLIENTES_PARCEIROS
+        ))
+        self.assertFalse(usuario_tem_permissao(self.user, CodigoPermissao.RELATORIOS_CRIAR))
+
+    def test_read_only_profile_still_blocks_new_mutations(self):
+        self.grant(self.user, CodigoPermissao.RELATORIOS_CRIAR)
+        self.grant(self.user, CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL)
+
+        self.assertFalse(usuario_tem_permissao(
+            self.user, CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS
+        ))
+
+    def test_permission_screen_shows_inherited_source_without_redundant_override(self):
+        self.grant(self.user, CodigoPermissao.RELATORIOS_CRIAR)
+        rows = permissoes_usuario_para_ui(self.user, self.admin)
+        by_code = {row.permissao.codigo: row for row in rows}
+
+        row = by_code[CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS]
+        self.assertEqual(row.estado_central, "Permitido")
+        self.assertEqual(row.origem, "Herdado de Criar relatório")
+        self.assertEqual(row.override, "herdar")
+
+
+@override_settings(
+    PERMISSOES_CENTRAL_ENABLED=True,
+    ERP_FULL_ACCESS_USERS=[],
+)
+class CorporateReportApiTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user(
+            username="member", password="test", first_name="Test", last_name="Member",
+            email="member@example.test",
+        )
+        self.other = User.objects.create_user(
+            username="other", password="test", first_name="Other", last_name="Member",
+            email="other@example.test",
+        )
+        PerfilUsuario.objects.create(usuario=self.user, cadastro_confirmado_em=timezone.now())
+        PerfilUsuario.objects.create(usuario=self.other, cadastro_confirmado_em=timezone.now())
+        self.technician = Tecnico.objects.create(
+            nome="Relatório Pessoa",
+            email="report.person@example.test",
+            ad_username="report.person",
+            ativo=True,
+        )
+        self.client = Client()
+        self.client.force_login(self.user)
+        for code in (
+            CodigoPermissao.ERP_ACESSAR,
+            CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS,
+        ):
+            PermissaoUsuarioOverride.objects.create(
+                usuario=self.user, codigo=code, estado=EstadoPermissaoUsuario.PERMITIR
+            )
+
+    def grant(self, user, code, state=EstadoPermissaoUsuario.PERMITIR):
+        PermissaoUsuarioOverride.objects.update_or_create(
+            usuario=user, codigo=code, defaults={"estado": state}
+        )
+
+    def request_data(self):
+        today = timezone.localdate().isoformat()
+        return {
+            "owner": self.technician.nome,
+            "company": "controlsul",
+            "lines": [{
+                    "id": "meal-1",
+                    "category": "Alimentação",
+                    "date": today,
+                    "place": "Refeitório de teste",
+                    "why": "Atendimento externo",
+                    "amount": "42.35",
+                    "payer": "Empresa",
+                    "files": [],
+                }],
+        }
+
+    def test_draft_is_persisted_and_submission_creates_independent_request(self):
+        response = self.client.post(
+            reverse("relatorios:corporate_requests"),
+            data=json.dumps({"origem": "despesas_avulsas", "modalidade": "alimentacao", "data": self.request_data()}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        request_id = response.json()["id"]
+        saved = SolicitacaoCorporativa.objects.get(pk=request_id)
+        self.assertEqual(saved.status, StatusSolicitacaoCorporativa.RASCUNHO)
+        self.assertEqual(saved.dados_formulario["lines"][0]["amount"], "42.35")
+        self.assertEqual(saved.identificador, "DA-0001")
+        self.assertEqual(saved.itens.count(), 1)
+        self.assertEqual(str(saved.itens.get().valor_solicitado), "42.35")
+        self.assertTrue(saved.historico.filter(evento="criada").exists())
+
+        response = self.client.post(reverse(
+            "relatorios:corporate_request_submit", args=[request_id]
+        ))
+        self.assertEqual(response.status_code, 200, response.content)
+        saved.refresh_from_db()
+        self.assertEqual(saved.status, StatusSolicitacaoCorporativa.CONFERENCIA)
+        self.assertEqual(saved.itens.count(), 1)
+        self.assertEqual(str(saved.itens.get().valor_solicitado), "42.35")
+        self.assertEqual(saved.itens.get().pagador, "colaborador")
+        self.assertEqual(RelatorioTecnico.objects.count(), 0)
+
+    def test_modality_ids_are_independent_and_never_reused_after_deletion(self):
+        created = []
+        for modality in ("alimentacao", "hotel", "estacionamento", "uber", "quilometragem"):
+            request = criar_solicitacao_corporativa(
+                origem="despesas_avulsas", modalidade=modality, criado_por=self.user, dados_formulario={},
+            )
+            created.append(request)
+        partners = criar_solicitacao_corporativa(
+            origem="clientes_parceiros", modalidade="clientes_parceiros", criado_por=self.user,
+            dados_formulario={},
+        )
+        self.assertEqual([item.identificador for item in created],
+                         ["DA-0001", "DH-0001", "DE-0001", "DU-0001", "DKM-0001"])
+        self.assertEqual(partners.identificador, "DCP-0001")
+        created[0].delete()
+        next_food = criar_solicitacao_corporativa(
+            origem="despesas_avulsas", modalidade="alimentacao", criado_por=self.user, dados_formulario={},
+        )
+        self.assertEqual(next_food.identificador, "DA-0002")
+
+    def test_modality_is_immutable_and_mixed_categories_are_rejected(self):
+        request = criar_solicitacao_corporativa(
+            origem="despesas_avulsas", modalidade="alimentacao", criado_por=self.user, dados_formulario={},
+        )
+        request.modalidade = "hotel"
+        with self.assertRaises(ValidationError):
+            request.save()
+        payload = self.request_data()
+        payload["lines"].append({"id": "hotel-2", "category": "Hospedagem"})
+        response = self.client.post(
+            reverse("relatorios:corporate_requests"),
+            data=json.dumps({"origem": "despesas_avulsas", "modalidade": "alimentacao", "data": payload}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(SolicitacaoCorporativa.objects.count(), 1)
+
+    def test_kilometer_request_rejects_attachment_at_backend(self):
+        today = timezone.localdate().isoformat()
+        payload = {"lines": [{"id": "km-attachment", "category": "Quilometragem", "date": today,
+                    "origin": "A", "destination": "B", "why": "Rota", "initial": "1", "final": "2"}]}
+        response = self.client.post(
+            reverse("relatorios:corporate_requests"),
+            data=json.dumps({"origem": "despesas_avulsas", "modalidade": "quilometragem", "data": payload}),
+            content_type="application/json",
+        )
+        request_id = response.json()["id"]
+        uploaded = self.client.post(
+            reverse("relatorios:corporate_attachment_upload", args=[request_id]),
+            data={"key": "km-attachment", "file": SimpleUploadedFile("km.pdf", b"%PDF-1.4", content_type="application/pdf")},
+        )
+        self.assertEqual(uploaded.status_code, 400)
+        self.assertFalse(SolicitacaoCorporativa.objects.get(pk=request_id).anexos.exists())
+
+    def test_server_search_filters_by_modality_identifier_and_status(self):
+        first = criar_solicitacao_corporativa(origem="despesas_avulsas", modalidade="alimentacao",
+                                              criado_por=self.user, dados_formulario={})
+        criar_solicitacao_corporativa(origem="despesas_avulsas", modalidade="hotel",
+                                      criado_por=self.user, dados_formulario={})
+        self.grant(self.user, CodigoPermissao.RELATORIOS_VISUALIZAR)
+        response = self.client.get(reverse("relatorios:corporate_requests"), {"q": first.identificador,
+                                     "modalidade": "alimentacao", "status": "rascunho"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([row["identifier"] for row in response.json()["items"]], [first.identificador])
+        self.assertEqual(response.json()["items"][0]["itemCount"], 0)
+        self.assertIn("schemaVersion", response.json())
+
+    def test_draft_can_be_edited_but_submitted_request_is_locked(self):
+        response = self.client.post(
+            reverse("relatorios:corporate_requests"),
+            data=json.dumps({"origem": "despesas_avulsas", "modalidade": "alimentacao", "data": self.request_data()}),
+            content_type="application/json",
+        )
+        request_id = response.json()["id"]
+        changed = self.request_data()
+        changed["company"] = "fiscalmax"
+        response = self.client.put(
+            reverse("relatorios:corporate_request_detail", args=[request_id]),
+            data=json.dumps({"data": changed}), content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(
+            SolicitacaoCorporativa.objects.get(pk=request_id).dados_formulario["company"],
+            "fiscalmax",
+        )
+        response = self.client.post(reverse("relatorios:corporate_request_submit", args=[request_id]))
+        self.assertEqual(response.status_code, 200, response.content)
+        response = self.client.put(
+            reverse("relatorios:corporate_request_detail", args=[request_id]),
+            data=json.dumps({"data": changed}), content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 409)
+
+    def test_type_permission_denial_blocks_direct_create_endpoint(self):
+        PermissaoUsuarioOverride.objects.filter(
+            usuario=self.user,
+            codigo=CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS,
+        ).update(estado=EstadoPermissaoUsuario.NEGAR)
+        response = self.client.post(
+            reverse("relatorios:corporate_requests"),
+            data=json.dumps({"origem": "despesas_avulsas", "modalidade": "alimentacao", "data": {}}),
+            content_type="application/json",
+            raise_request_exception=False,
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(SolicitacaoCorporativa.objects.count(), 0)
+
+    def test_revoked_creation_capability_blocks_catalog_edit_upload_and_submit(self):
+        response = self.client.post(
+            reverse("relatorios:corporate_requests"),
+            data=json.dumps({"origem": "despesas_avulsas", "modalidade": "alimentacao", "data": self.request_data()}),
+            content_type="application/json",
+        )
+        request_id = response.json()["id"]
+        self.grant(self.user, CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS,
+                   EstadoPermissaoUsuario.NEGAR)
+
+        catalog = self.client.get(reverse("relatorios:corporate_catalog"), {"origem": "despesas_avulsas"},
+                                  raise_request_exception=False)
+        edit = self.client.put(
+            reverse("relatorios:corporate_request_detail", args=[request_id]),
+            data=json.dumps({"data": self.request_data()}), content_type="application/json",
+            raise_request_exception=False,
+        )
+        upload = self.client.post(
+            reverse("relatorios:corporate_attachment_upload", args=[request_id]),
+            data={"key": "meal-1", "file": SimpleUploadedFile("r.pdf", b"%PDF-1.4", content_type="application/pdf")},
+            raise_request_exception=False,
+        )
+        submit = self.client.post(
+            reverse("relatorios:corporate_request_submit", args=[request_id]),
+            raise_request_exception=False,
+        )
+        self.assertEqual([catalog.status_code, edit.status_code, upload.status_code, submit.status_code],
+                         [403, 403, 403, 403])
+        saved = SolicitacaoCorporativa.objects.get(pk=request_id)
+        self.assertEqual(saved.status, StatusSolicitacaoCorporativa.RASCUNHO)
+        self.assertEqual(saved.itens.count(), 1)
+
+    def test_another_user_cannot_read_or_edit_owned_request(self):
+        request = criar_solicitacao_corporativa(origem="despesas_avulsas", modalidade="alimentacao",
+                                                criado_por=self.other, dados_formulario={"private": True})
+        response = self.client.get(reverse("relatorios:corporate_request_detail", args=[request.pk]),
+                                   raise_request_exception=False)
+        self.assertEqual(response.status_code, 404)
+
+    def test_explicit_read_denial_hides_even_the_requester_draft(self):
+        request = criar_solicitacao_corporativa(origem="despesas_avulsas", modalidade="alimentacao",
+                                                criado_por=self.user, dados_formulario={"private": True})
+        self.grant(self.user, CodigoPermissao.RELATORIOS_VISUALIZAR, EstadoPermissaoUsuario.NEGAR)
+        response = self.client.get(reverse("relatorios:corporate_request_detail", args=[request.pk]),
+                                   raise_request_exception=False)
+        self.assertEqual(response.status_code, 404)
+
+    def test_km_uses_existing_reimbursement_policy_and_odometer_delta(self):
+        today = timezone.localdate().isoformat()
+        payload = {
+            "owner": self.technician.nome,
+            "company": "controlsul",
+            "car": "Sedan",
+            "plate": "ABC1234",
+            "lines": [{
+                    "id": "km-1", "date": today, "origin": "Base", "destination": "Unidade",
+                    "category": "Quilometragem",
+                    "why": "Atendimento", "initial": "1000", "final": "1025.50", "files": [],
+                }],
+        }
+        response = self.client.post(
+            reverse("relatorios:corporate_requests"),
+            data=json.dumps({"origem": "despesas_avulsas", "modalidade": "quilometragem", "data": payload}),
+            content_type="application/json",
+        )
+        request_id = response.json()["id"]
+        response = self.client.post(reverse(
+            "relatorios:corporate_request_submit", args=[request_id]
+        ))
+        self.assertEqual(response.status_code, 200, response.content)
+        item = SolicitacaoCorporativa.objects.get(pk=request_id).itens.get()
+        self.assertEqual(str(item.km_percorrido), "25.50")
+        self.assertEqual(str(item.tarifa_km_snapshot), "1.3500")
+        self.assertEqual(str(item.valor_solicitado), "34.43")
+
+    def test_clients_and_partners_submission_persists_its_own_contract(self):
+        self.grant(self.user, CodigoPermissao.RELATORIOS_CRIAR_CLIENTES_PARCEIROS)
+        today = timezone.localdate().isoformat()
+        payload = {
+            "owner": self.technician.nome,
+            "company": "controlsul",
+            "client": "Parceiro de teste",
+            "city": "Curitiba - PR",
+            "start": today,
+            "end": today,
+            "purpose": "Atividade institucional",
+            "team": [],
+            "lines": [{
+                "id": "partner-meal-1", "category": "Alimentação", "date": today,
+                "place": "Restaurante de teste", "why": "Reunião com parceiro",
+                "amount": "86.20", "payer": "Empresa", "docType": "Recibo",
+                "docNumber": "R-001", "files": [],
+            }],
+        }
+        response = self.client.post(
+            reverse("relatorios:corporate_requests"),
+            data=json.dumps({"origem": "clientes_parceiros", "modalidade": "clientes_parceiros", "data": payload}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        request_id = response.json()["id"]
+        response = self.client.post(reverse("relatorios:corporate_request_submit", args=[request_id]))
+        self.assertEqual(response.status_code, 200, response.content)
+
+        saved = SolicitacaoCorporativa.objects.get(pk=request_id)
+        self.assertEqual(saved.origem, "clientes_parceiros")
+        self.assertEqual(saved.cliente_nome, "Parceiro de teste")
+        self.assertEqual(saved.itens.get().pagador, "empresa")
+        self.assertEqual(str(saved.itens.get().valor_solicitado), "86.20")
+        self.assertEqual(RelatorioTecnico.objects.count(), 0)
+
+    def test_hotel_checkout_must_be_later_than_checkin(self):
+        today = timezone.localdate().isoformat()
+        payload = self.request_data()
+        payload["lines"] = [{"category": "Hospedagem",
+            "id": "hotel-1", "date": today, "place": "Hotel de teste", "why": "Atendimento",
+            "amount": "280.00", "checkin": today, "checkout": today, "files": [],
+        }]
+        response = self.client.post(
+            reverse("relatorios:corporate_requests"),
+            data=json.dumps({"origem": "despesas_avulsas", "modalidade": "hotel", "data": payload}),
+            content_type="application/json",
+        )
+        request_id = response.json()["id"]
+        response = self.client.post(reverse("relatorios:corporate_request_submit", args=[request_id]))
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("saída", response.json()["error"])
+        saved = SolicitacaoCorporativa.objects.get(pk=request_id)
+        self.assertEqual(saved.status, StatusSolicitacaoCorporativa.RASCUNHO)
+        self.assertEqual(saved.itens.count(), 1)
+
+    def test_attachment_is_bound_to_draft_line_and_preview_is_authenticated(self):
+        payload = self.request_data()
+        payload["lines"][0]["id"] = "stable-meal-key"
+        response = self.client.post(
+            reverse("relatorios:corporate_requests"),
+            data=json.dumps({"origem": "despesas_avulsas", "modalidade": "alimentacao", "data": payload}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        request_id = response.json()["id"]
+        uploaded = SimpleUploadedFile(
+            "comprovante.pdf", b"%PDF-1.4\nfixture\n%%EOF", content_type="application/pdf"
+        )
+        response = self.client.post(
+            reverse("relatorios:corporate_attachment_upload", args=[request_id]),
+            data={"key": "stable-meal-key", "file": uploaded},
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        attachment = SolicitacaoCorporativa.objects.get(pk=request_id).anexos.get()
+        self.addCleanup(lambda: attachment.arquivo.delete(save=False))
+        self.assertEqual(attachment.chave_formulario, "stable-meal-key")
+
+        preview = self.client.get(reverse(
+            "relatorios:corporate_attachment_preview", args=[request_id, attachment.pk]
+        ))
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(b"".join(preview.streaming_content), b"%PDF-1.4\nfixture\n%%EOF")
+
+        self.grant(self.user, CodigoPermissao.RELATORIOS_VISUALIZAR, EstadoPermissaoUsuario.NEGAR)
+        denied = self.client.get(
+            reverse("relatorios:corporate_attachment_preview", args=[request_id, attachment.pk]),
+            raise_request_exception=False,
+        )
+        self.assertEqual(denied.status_code, 404)
+
+
+@skipIf(connection.vendor != "postgresql", "A concorrência do contador exige PostgreSQL.")
+class CorporateReferenceConcurrencyTests(TransactionTestCase):
+    def test_parallel_creation_uses_unique_monotonic_identifiers(self):
+        user = get_user_model().objects.create_user(username="parallel", password="test")
+        workers = 8
+        barrier = Barrier(workers)
+
+        def create_one(_):
+            close_old_connections()
+            barrier.wait(timeout=10)
+            item = criar_solicitacao_corporativa(
+                origem="despesas_avulsas", modalidade="alimentacao", criado_por=user, dados_formulario={},
+            )
+            close_old_connections()
+            return item.identificador
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            identifiers = list(pool.map(create_one, range(workers)))
+        self.assertEqual(len(set(identifiers)), workers)
+        self.assertEqual(set(identifiers), {f"DA-{number:04d}" for number in range(1, workers + 1)})

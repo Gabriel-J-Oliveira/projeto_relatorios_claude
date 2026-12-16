@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="light" data-identity="graphite" data-font="geist" data-integrated="true" data-shell="petroleum" data-navigation="connected" data-sidebar-finish="liquidGlass">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Analytics Lab · Controlsul</title>
+  <link rel="icon" href="lab-static/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="lab-static/vendor/bootstrap.css">
+  <link rel="stylesheet" href="lab-static/vendor/tom-select.css">
+  <link rel="stylesheet" href="lab-static/vendor/flatpickr.css">
+  <link rel="stylesheet" href="lab-static/lab.css?v=35">
+  <link rel="stylesheet" href="lab-static/identity.css?v=13">
+  <link rel="stylesheet" href="lab-static/lab-motion.css?v=9">
+  <link rel="stylesheet" href="lab-static/editorial-records.css?v=2">
+  <link rel="stylesheet" href="lab-static/financial-review.css?v=2">
+  <link rel="stylesheet" href="lab-static/financial-consultation.css?v=4">
+  <link rel="stylesheet" href="lab-static/report-creation.css?v=21">
+  <link rel="stylesheet" href="lab-static/report-liquid-controls.css?v=4">
+  <link rel="stylesheet" href="lab-static/report-creation-v2.css?v=1">
+  <script defer src="lab-static/vendor/lucide.js"></script>
+  <script defer src="lab-static/vendor/echarts.js"></script>
+  <script defer src="lab-static/vendor/gsap.js"></script>
+  <script defer src="lab-static/vendor/flip.js"></script>
+  <script defer src="lab-static/vendor/tom-select.js"></script>
+  <script defer src="lab-static/vendor/flatpickr.js"></script>
+  <script defer src="lab-static/vendor/flatpickr-pt.js"></script>
+  <link rel="stylesheet" href="lab-static/office.css?v=1">
+  <link rel="stylesheet" href="lab-static/form-studio.css">
+  <script type="module" src="lab-static/lab.mjs?v=44"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="./"><span class="brand-icon"><i data-lucide="chart-no-axes-combined"></i></span><span><strong>Analytics Lab</strong><small>CONTROLSUL / RV</small></span></a>
+      <nav id="navigation" aria-label="Navegação principal"></nav>
+      <div class="sidebar-foot"><a href="https://relatorios.control.local/dashboard/"><i data-lucide="arrow-left"></i> Voltar ao ERP</a></div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <span class="top-crumb"><i data-lucide="layers-3"></i> <span id="crumb-area">Relatórios de viagem</span> <i data-lucide="chevron-right"></i> <b id="crumb">Visão geral</b></span>
+        <div class="top-actions">
+          <span class="lab-badge"><span></span> Dados simulados</span>
+          <button id="theme" class="icon-button" title="Alternar tema" aria-label="Alternar tema"><i data-lucide="moon"></i></button>
+          <button id="appearance" type="button" class="icon-button" popovertarget="appearance-panel" title="Aparência" aria-label="Aparência"><i data-lucide="swatch-book" aria-hidden="true"></i></button>
+        </div>
+      </header>
+      <main id="main-scroll">
+        <div id="dashboard-workspace">
+        <section class="connected-header" aria-label="Navegação do dashboard">
+          <div class="connected-tabs">
+            <svg id="connected-surface" class="connected-surface" aria-hidden="true" focusable="false"><path></path></svg>
+            <nav id="connected-navigation" class="connected-navigation" role="tablist" aria-label="Visões do dashboard"></nav>
+          </div>
+          <div class="page-head"><div><p class="eyebrow"><i data-lucide="activity"></i> INTELIGÊNCIA OPERACIONAL</p><h1 id="title">Visão geral</h1><p id="subtitle">Despesas, visitas e deslocamentos em uma só visão.</p></div><div class="dataset" id="dataset"></div></div>
+        </section>
+        <div class="overview-studio-action"><button id="open-studio" class="button studio-entry"><i data-lucide="palette" aria-hidden="true"></i> Personalizar gráficos</button></div>
+        <section class="filters" aria-label="Filtros globais">
+          <div class="filter-grid">
+            <label class="filter-field" title="Data de início do relatório"><span><i data-lucide="calendar-days"></i> Período · início do relatório</span><select id="quick"><option value="90">Últimos 90 dias</option><option value="30">Últimos 30 dias</option><option value="180">Últimos 180 dias</option><option value="all">Todo o histórico</option><option value="custom">Personalizado</option></select></label>
+            <div id="base-filters" class="base-filters"></div>
+            <label class="filter-field compare-field"><span>Comparar com</span><select id="compare"><option value="prev">Período anterior</option><option value="year">Ano anterior</option><option value="none">Não comparar</option></select></label>
+            <button class="button soft" id="more"><i data-lucide="plus"></i> Filtro</button>
+          </div>
+          <div id="custom-period" hidden><label>De <input id="from" autocomplete="off"></label><label>Até <input id="to" autocomplete="off"></label><button class="button soft" id="apply-period">Aplicar</button></div>
+          <div id="extra-filters" class="extra-filters"></div>
+          <div id="chips" class="chips"></div>
+        </section>
+        <div id="status" class="visually-hidden" aria-live="polite"></div>
+        <div id="error" hidden class="state-message" role="alert"></div>
+        <section id="kpis" class="kpis" aria-label="Indicadores principais"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></section>
+        <section id="spotlight" aria-label="Métrica em destaque" hidden></section>
+        <section id="content" aria-label="Visualizações"><div class="skeleton skeleton-main"></div></section>
+        <footer class="footer"><span>Analytics Lab 11</span><span>Dados fictícios · Malhas oficiais IBGE</span></footer>
+        </div>
+        <section id="office" class="office" hidden></section>
+        <section id="reports-workspace" class="editorial-workspace" aria-labelledby="reports-heading" hidden></section>
+        <section id="financial-review-workspace" class="financial-review-workspace" aria-labelledby="financial-review-title" hidden></section>
+        <section id="financial-consultation-workspace" class="financial-consultation" aria-labelledby="financial-consultation-title" hidden></section>
+        <section id="report-create-workspace" class="report-create" aria-labelledby="create-heading" hidden></section>
+        <section id="report-create-v2-workspace" class="living-report" aria-labelledby="living-title" hidden></section>
+      </main>
+    </div>
+  </div>
+  <dialog id="records" class="dialog records"></dialog>
+  <section id="appearance-panel" class="appearance-panel" popover="auto" aria-labelledby="appearance-title">
+    <header><h2 id="appearance-title">Aparência</h2><button type="button" class="icon-button" popovertarget="appearance-panel" popovertargetaction="hide" aria-label="Fechar aparência"><i data-lucide="x" aria-hidden="true"></i></button></header>
+    <fieldset><legend>Modo</legend><div class="appearance-modes">
+      <button type="button" class="button" data-appearance-theme="light" aria-pressed="false"><i data-lucide="sun" aria-hidden="true"></i> Claro</button>
+      <button type="button" class="button" data-appearance-theme="dark" aria-pressed="false"><i data-lucide="moon" aria-hidden="true"></i> Escuro</button>
+    </div></fieldset>
+    <fieldset><legend>Paleta</legend><div id="appearance-palettes" class="global-palette-options"></div></fieldset>
+    <label class="filter-field" for="appearance-finish"><span>Acabamento</span><select id="appearance-finish"></select></label>
+  </section>
+  <dialog id="finance-detail" class="dialog finance-detail" aria-labelledby="finance-detail-title"></dialog>
+  <div id="finance-popover" class="finance-popover" popover="auto" role="dialog" aria-labelledby="finance-popover-title"></div>
+  <dialog id="design" class="dialog design"></dialog>
+  <dialog id="chart-studio" class="dialog chart-studio" aria-labelledby="studio-title"></dialog>
+  <dialog id="filter-dialog" class="dialog filter-dialog" aria-labelledby="filter-dialog-title"></dialog>
+  <dialog id="draft-dialog" class="dialog draft-dialog"></dialog>
+  <dialog id="reports-dialog" class="editorial-dialog" aria-labelledby="reports-dialog-title"></dialog>
+  <div id="reports-popover" class="editorial-popover" popover="auto"></div>
+</body>
+</html>

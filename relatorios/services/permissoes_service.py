@@ -77,6 +77,8 @@ class CodigoPermissao:
     DASHBOARD_GLOBAL = "dashboard.global"
 
     RELATORIOS_CRIAR = "relatorios.criar"
+    RELATORIOS_CRIAR_DESPESAS_AVULSAS = "relatorios.criar_despesas_avulsas"
+    RELATORIOS_CRIAR_CLIENTES_PARCEIROS = "relatorios.criar_clientes_parceiros"
     RELATORIOS_VISUALIZAR = "relatorios.visualizar"
     RELATORIOS_VISUALIZAR_ALHEIOS = "relatorios.visualizar_alheios"
     RELATORIOS_EDITAR = "relatorios.editar"
@@ -199,6 +201,28 @@ def _catalogo():
             EscopoPermissao.GLOBAL,
             _global(usuario_pode_acessar_erp_legado),
             regra_legada="usuario_pode_acessar_erp",
+        ),
+        CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS: PermissaoTecnica(
+            CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS,
+            "Criar despesas avulsas",
+            "Permite criar e enviar solicitações independentes de despesas corporativas.",
+            CategoriaPermissao.RELATORIOS,
+            EscopoPermissao.GLOBAL,
+            _global(lambda usuario: usuario_tem_permissao_legada(
+                usuario, CodigoPermissao.RELATORIOS_CRIAR
+            )),
+            regra_legada="herda relatorios.criar quando não houver override próprio",
+        ),
+        CodigoPermissao.RELATORIOS_CRIAR_CLIENTES_PARCEIROS: PermissaoTecnica(
+            CodigoPermissao.RELATORIOS_CRIAR_CLIENTES_PARCEIROS,
+            "Criar relatório de Clientes e Parceiros",
+            "Permite criar e enviar solicitações de despesas de clientes e parceiros.",
+            CategoriaPermissao.RELATORIOS,
+            EscopoPermissao.GLOBAL,
+            _global(lambda usuario: usuario_tem_permissao_legada(
+                usuario, CodigoPermissao.RELATORIOS_CRIAR
+            )),
+            regra_legada="herda relatorios.criar quando não houver override próprio",
         ),
         CodigoPermissao.RELATORIOS_VISUALIZAR: PermissaoTecnica(
             CodigoPermissao.RELATORIOS_VISUALIZAR,
@@ -801,6 +825,11 @@ def _capacidade_global_central(usuario, codigo):
         return False
     if codigo == CodigoPermissao.RELATORIOS_CRIAR:
         return False
+    if codigo in {
+        CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS,
+        CodigoPermissao.RELATORIOS_CRIAR_CLIENTES_PARCEIROS,
+    }:
+        return _capacidade_global_central(usuario, CodigoPermissao.RELATORIOS_CRIAR)
     return False
 
 

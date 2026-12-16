@@ -117,6 +117,57 @@ class StatusRelatorio(models.TextChoices):
     REJEITADO = "rejeitado", "Rejeitado"
 
 
+class StatusSolicitacaoCorporativa(models.TextChoices):
+    RASCUNHO = "rascunho", "Rascunho"
+    CONFERENCIA = "conferencia_pendente", "Conferência pendente"
+    AJUSTE = "ajuste_pendente", "Ajuste pendente"
+    APROVADO = "aprovado", "Aprovado"
+    REJEITADO = "rejeitado", "Rejeitado"
+
+
+class OrigemSolicitacaoCorporativa(models.TextChoices):
+    DESPESAS_AVULSAS = "despesas_avulsas", "Despesas avulsas"
+    CLIENTES_PARCEIROS = "clientes_parceiros", "Clientes e parceiros"
+
+
+class ModalidadeSolicitacaoCorporativa(models.TextChoices):
+    ALIMENTACAO = "alimentacao", "Alimentação"
+    HOTEL = "hotel", "Hospedagem"
+    ESTACIONAMENTO = "estacionamento", "Estacionamento"
+    UBER = "uber", "Uber"
+    QUILOMETRAGEM = "quilometragem", "Quilometragem"
+    CLIENTES_PARCEIROS = "clientes_parceiros", "Clientes e parceiros"
+
+
+PREFIXO_MODALIDADE_SOLICITACAO = {
+    ModalidadeSolicitacaoCorporativa.ALIMENTACAO: "DA",
+    ModalidadeSolicitacaoCorporativa.HOTEL: "DH",
+    ModalidadeSolicitacaoCorporativa.ESTACIONAMENTO: "DE",
+    ModalidadeSolicitacaoCorporativa.UBER: "DU",
+    ModalidadeSolicitacaoCorporativa.QUILOMETRAGEM: "DKM",
+    ModalidadeSolicitacaoCorporativa.CLIENTES_PARCEIROS: "DCP",
+}
+
+
+class CategoriaDespesaCorporativa(models.TextChoices):
+    ALIMENTACAO = "alimentacao", "Alimentação"
+    ESTACIONAMENTO = "estacionamento", "Estacionamento"
+    HOTEL = "hotel", "Hotel"
+    UBER = "uber", "Uber"
+    QUILOMETRAGEM = "quilometragem", "Quilometragem"
+    PASSAGEM = "passagem", "Passagem"
+    TAXI = "taxi", "Táxi"
+    LOCACAO = "locacao", "Locação"
+    COMBUSTIVEL = "combustivel", "Combustível"
+    PEDAGIO = "pedagio", "Pedágio"
+    OUTROS = "outros", "Outros"
+
+
+class PagadorSolicitacaoCorporativa(models.TextChoices):
+    COLABORADOR = "colaborador", "Colaborador"
+    EMPRESA = "empresa", "Empresa"
+
+
 class TipoRelatorio(models.TextChoices):
     ADMINISTRATIVO = "administrativo", "Administrativo"
     INSTITUCIONAL = "institucional", "Institucional"
@@ -2979,6 +3030,186 @@ class AnexoRelatorio(models.Model):
                 if not anexo:
                     raise
         return anexo
+
+
+# SOLICITAÇÕES CORPORATIVAS (sem relatório de viagem artificial)
+# ─────────────────────────────────────────────────────────────────
+
+
+class SolicitacaoCorporativa(models.Model):
+    origem = models.CharField(max_length=24, choices=OrigemSolicitacaoCorporativa.choices)
+    modalidade = models.CharField(max_length=24, choices=ModalidadeSolicitacaoCorporativa.choices)
+    identificador = models.CharField(max_length=24, unique=True)
+    status = models.CharField(
+        max_length=30,
+        choices=StatusSolicitacaoCorporativa.choices,
+        default=StatusSolicitacaoCorporativa.RASCUNHO,
+        db_index=True,
+    )
+    criado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="solicitacoes_corporativas_criadas",
+    )
+    beneficiario = models.ForeignKey(
+        Tecnico,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="solicitacoes_corporativas_beneficiario",
+    )
+    empresa_grupo = models.CharField(max_length=30, choices=EmpresaGrupo.choices, blank=True)
+    cliente_nome = models.CharField(max_length=180, blank=True)
+    cidade = models.CharField(max_length=160, blank=True)
+    periodo_inicio = models.DateField(null=True, blank=True)
+    periodo_fim = models.DateField(null=True, blank=True)
+    finalidade = models.TextField(blank=True)
+    adiantamento_informado = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True
+    )
+    veiculo = models.CharField(max_length=120, blank=True)
+    placa = models.CharField(max_length=12, blank=True)
+    participantes = models.ManyToManyField(
+        Tecnico,
+        related_name="solicitacoes_corporativas_participante",
+        blank=True,
+    )
+    dados_formulario = models.JSONField(default=dict, blank=True)
+    enviado_em = models.DateTimeField(null=True, blank=True)
+    criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Solicitação corporativa"
+        verbose_name_plural = "Solicitações corporativas"
+        ordering = ["-atualizado_em", "-pk"]
+        indexes = [
+            models.Index(fields=["criado_por", "status", "atualizado_em"]),
+            models.Index(fields=["modalidade", "status", "criado_em"], name="sol_corp_mod_status_date_idx"),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            anterior = type(self).objects.filter(pk=self.pk).values_list("modalidade", flat=True).first()
+            if anterior and anterior != self.modalidade:
+                raise ValidationError({"modalidade": "A modalidade não pode ser alterada após a criação."})
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.identificador or f"{self.get_modalidade_display()} · novo"
+
+
+class SequenciaSolicitacaoCorporativa(models.Model):
+    modalidade = models.CharField(max_length=24, choices=ModalidadeSolicitacaoCorporativa.choices, unique=True)
+    proximo_numero = models.PositiveBigIntegerField(default=1)
+
+
+class HistoricoSolicitacaoCorporativa(models.Model):
+    solicitacao = models.ForeignKey(SolicitacaoCorporativa, on_delete=models.CASCADE, related_name="historico")
+    ator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    evento = models.CharField(max_length=40)
+    detalhes = models.JSONField(default=dict, blank=True)
+    criado_em = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["criado_em", "pk"]
+
+
+class ItemSolicitacaoCorporativa(models.Model):
+    solicitacao = models.ForeignKey(
+        SolicitacaoCorporativa, on_delete=models.CASCADE, related_name="itens"
+    )
+    chave_formulario = models.CharField(max_length=80)
+    ordem = models.PositiveSmallIntegerField(default=0)
+    categoria = models.CharField(max_length=24, choices=CategoriaDespesaCorporativa.choices)
+    data = models.DateField(null=True, blank=True)
+    local = models.CharField(max_length=255, blank=True)
+    origem = models.CharField(max_length=255, blank=True)
+    destino = models.CharField(max_length=255, blank=True)
+    descricao = models.CharField(max_length=255, blank=True)
+    valor_solicitado = models.DecimalField(max_digits=12, decimal_places=2)
+    hodometro_inicial = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    hodometro_final = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    km_percorrido = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    tarifa_km_snapshot = models.DecimalField(max_digits=8, decimal_places=4, null=True, blank=True)
+    entrada_hospedagem = models.DateField(null=True, blank=True)
+    saida_hospedagem = models.DateField(null=True, blank=True)
+    condutor = models.CharField(max_length=180, blank=True)
+    pagador = models.CharField(max_length=16, choices=PagadorSolicitacaoCorporativa.choices)
+    tipo_documento = models.CharField(max_length=20, blank=True)
+    numero_documento = models.CharField(max_length=80, blank=True)
+    observacoes = models.TextField(blank=True)
+
+    class Meta:
+        verbose_name = "Item de solicitação corporativa"
+        verbose_name_plural = "Itens de solicitação corporativa"
+        ordering = ["ordem", "pk"]
+        constraints = [models.UniqueConstraint(
+            fields=["solicitacao", "chave_formulario"], name="uniq_solicitacao_item_chave"
+        )]
+        indexes = [models.Index(fields=["solicitacao", "categoria", "data"])]
+
+    def clean(self):
+        if self.solicitacao_id and self.solicitacao.origem == OrigemSolicitacaoCorporativa.DESPESAS_AVULSAS:
+            if self.categoria != self.solicitacao.modalidade:
+                raise ValidationError("A categoria do item deve corresponder à modalidade da solicitação.")
+        if self.categoria == CategoriaDespesaCorporativa.QUILOMETRAGEM:
+            if self.hodometro_inicial is None or self.hodometro_final is None:
+                raise ValidationError("Informe os dois valores do hodômetro.")
+            if self.hodometro_final <= self.hodometro_inicial:
+                raise ValidationError("O hodômetro final deve ser maior que o inicial.")
+        if (
+            self.solicitacao_id
+            and self.solicitacao.origem == OrigemSolicitacaoCorporativa.DESPESAS_AVULSAS
+            and self.pagador != PagadorSolicitacaoCorporativa.COLABORADOR
+        ):
+            raise ValidationError("Despesas avulsas são informadas como pagas pelo colaborador.")
+
+
+class AnexoSolicitacaoCorporativa(models.Model):
+    solicitacao = models.ForeignKey(
+        SolicitacaoCorporativa, on_delete=models.CASCADE, related_name="anexos"
+    )
+    item = models.ForeignKey(
+        ItemSolicitacaoCorporativa,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="anexos",
+    )
+    chave_formulario = models.CharField(max_length=80, blank=True)
+    arquivo = models.FileField(
+        upload_to="solicitacoes_corporativas/%Y/%m/", storage=anexos_storage
+    )
+    nome_original = models.CharField(max_length=255)
+    tipo_mime = models.CharField(max_length=120, blank=True)
+    tamanho_bytes = models.PositiveBigIntegerField(default=0)
+    sha256 = models.CharField(max_length=64, blank=True)
+    enviado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="anexos_solicitacoes_corporativas_enviados",
+    )
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Anexo de solicitação corporativa"
+        verbose_name_plural = "Anexos de solicitações corporativas"
+        ordering = ["criado_em", "pk"]
+        constraints = [models.UniqueConstraint(
+            fields=["solicitacao", "chave_formulario", "sha256"],
+            condition=Q(sha256__gt=""),
+            name="uniq_solicitacao_anexo_sha",
+        )]
+
+    def clean(self):
+        validar_anexo_upload(self.arquivo)
+        if self.item_id and self.item.solicitacao_id != self.solicitacao_id:
+            raise ValidationError("O item não pertence a esta solicitação.")
+        if self.solicitacao_id and self.solicitacao.modalidade == ModalidadeSolicitacaoCorporativa.QUILOMETRAGEM:
+            raise ValidationError("Comprovantes não são permitidos em solicitações de quilometragem.")
 
 
 # ADIANTAMENTO

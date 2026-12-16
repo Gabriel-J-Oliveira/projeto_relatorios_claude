@@ -1,0 +1,393 @@
+import json
+from pathlib import Path
+
+from django.conf import settings
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import FileResponse, Http404, JsonResponse
+from django.shortcuts import get_object_or_404
+from django.urls import reverse
+from django.utils.http import content_disposition_header
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
+
+from relatorios.models import (
+    AnexoSolicitacaoCorporativa,
+    EmpresaGrupo,
+    HistoricoSolicitacaoCorporativa,
+    ModalidadeSolicitacaoCorporativa,
+    OrigemSolicitacaoCorporativa,
+    SolicitacaoCorporativa,
+    StatusSolicitacaoCorporativa,
+    Tecnico,
+)
+from relatorios.services.autorizacao_service import exigir_acesso_erp, usuario_pode_enviar_relatorio
+from relatorios.services.corporate_reports_service import (
+    SolicitacaoCorporativaError,
+    atualizar_rascunho,
+    criar_solicitacao_corporativa,
+    enviar_para_conferencia,
+    sha256_arquivo,
+)
+from relatorios.services.permissoes_service import CodigoPermissao, usuario_tem_permissao
+from relatorios.services.km_financeiro_service import valor_km_reembolso_tecnico
+from relatorios.validators import obter_tipo_mime_anexo, validar_anexo_upload
+
+
+CAPACIDADE_POR_ORIGEM = {
+    OrigemSolicitacaoCorporativa.DESPESAS_AVULSAS: CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS,
+    OrigemSolicitacaoCorporativa.CLIENTES_PARCEIROS: CodigoPermissao.RELATORIOS_CRIAR_CLIENTES_PARCEIROS,
+}
+MODALIDADES_AVULSAS = {
+    ModalidadeSolicitacaoCorporativa.ALIMENTACAO,
+    ModalidadeSolicitacaoCorporativa.HOTEL,
+    ModalidadeSolicitacaoCorporativa.ESTACIONAMENTO,
+    ModalidadeSolicitacaoCorporativa.UBER,
+    ModalidadeSolicitacaoCorporativa.QUILOMETRAGEM,
+}
+
+
+def _response_error(message, status=400, *, field=""):
+    payload = {"ok": False, "error": str(message)}
+    if field:
+        payload["field"] = field
+    return JsonResponse(payload, status=status)
+
+
+def _json_body(request):
+    try:
+        data = json.loads(request.body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise SolicitacaoCorporativaError("Corpo JSON inválido.") from None
+    if not isinstance(data, dict):
+        raise SolicitacaoCorporativaError("Dados inválidos.")
+    return data
+
+
+def _origem(value):
+    if value not in CAPACIDADE_POR_ORIGEM:
+        raise SolicitacaoCorporativaError("Tipo de solicitação inválido.", field="origem")
+    return value
+
+
+def _exigir_capacidade(user, origem):
+    codigo = CAPACIDADE_POR_ORIGEM[origem]
+    if not usuario_tem_permissao(user, codigo):
+        raise PermissionDenied("Você não tem permissão para criar este tipo de relatório.")
+
+
+def _owned_request(request, pk):
+    item = get_object_or_404(SolicitacaoCorporativa, pk=pk)
+    if not usuario_tem_permissao(request.user, CodigoPermissao.RELATORIOS_VISUALIZAR, item):
+        raise Http404
+    return item
+
+
+def _serialize(item):
+    attachments = list(item.anexos.all())
+    data = dict(item.dados_formulario or {})
+    by_key = {}
+    for attachment in attachments:
+        by_key.setdefault(attachment.chave_formulario, []).append({
+            "id": attachment.pk,
+            "name": attachment.nome_original,
+            "type": attachment.tipo_mime,
+            "size": attachment.tamanho_bytes,
+            "url": reverse("relatorios:corporate_attachment_preview", args=[item.pk, attachment.pk]),
+            "server": True,
+        })
+    rows = []
+    if item.origem == OrigemSolicitacaoCorporativa.DESPESAS_AVULSAS:
+        categories = data.get("categories")
+        if isinstance(categories, dict):
+            for category_rows in categories.values():
+                if isinstance(category_rows, list):
+                    rows.extend(category_rows)
+        else:
+            lines = data.get("lines")
+            rows = lines if isinstance(lines, list) else []
+    else:
+        lines = data.get("lines")
+        rows = lines if isinstance(lines, list) else []
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            continue
+        key = str(row.get("id") or row.get("key") or f"item-{index + 1}")
+        row["id"] = key
+        row["files"] = by_key.get(key, [])
+    from django.db.models import Sum
+    totals = item.itens.aggregate(total=Sum("valor_solicitado"))
+    return {
+        "id": item.pk,
+        "reference": str(item),
+        "identifier": item.identificador,
+        "origin": item.origem,
+        "modality": item.modalidade,
+        "modalityLabel": item.get_modalidade_display(),
+        "status": item.status,
+        "updatedAt": item.atualizado_em.isoformat(),
+        "submittedAt": item.enviado_em.isoformat() if item.enviado_em else None,
+        "createdAt": item.criado_em.isoformat(),
+        "updatedAt": item.atualizado_em.isoformat(),
+        "creator": item.criado_por.get_username(),
+        "beneficiary": item.beneficiario.nome if item.beneficiario_id else "",
+        "itemCount": item.itens.count(),
+        "requestedTotal": str(totals["total"] or 0),
+        "history": [{
+            "event": entry.evento,
+            "at": entry.criado_em.isoformat(),
+            "actor": entry.ator.get_username() if entry.ator_id else "Sistema",
+            "details": entry.detalhes,
+        } for entry in item.historico.select_related("ator").all()[:10]],
+        "data": data,
+        "schemaVersion": 1,
+    }
+
+
+@login_required
+@exigir_acesso_erp
+@require_GET
+def corporate_catalog(request):
+    try:
+        origem = _origem(request.GET.get("origem"))
+        _exigir_capacidade(request.user, origem)
+    except (SolicitacaoCorporativaError, PermissionDenied) as exc:
+        if isinstance(exc, PermissionDenied):
+            raise
+        return _response_error(exc, 400)
+    return JsonResponse({
+        "ok": True,
+        "origin": origem,
+        "companies": [{"value": code, "label": label} for code, label in EmpresaGrupo.choices],
+        "technicians": list(
+            Tecnico.objects.filter(ativo=True).order_by("nome").values("id", "nome")
+        ),
+        "kmReimbursementRate": str(valor_km_reembolso_tecnico()),
+    })
+
+
+@login_required
+@exigir_acesso_erp
+@require_http_methods(["GET", "POST"])
+def corporate_requests(request):
+    if request.method == "GET":
+        origem = request.GET.get("origem")
+        if origem:
+            try:
+                origem = _origem(origem)
+            except SolicitacaoCorporativaError as exc:
+                return _response_error(exc, field=exc.field)
+        qs = SolicitacaoCorporativa.objects.select_related("criado_por", "beneficiario").all()
+        if origem:
+            qs = qs.filter(origem=origem)
+        modalidade = request.GET.get("modalidade", "").strip()
+        if modalidade:
+            if modalidade not in ModalidadeSolicitacaoCorporativa.values:
+                return _response_error("Modalidade inválida.", field="modalidade")
+            qs = qs.filter(modalidade=modalidade)
+        status = request.GET.get("status", "").strip()
+        if status:
+            if status not in StatusSolicitacaoCorporativa.values:
+                return _response_error("Status inválido.", field="status")
+            qs = qs.filter(status=status)
+        start = request.GET.get("inicio", "").strip()
+        end = request.GET.get("fim", "").strip()
+        try:
+            from datetime import date
+            start_date = date.fromisoformat(start) if start else None
+            end_date = date.fromisoformat(end) if end else None
+        except ValueError:
+            return _response_error("Informe um intervalo de datas válido.", field="periodo")
+        if start_date:
+            from django.db.models import Q
+            qs = qs.filter(Q(periodo_fim__gte=start_date) | Q(periodo_fim__isnull=True, criado_em__date__gte=start_date))
+        if end_date:
+            from django.db.models import Q
+            qs = qs.filter(Q(periodo_inicio__lte=end_date) | Q(periodo_inicio__isnull=True, criado_em__date__lte=end_date))
+        colaborador = request.GET.get("colaborador", "").strip()
+        if colaborador:
+            from django.db.models import Q
+            qs = qs.filter(Q(beneficiario__nome__icontains=colaborador) | Q(criado_por__username__icontains=colaborador) | Q(criado_por__first_name__icontains=colaborador) | Q(criado_por__last_name__icontains=colaborador))
+        termo = request.GET.get("q", "").strip()
+        if termo:
+            from django.db.models import Q
+            qs = qs.filter(Q(identificador__icontains=termo) | Q(beneficiario__nome__icontains=termo) |
+                           Q(criado_por__username__icontains=termo) | Q(criado_por__first_name__icontains=termo) |
+                           Q(criado_por__last_name__icontains=termo))
+        visible = []
+        for item in qs.order_by("-atualizado_em", "-pk")[:250]:
+            if usuario_tem_permissao(request.user, CodigoPermissao.RELATORIOS_VISUALIZAR, item):
+                visible.append(_serialize(item))
+            if len(visible) >= 100:
+                break
+        return JsonResponse({"ok": True, "schemaVersion": 1, "items": visible})
+
+    try:
+        data = _json_body(request)
+        origem = _origem(data.get("origem"))
+        _exigir_capacidade(request.user, origem)
+        modalidade = data.get("modalidade")
+        if origem == OrigemSolicitacaoCorporativa.CLIENTES_PARCEIROS:
+            modalidade = ModalidadeSolicitacaoCorporativa.CLIENTES_PARCEIROS
+        if modalidade not in ModalidadeSolicitacaoCorporativa.values:
+            raise SolicitacaoCorporativaError("Selecione uma modalidade válida.", field="modalidade")
+        if origem == OrigemSolicitacaoCorporativa.DESPESAS_AVULSAS and modalidade not in MODALIDADES_AVULSAS:
+            raise SolicitacaoCorporativaError("Modalidade incompatível com despesas avulsas.", field="modalidade")
+        payload = data.get("data", {})
+        if not isinstance(payload, dict):
+            raise SolicitacaoCorporativaError("Dados do formulário inválidos.")
+        item = criar_solicitacao_corporativa(origem=origem, modalidade=modalidade,
+                                             criado_por=request.user, dados_formulario=payload)
+        return JsonResponse(_serialize(item), status=201)
+    except SolicitacaoCorporativaError as exc:
+        return _response_error(exc, field=exc.field)
+
+
+@login_required
+@exigir_acesso_erp
+@require_http_methods(["GET", "PUT", "PATCH"])
+def corporate_request_detail(request, pk):
+    item = _owned_request(request, pk)
+    if request.method == "GET":
+        return JsonResponse({"ok": True, **_serialize(item)})
+    if item.criado_por_id != request.user.pk:
+        raise PermissionDenied("Somente o criador pode editar esta solicitação.")
+    if item.status != StatusSolicitacaoCorporativa.RASCUNHO:
+        return _response_error("A solicitação não está em estado editável.", 409)
+    _exigir_capacidade(request.user, item.origem)
+    try:
+        data = _json_body(request)
+        payload = data.get("data")
+        if not isinstance(payload, dict):
+            raise SolicitacaoCorporativaError("Dados do formulário inválidos.")
+    except SolicitacaoCorporativaError as exc:
+        return _response_error(exc, field=exc.field)
+    try:
+        item = atualizar_rascunho(item, payload, ator=request.user)
+    except (SolicitacaoCorporativaError, ValidationError) as exc:
+        return _response_error(" ".join(exc.messages) if isinstance(exc, ValidationError) else exc,
+                               field=getattr(exc, "field", ""))
+    return JsonResponse({"ok": True, **_serialize(item)})
+
+
+@login_required
+@exigir_acesso_erp
+@require_POST
+def corporate_request_submit(request, pk):
+    item = get_object_or_404(SolicitacaoCorporativa, pk=pk, criado_por=request.user)
+    _exigir_capacidade(request.user, item.origem)
+    if not usuario_pode_enviar_relatorio(request.user, item):
+        raise PermissionDenied("Você não tem permissão para enviar esta solicitação.")
+    try:
+        item = enviar_para_conferencia(item, ator=request.user)
+    except SolicitacaoCorporativaError as exc:
+        return _response_error(exc, field=exc.field)
+    except ValidationError as exc:
+        return _response_error(" ".join(exc.messages))
+    return JsonResponse({"ok": True, **_serialize(item)})
+
+
+@login_required
+@exigir_acesso_erp
+@require_POST
+def corporate_attachment_upload(request, pk):
+    item = get_object_or_404(SolicitacaoCorporativa, pk=pk, criado_por=request.user)
+    _exigir_capacidade(request.user, item.origem)
+    if item.status != StatusSolicitacaoCorporativa.RASCUNHO:
+        return _response_error("Não é possível alterar anexos após o envio.", 409)
+    if item.modalidade == ModalidadeSolicitacaoCorporativa.QUILOMETRAGEM:
+        return _response_error("Comprovantes não são permitidos em solicitações de quilometragem.", 400)
+    uploaded = request.FILES.get("file")
+    key = str(request.POST.get("key") or "").strip()[:80]
+    if not uploaded or not key:
+        return _response_error("Selecione o arquivo e informe o lançamento relacionado.")
+    payload = item.dados_formulario or {}
+    if item.origem == OrigemSolicitacaoCorporativa.DESPESAS_AVULSAS:
+        categories = payload.get("categories")
+        rows = [line for group in categories.values() for line in (group or [])] if isinstance(categories, dict) else payload.get("lines", [])
+    else:
+        rows = payload.get("lines") or []
+    valid_keys = {
+        str(line.get("id") or line.get("key") or f"item-{index + 1}")
+        for index, line in enumerate(rows)
+        if isinstance(line, dict)
+    }
+    if key not in valid_keys:
+        return _response_error("O anexo não corresponde a um lançamento deste rascunho.")
+    try:
+        validar_anexo_upload(uploaded)
+    except ValidationError as exc:
+        return _response_error(" ".join(exc.messages))
+    max_file = int(getattr(settings, "ANEXO_MAX_UPLOAD_MB", 10)) * 1024 * 1024
+    if uploaded.size > max_file:
+        return _response_error(f"O limite por arquivo é {max_file // (1024 * 1024)} MB.")
+    total_limit = int(getattr(settings, "RELATORIO_ANEXOS_MAX_TOTAL_MB", 1024)) * 1024 * 1024
+    current_size = sum(item.anexos.values_list("tamanho_bytes", flat=True))
+    if current_size + uploaded.size > total_limit:
+        return _response_error("O limite conjunto de anexos da solicitação foi excedido.")
+    digest = sha256_arquivo(uploaded)
+    existing = item.anexos.filter(chave_formulario=key, sha256=digest).first()
+    if existing:
+        return JsonResponse({"ok": True, "attachment": {
+            "id": existing.pk, "name": existing.nome_original, "type": existing.tipo_mime,
+            "size": existing.tamanho_bytes,
+            "url": reverse("relatorios:corporate_attachment_preview", args=[pk, existing.pk]),
+            "server": True,
+        }})
+    attachment = AnexoSolicitacaoCorporativa(
+        solicitacao=item,
+        chave_formulario=key,
+        nome_original=Path(uploaded.name).name[:255],
+        tipo_mime=obter_tipo_mime_anexo(uploaded),
+        tamanho_bytes=uploaded.size,
+        sha256=digest,
+        enviado_por=request.user,
+    )
+    attachment.arquivo = uploaded
+    try:
+        attachment.full_clean()
+    except ValidationError as exc:
+        return _response_error(" ".join(exc.messages))
+    attachment.save()
+    HistoricoSolicitacaoCorporativa.objects.create(
+        solicitacao=item, ator=request.user, evento="anexo_adicionado",
+        detalhes={"nome": attachment.nome_original, "tamanho_bytes": attachment.tamanho_bytes},
+    )
+    return JsonResponse({"ok": True, "attachment": {
+        "id": attachment.pk, "name": attachment.nome_original, "type": attachment.tipo_mime,
+        "size": attachment.tamanho_bytes,
+        "url": reverse("relatorios:corporate_attachment_preview", args=[pk, attachment.pk]),
+        "server": True,
+    }}, status=201)
+
+
+@login_required
+@exigir_acesso_erp
+@require_http_methods(["DELETE"])
+def corporate_attachment_delete(request, pk, attachment_pk):
+    item = get_object_or_404(SolicitacaoCorporativa, pk=pk, criado_por=request.user)
+    _exigir_capacidade(request.user, item.origem)
+    if item.status != StatusSolicitacaoCorporativa.RASCUNHO:
+        return _response_error("Não é possível alterar anexos após o envio.", 409)
+    attachment = get_object_or_404(AnexoSolicitacaoCorporativa, pk=attachment_pk, solicitacao=item)
+    if attachment.arquivo:
+        attachment.arquivo.delete(save=False)
+    HistoricoSolicitacaoCorporativa.objects.create(
+        solicitacao=item, ator=request.user, evento="anexo_removido",
+        detalhes={"nome": attachment.nome_original, "tamanho_bytes": attachment.tamanho_bytes},
+    )
+    attachment.delete()
+    return JsonResponse({"ok": True})
+
+
+@login_required
+@exigir_acesso_erp
+@require_GET
+def corporate_attachment_preview(request, pk, attachment_pk):
+    item = _owned_request(request, pk)
+    attachment = get_object_or_404(AnexoSolicitacaoCorporativa, pk=attachment_pk, solicitacao=item)
+    response = FileResponse(attachment.arquivo.open("rb"), content_type=attachment.tipo_mime or "application/octet-stream")
+    response["Content-Disposition"] = content_disposition_header(
+        False, attachment.nome_original
+    )
+    response["X-Content-Type-Options"] = "nosniff"
+    return response

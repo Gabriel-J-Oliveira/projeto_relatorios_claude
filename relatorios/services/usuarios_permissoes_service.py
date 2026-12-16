@@ -35,6 +35,8 @@ CODIGOS_CENTRAL_USUARIOS_V1 = (
     CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL,
     CodigoPermissao.DASHBOARD_GLOBAL,
     CodigoPermissao.RELATORIOS_CRIAR,
+    CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS,
+    CodigoPermissao.RELATORIOS_CRIAR_CLIENTES_PARCEIROS,
     CodigoPermissao.RELATORIOS_VISUALIZAR,
     CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS,
     CodigoPermissao.RELATORIOS_EDITAR,
@@ -277,6 +279,14 @@ def _estado_efetivo_basico(usuario, codigo, overrides):
         return True, "Override individual"
     if estado == EstadoPermissaoUsuario.NEGAR:
         return False, "Negacao individual"
+    if codigo in {
+        CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS,
+        CodigoPermissao.RELATORIOS_CRIAR_CLIENTES_PARCEIROS,
+    }:
+        permitido, _origem = _estado_efetivo_basico(
+            usuario, CodigoPermissao.RELATORIOS_CRIAR, overrides
+        )
+        return permitido, "Herdado de Criar relatório"
     if codigo == CodigoPermissao.ERP_ACESSAR:
         return False, "Sem concessao central de entrada no ERP"
     return False, "Sem concessao central"

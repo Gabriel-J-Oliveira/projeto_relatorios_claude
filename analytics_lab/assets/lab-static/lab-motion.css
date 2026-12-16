@@ -1,0 +1,85 @@
+:root {
+  --lab-motion-overlay: 150ms;
+  --lab-motion-reveal: 150ms;
+  --lab-motion-finish: 300ms;
+}
+
+.appearance-panel {
+  position: fixed;
+  --appearance-width: min(400px, calc(100vw - 24px));
+  inset: var(--appearance-top, 54px) clamp(12px, var(--appearance-right, 12px), calc(100vw - var(--appearance-width) - 12px)) auto auto;
+  margin: 0;
+  width: var(--appearance-width);
+  max-height: calc(100dvh - var(--appearance-top, 54px) - 12px);
+  overflow: auto;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--elevated, var(--surface));
+  color: var(--text);
+  box-shadow: 0 12px 36px color-mix(in srgb, var(--shade) 28%, transparent);
+}
+.appearance-panel header, .appearance-modes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.appearance-panel header { justify-content: space-between; }
+.appearance-panel header h2 { font-size: 15px; }
+.appearance-panel header .icon-button { min-width: 30px; min-height: 30px; padding: 0; }
+.appearance-panel fieldset { min-width: 0; margin: 9px 0; padding: 0; border: 0; }
+.appearance-panel legend { float: none; margin: 0 0 4px; font-size: 11px; font-weight: 690; color: var(--muted); }
+.appearance-modes .button { flex: 1; }
+.appearance-modes .button[aria-pressed=true] {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-color: var(--accent);
+}
+.appearance-panel .global-palette-option { overflow-wrap: anywhere; }
+@media (max-width: 440px) {
+  .appearance-panel .global-palette-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* One entry treatment for native dialogs and popovers across the Lab. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-lab-motion=off]) :is(dialog[open]:not(.lab-drawer), [popover]:popover-open) {
+    animation: lab-overlay-enter var(--lab-motion-overlay) var(--ease) both;
+  }
+  html:not([data-lab-motion=off]) dialog[open]::backdrop {
+    animation: lab-backdrop-enter var(--lab-motion-overlay) ease-out both;
+  }
+}
+@keyframes lab-overlay-enter {
+  from { opacity: 0; translate: 0 5px; scale: .99; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+@keyframes lab-backdrop-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+:root[data-appearance-motion]::view-transition { pointer-events: none; }
+:root[data-appearance-motion]::view-transition-group(root) { animation: none; }
+:root[data-appearance-motion]::view-transition-old(root),
+:root[data-appearance-motion]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+:root:is([data-appearance-motion=theme],[data-appearance-motion=palette])::view-transition-new(root) {
+  animation: lab-appearance-reveal var(--lab-motion-reveal) cubic-bezier(.65,0,.25,1) both;
+}
+@keyframes lab-appearance-reveal {
+  from { clip-path: circle(0 at var(--appearance-x) var(--appearance-y)); }
+  to { clip-path: circle(var(--appearance-radius) at var(--appearance-x) var(--appearance-y)); }
+}
+:root[data-appearance-motion=finish] .sidebar { view-transition-name: lab-sidebar; }
+:root[data-appearance-motion=finish] .editorial-table:not([hidden] *) { view-transition-name: lab-editorial-table; }
+:root[data-appearance-motion=finish]::view-transition-group(lab-sidebar) { animation: none; }
+:root[data-appearance-motion=finish]::view-transition-group(lab-editorial-table) { animation: none; }
+:root[data-appearance-motion=finish]::view-transition-old(lab-sidebar),
+:root[data-appearance-motion=finish]::view-transition-new(lab-sidebar),
+:root[data-appearance-motion=finish]::view-transition-old(lab-editorial-table),
+:root[data-appearance-motion=finish]::view-transition-new(lab-editorial-table) {
+  animation-duration: var(--lab-motion-finish);
+  animation-timing-function: var(--ease);
+}
