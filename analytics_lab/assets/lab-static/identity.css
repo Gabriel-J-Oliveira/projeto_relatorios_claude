@@ -216,26 +216,26 @@ html[data-global-palette] .global-palette-picker{grid-column:1/-1;min-width:0;ma
 .global-palette-sample i{grid-row:1/3;border-radius:2px;background:linear-gradient(90deg,var(--sample-start),var(--sample-end))}
 .global-palette-sample b{grid-row:1/3;grid-column:2;border:1px solid var(--sample-border);border-radius:2px;background:var(--sample-card)}
 
-[data-sidebar-finish=liquidGlass] .sidebar{
+[data-sidebar-finish=liquidGlass]{
   --sidebar-paint:radial-gradient(ellipse at 8% 3%,color-mix(in srgb,var(--sidebar-accent-live) 13%,transparent),transparent 54%),
     linear-gradient(90deg,color-mix(in srgb,var(--sidebar-mid) 25%,var(--sidebar-base)),var(--sidebar-base) 82%);
   --sidebar-opacity:92%;--sidebar-depth:25%;--sidebar-blur:1px;
 }
-[data-sidebar-finish=anodizedMetal] .sidebar{
+[data-sidebar-finish=anodizedMetal]{
   --sidebar-paint:linear-gradient(158deg,var(--sidebar-base),color-mix(in srgb,var(--sidebar-mid) 76%,var(--sidebar-base)) 24%,
     color-mix(in srgb,var(--sidebar-mid) 48%,var(--sidebar-base)) 48%,var(--sidebar-base) 71%,color-mix(in srgb,var(--sidebar-mid) 60%,var(--sidebar-base)));
   --sidebar-depth:48%;
 }
-[data-sidebar-finish=lateralSweep] .sidebar{
+[data-sidebar-finish=lateralSweep]{
   --sidebar-paint:linear-gradient(90deg,var(--sidebar-base) 40%,var(--sidebar-mid) 100%);
   --sidebar-depth:30%;
 }
-[data-sidebar-finish=satin] .sidebar{
+[data-sidebar-finish=satin]{
   --sidebar-paint:radial-gradient(ellipse at 38% 17%,color-mix(in srgb,var(--sidebar-mid) 48%,transparent),transparent 76%),
     linear-gradient(155deg,color-mix(in srgb,var(--sidebar-mid) 20%,var(--sidebar-base)),var(--sidebar-base) 90%);
   --sidebar-depth:34%;
 }
-[data-sidebar-finish=matte] .sidebar{
+[data-sidebar-finish=matte]{
   --sidebar-paint:linear-gradient(170deg,color-mix(in srgb,var(--sidebar-mid) 8%,var(--sidebar-base)),var(--sidebar-base));
   --sidebar-depth:14%;
 }
@@ -258,9 +258,64 @@ html[data-global-palette] .sidebar .nav-btn:hover{color:var(--sidebar-ink);backg
 html[data-global-palette] .sidebar .nav-btn.active{z-index:1;color:var(--sidebar-ink);background:transparent;border:0;box-shadow:none;font-weight:730}
 html[data-global-palette] #navigation{position:relative;isolation:isolate}
 html[data-global-palette] #navigation .nav-btn{z-index:1}
+#navigation a.nav-btn{text-decoration:none;padding-right:10px;gap:7px}
+#navigation a.nav-btn svg:last-child{margin-left:auto;width:13px;opacity:.72}
+@media(min-width:1041px){
+  .sidebar #navigation{display:flex;flex:1 0 auto;flex-direction:column;gap:3px;margin-block:18px}
+  #navigation .nav-label{margin:16px 10px 4px;text-transform:uppercase}
+  #navigation [data-group="Sistema"]{margin-top:auto;padding-top:20px}
+  #navigation .nav-btn{min-height:38px;padding-right:25px}
+}
+@media(max-width:1040px){
+  .sidebar #navigation{min-width:0;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:var(--sidebar-muted) transparent}
+  #navigation .nav-btn{flex:none;white-space:nowrap;padding-right:24px;min-height:36px}
+  #navigation .nav-label{display:none}
+}
+.client-wallet-item .wallet-rhythm{grid-column:2/-1;display:flex;align-items:end;gap:3px;height:14px;margin:0 0 2px}
+.wallet-rhythm i{flex:1;max-width:18px;border-radius:3px 3px 1px 1px;background:color-mix(in srgb,var(--accent) 72%,var(--muted))}
+.client-timeline .client-timeline-month>header{gap:5px;flex-wrap:wrap}
+.client-timeline-month>header b{color:var(--text);font-variant-numeric:tabular-nums}
 .sidebar-selection{position:absolute;z-index:0;top:0;left:0;opacity:0;pointer-events:none;will-change:transform,width,height;}
 .sidebar-selection::before{position:absolute;content:"";inset:2px calc(6px*1.45 + 11px + 4px) 2px 0;border-radius:24px;opacity:1;
   background:linear-gradient(109deg,color-mix(in srgb,var(--sidebar-accent-live) 58%,transparent),color-mix(in srgb,var(--sidebar-accent-live) 18%,transparent));filter:blur(6px);transform:scaleX(.71);transform-origin:left center}
 .sidebar-selection::after{display:block;position:absolute;right:11px;top:50%;width:calc(6px*1.45);height:6px;content:"";border-radius:999px;background:var(--sidebar-marker-color,#B9D9FF);box-shadow:0 0 6px color-mix(in srgb,var(--sidebar-marker-color,#B9D9FF) 75%,transparent),0 0 16px color-mix(in srgb,var(--sidebar-accent-live) 72%,transparent);transform:translateY(-50%)}
 html[data-global-palette] .sidebar .nav-btn:focus-visible{outline-color:var(--sidebar-marker-color,#B9D9FF)}
 html[data-global-palette] .sidebar-foot a:hover{color:var(--sidebar-ink);background:color-mix(in srgb,var(--sidebar-accent-live) 12%,transparent)}
+
+/* The same paint through three densities of the current panel surface. */
+html[data-global-palette][data-sidebar-finish]{
+  --finish-wash:linear-gradient(105deg,color-mix(in srgb,var(--surface) 67%,transparent),color-mix(in srgb,var(--surface) 91%,transparent)),var(--sidebar-paint);
+  --finish-band:linear-gradient(105deg,color-mix(in srgb,var(--surface) 45%,transparent),color-mix(in srgb,var(--surface) 73%,transparent)),var(--sidebar-paint);
+  --finish-selection:linear-gradient(105deg,color-mix(in srgb,var(--sidebar-accent-live) 22%,transparent),color-mix(in srgb,var(--surface) 54%,transparent)),var(--sidebar-paint);
+  --finish-edge:color-mix(in srgb,var(--sidebar-mid) 45%,var(--line));
+}
+html[data-global-palette][data-sidebar-finish] :is(.filters,.review-station-toolbar,.review-list-pane>footer,.office-split>aside.office-paper){
+  background:var(--finish-wash);
+  border-color:var(--finish-edge);
+}
+html[data-global-palette] :is(.client-wallet-head,.review-list-pane>header,.review-beneficiary-hero,.finance-flow-toolbar){
+  background:var(--finish-band);
+  border-color:var(--finish-edge);
+}
+html[data-global-palette] :is(.client-wallet-item.is-active,.finance-flow-node[aria-pressed=true],.explorer-chart-option[aria-pressed=true],.office-split aside button.chosen,.office>.office-tools button.chosen){
+  background:var(--finish-selection);
+  border-color:var(--accent);
+  color:var(--text);
+  box-shadow:inset 3px 0 var(--accent);
+}
+html[data-global-palette] .office-record .office-avatar,
+html[data-global-palette] .review-beneficiary-icon{
+  background:var(--sidebar-paint);
+  color:var(--sidebar-ink);
+  box-shadow:inset 0 0 0 1px var(--finish-edge);
+}
+/* Continue the administrative toolbar to the edges without moving its controls. */
+html[data-global-palette] .office .office-paper>.office-tools:first-child{
+  margin:calc(-1 * var(--office-inset,20px)) calc(-1 * var(--office-inset,20px)) 8px;
+  padding:var(--office-inset,20px) var(--office-inset,20px) 8px;
+  border-radius:7px 7px 0 0;
+  background:linear-gradient(transparent 68%,var(--surface)),var(--finish-band);
+}
+@media(max-width:640px){
+  .office-paper{--office-inset:12px}
+}

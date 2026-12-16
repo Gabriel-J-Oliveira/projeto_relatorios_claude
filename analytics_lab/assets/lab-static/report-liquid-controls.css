@@ -1,0 +1,222 @@
+/* Restrained Liquid Glass-inspired treatment, limited to report-creation controls. */
+.report-create .create-expense-control-shell:has(.ts-wrapper),
+.report-create .create-expense-control-shell:has(input[type="date"]),
+.report-create .create-expense-control-shell.liquid-control-open,
+.report-create .create-expense-control-shell.liquid-date-open,
+.living-report .living-blank:has(.ts-wrapper),
+.living-report .living-blank.liquid-control-open,
+.living-report .living-date-line label.liquid-date-open {
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+.report-create .create-expense-control-shell.liquid-control-open,
+.report-create .create-expense-control-shell.liquid-date-open {
+  border-color: color-mix(in srgb, var(--create-accent) 58%, var(--create-line));
+  background: color-mix(in srgb, var(--create-raised) 58%, var(--create-panel));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--create-accent) 11%, transparent), 0 7px 18px color-mix(in srgb, var(--shade) 9%, transparent);
+}
+.office .fs-grid label:has(.ts-wrapper),
+.office .fs-grid label.liquid-control-open,
+.office .fs-grid label.liquid-date-open {
+  border-radius: 8px;
+  transition: background-color 180ms ease, box-shadow 180ms ease;
+}
+.office .fs-grid label:has(.ts-wrapper) .ts-wrapper { width: 100%; }
+.office .fs-grid label:has(.ts-wrapper) .ts-control,
+.office .fs-grid label:has(.ts-wrapper).liquid-control-open .ts-control {
+  min-height: 38px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+}
+.office .fs-grid label:has(.ts-wrapper) .ts-control input,
+.office .fs-grid label:has(.ts-wrapper) .ts-control .item { color: var(--text); font: inherit; }
+.office .fs-grid label.liquid-control-open,
+.office .fs-grid label.liquid-date-open {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.office .fs-grid label input[data-liquid-date-alt] { width: 100%; }
+.report-create .create-expense-control-shell > .ts-wrapper { width: 100%; min-width: 0; }
+.report-create .create-expense-control-shell > .ts-wrapper .ts-control,
+.report-create .create-expense-control-shell > .ts-wrapper.single.input-active .ts-control {
+  min-height: 21px;
+  padding: 0 20px 0 0 !important;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--create-ink);
+  font: 600 11px var(--font);
+}
+.report-create .create-expense-control-shell > .ts-wrapper .ts-control input,
+.report-create .create-expense-control-shell > .ts-wrapper .ts-control .item { color: var(--create-ink); font: 600 11px var(--font); }
+.report-create .create-expense-control-shell > .ts-wrapper .ts-control input { min-height: 21px; }
+.living-report .living-blank > .ts-wrapper { display: inline-block; max-width: min(100%, 280px); vertical-align: baseline; }
+.living-report .living-blank > .ts-wrapper .ts-control,
+.living-report .living-blank > .ts-wrapper.single.input-active .ts-control {
+  min-height: 1.3em;
+  padding: 0 20px 2px 2px !important;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--lv-violet-dark);
+  font: 650 .74em/1.3 var(--font,Arial,sans-serif);
+}
+.living-report .living-blank > .ts-wrapper .ts-control input,
+.living-report .living-blank > .ts-wrapper .ts-control .item { color: inherit; font: inherit; }
+.report-liquid-dropdown {
+  z-index: 1100;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 5px;
+  border: 1px solid color-mix(in srgb, var(--liquid-menu-line, #aab4c2) 72%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--liquid-menu-bg, #fff) 90%, transparent);
+  color: var(--liquid-menu-ink, #202633);
+  box-shadow: 0 16px 38px rgb(8 18 35 / 18%), inset 0 1px rgb(255 255 255 / 20%);
+  -webkit-backdrop-filter: blur(13px) saturate(128%);
+  backdrop-filter: blur(13px) saturate(128%);
+  transform-origin: top center;
+}
+.report-liquid-dropdown .ts-dropdown-content { max-height: min(280px, 45vh); padding: 1px; }
+.report-liquid-dropdown .ts-dropdown-content {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--liquid-menu-accent, #286bd6) 55%, var(--liquid-menu-line, #aab4c2)) transparent;
+  scrollbar-gutter: stable;
+}
+.report-liquid-dropdown .ts-dropdown-content::-webkit-scrollbar { width: 6px; height: 6px; }
+.report-liquid-dropdown .ts-dropdown-content::-webkit-scrollbar-track { border-radius: 999px; background: transparent; }
+.report-liquid-dropdown .ts-dropdown-content::-webkit-scrollbar-thumb {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--liquid-menu-accent, #286bd6) 48%, var(--liquid-menu-line, #aab4c2));
+  background-clip: padding-box;
+}
+.report-liquid-dropdown .ts-dropdown-content::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--liquid-menu-accent, #286bd6) 70%, var(--liquid-menu-line, #aab4c2));
+  background-clip: padding-box;
+}
+.report-liquid-dropdown .option {
+  margin: 1px 0;
+  padding: 9px 10px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--liquid-menu-ink, #202633);
+  font: 550 12px/1.3 var(--font, system-ui, sans-serif);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.report-liquid-dropdown .option.active,
+.report-liquid-dropdown .option:hover {
+  background: color-mix(in srgb, var(--liquid-menu-accent, #286bd6) 12%, var(--liquid-menu-bg, #fff));
+  color: var(--liquid-menu-ink, #202633);
+}
+.report-liquid-dropdown .option.selected { color: var(--liquid-menu-accent, #286bd6); font-weight: 700; }
+.report-liquid-dropdown .municipality-option { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.report-liquid-dropdown .municipality-option small { color: var(--liquid-menu-dim, #667085); font: 550 10px/1.2 var(--font, system-ui, sans-serif); }
+.report-liquid-dropdown--living {
+  border-color: color-mix(in srgb, var(--lv-violet, #6429e7) 32%, var(--liquid-menu-line, #dcd6c7));
+  box-shadow: 0 16px 38px rgb(35 24 71 / 17%), inset 0 1px rgb(255 255 255 / 70%);
+}
+.report-liquid-dropdown--living .option.active,
+.report-liquid-dropdown--living .option:hover {
+  background: color-mix(in srgb, var(--lv-violet-wash, #eee8ff) 86%, var(--liquid-menu-bg, #fff));
+  color: var(--lv-violet-dark, #4012b6);
+}
+.flatpickr-calendar.report-liquid-calendar {
+  z-index: 1100 !important;
+  width: 308px;
+  padding: 9px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--liquid-menu-line, #aab4c2) 72%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--liquid-menu-bg, #fff) 91%, transparent);
+  color: var(--liquid-menu-ink, #202633);
+  box-shadow: 0 18px 42px rgb(8 18 35 / 20%), inset 0 1px rgb(255 255 255 / 24%);
+  -webkit-backdrop-filter: blur(15px) saturate(135%);
+  backdrop-filter: blur(15px) saturate(135%);
+  font-family: var(--font, system-ui, sans-serif);
+  transform-origin: top center;
+}
+.flatpickr-calendar.report-liquid-calendar::before { border-bottom-color: var(--liquid-menu-line, #aab4c2); }
+.flatpickr-calendar.report-liquid-calendar::after { border-bottom-color: color-mix(in srgb, var(--liquid-menu-bg, #fff) 91%, transparent); }
+.flatpickr-calendar.report-liquid-calendar .flatpickr-months,
+.flatpickr-calendar.report-liquid-calendar .flatpickr-months .flatpickr-month,
+.flatpickr-calendar.report-liquid-calendar .flatpickr-weekdays { background: transparent; color: var(--liquid-menu-ink, #202633); fill: var(--liquid-menu-ink, #202633); }
+.flatpickr-calendar.report-liquid-calendar .flatpickr-current-month,
+.flatpickr-calendar.report-liquid-calendar .flatpickr-current-month input.cur-year,
+.flatpickr-calendar.report-liquid-calendar .flatpickr-weekday { color: var(--liquid-menu-ink, #202633); }
+.flatpickr-calendar.report-liquid-calendar .flatpickr-months .flatpickr-prev-month svg,
+.flatpickr-calendar.report-liquid-calendar .flatpickr-months .flatpickr-next-month svg { fill: var(--liquid-menu-dim, #667085); }
+.flatpickr-calendar.report-liquid-calendar .flatpickr-months .flatpickr-prev-month:hover svg,
+.flatpickr-calendar.report-liquid-calendar .flatpickr-months .flatpickr-next-month:hover svg { fill: var(--liquid-menu-accent, #286bd6); }
+.flatpickr-calendar.report-liquid-calendar .flatpickr-day {
+  border-radius: 8px;
+  color: var(--liquid-menu-ink, #202633);
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.flatpickr-calendar.report-liquid-calendar .flatpickr-day:hover,
+.flatpickr-calendar.report-liquid-calendar .flatpickr-day:focus { border-color: transparent; background: color-mix(in srgb, var(--liquid-menu-accent, #286bd6) 13%, var(--liquid-menu-bg, #fff)); }
+.flatpickr-calendar.report-liquid-calendar .flatpickr-day.today { border-color: var(--liquid-menu-accent, #286bd6); }
+.flatpickr-calendar.report-liquid-calendar .flatpickr-day.selected,
+.flatpickr-calendar.report-liquid-calendar .flatpickr-day.startRange,
+.flatpickr-calendar.report-liquid-calendar .flatpickr-day.endRange {
+  border-color: var(--liquid-menu-accent, #286bd6);
+  background: color-mix(in srgb, var(--liquid-menu-accent, #286bd6) 20%, var(--liquid-menu-bg, #fff));
+  color: var(--liquid-menu-ink, #202633);
+  font-weight: 750;
+}
+.flatpickr-calendar.report-liquid-calendar .flatpickr-day.flatpickr-disabled,
+.flatpickr-calendar.report-liquid-calendar .flatpickr-day.prevMonthDay,
+.flatpickr-calendar.report-liquid-calendar .flatpickr-day.nextMonthDay { color: var(--liquid-menu-dim, #667085); opacity: .46; }
+.flatpickr-calendar.report-liquid-calendar .flatpickr-day:focus-visible,
+.flatpickr-calendar.report-liquid-calendar .flatpickr-months button:focus-visible { outline: 2px solid var(--liquid-menu-accent, #286bd6); outline-offset: 1px; }
+.report-liquid-calendar--living {
+  border-color: color-mix(in srgb, var(--lv-violet, #6429e7) 34%, var(--liquid-menu-line, #dcd6c7)) !important;
+  box-shadow: 0 18px 42px rgb(35 24 71 / 20%), inset 0 1px rgb(255 255 255 / 65%) !important;
+}
+.report-liquid-calendar--living .flatpickr-day:hover,
+.report-liquid-calendar--living .flatpickr-day:focus { background: color-mix(in srgb, var(--lv-violet-wash, #eee8ff) 80%, var(--liquid-menu-bg, #fff)); }
+.report-liquid-calendar--living .flatpickr-day.today { border-color: var(--lv-violet, #6429e7); }
+.report-liquid-calendar--living .flatpickr-day.selected,
+.report-liquid-calendar--living .flatpickr-day.startRange,
+.report-liquid-calendar--living .flatpickr-day.endRange { border-color: var(--lv-violet, #6429e7); color: var(--lv-violet-dark, #4012b6); }
+.report-create .create-refund-field .create-segmented label > span,
+.living-report .living-refund-switch button { transition: transform 220ms cubic-bezier(.2,.75,.25,1), background-color 220ms ease, border-color 220ms ease, box-shadow 220ms ease; }
+.report-create .create-refund-field .create-segmented label:has(input:checked) > span { box-shadow: 0 5px 15px color-mix(in srgb, var(--create-accent) 14%, transparent), inset 0 1px color-mix(in srgb, var(--create-accent) 15%, transparent); }
+.report-create .create-refund-field .create-segmented input:focus-visible + span { outline-offset: 3px; }
+.report-create .create-expense-control-shell:has(input[data-liquid-date-alt]:focus-visible),
+.living-report .living-date-line label:focus-within {
+  border-color: color-mix(in srgb, var(--create-accent, var(--lv-violet)) 62%, var(--create-line, var(--lv-rule)));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--create-accent, var(--lv-violet)) 12%, transparent), 0 7px 18px rgb(8 18 35 / 8%);
+}
+.report-create .create-expense-control-shell.liquid-date-open {
+  border-color: color-mix(in srgb, var(--create-accent) 55%, var(--create-line));
+  background: color-mix(in srgb, var(--create-raised) 56%, var(--create-panel));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--create-accent) 10%, transparent), 0 7px 18px color-mix(in srgb, var(--shade) 8%, transparent);
+}
+.living-report .living-date-line label.liquid-date-open {
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--lv-violet-wash) 72%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--lv-violet) 10%, transparent);
+}
+.report-liquid-dropdown--office .option.active,
+.report-liquid-dropdown--office .option:hover { background: color-mix(in srgb, var(--liquid-menu-accent) 13%, var(--liquid-menu-bg)); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .report-liquid-dropdown,
+  .flatpickr-calendar.report-liquid-calendar { background: var(--liquid-menu-bg, #fff); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .report-liquid-dropdown,
+  .report-liquid-dropdown .option,
+  .flatpickr-calendar.report-liquid-calendar,
+  .flatpickr-calendar.report-liquid-calendar .flatpickr-day,
+  .report-create .create-expense-control-shell,
+  .report-create .create-refund-field .create-segmented label > span,
+  .living-report .living-blank,
+  .living-report .living-date-line label,
+  .office .fs-grid label,
+  .living-report .living-refund-switch button { transition-duration: 0.01ms !important; }
+}

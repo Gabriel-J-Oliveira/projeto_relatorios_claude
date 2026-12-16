@@ -57,6 +57,22 @@ export function generate(geo) {
   const companies=['Atlas Consultoria','Norte Gestão','Vértice Serviços','Ponte Operações'];
   const areas=['Operacional','Administrativo','Treinamento','Institucional'];
   const centers=['Campo Sul','Campo Norte','Expansão','Contas estratégicas','Suporte regional','Operações'];
+  const suppliers={
+    'Quilometragem':['Deslocamento urbano','Trecho intermunicipal','Quilometragem em atendimento'],
+    'Alimentação':['Restaurante Horizonte','Café da Estação','Refeição durante atendimento'],
+    'Hospedagem':['Hotel Central','Pousada das Araucárias','Diária de hospedagem'],
+    'Pedágios':['Pedágio rodoviário','Concessionária Via Sul'],
+    'Estacionamento':['Estacionamento Centro','Garagem do Terminal'],
+    'Transporte':['Aplicativo de transporte','Táxi local','Passagem rodoviária'],
+    'Outras despesas':['Material de apoio','Despesa operacional diversa'],
+  };
+  const purposes=['Instalação e suporte técnico','Visita de acompanhamento','Manutenção preventiva','Reunião de implantação','Treinamento operacional'];
+  const adjustmentReasons=['Valor acima da política aplicável','Item parcialmente não elegível','Divergência entre comprovante e valor informado','Trecho ajustado à tarifa de referência'];
+  const rejectionReasons=['Comprovante ilegível ou ausente','Despesa fora do escopo da viagem','Documento não comprova o item informado'];
+  const allocate=(amount,firstShare)=>{
+    const first=Math.round(amount*firstShare);
+    return [first,amount-first];
+  };
   const rows=[];
   const span=days(END)-days(START)+1;
   for(let i=0;i<1500;i++){
@@ -69,6 +85,9 @@ export function generate(geo) {
     const refund=rand()<.82?'Reembolsável':'Não reembolsável', report=i+1, trip=i+1;
     const type=reportTypes[(i*7+Math.floor(i/9))%reportTypes.length];
     const beneficiary=refund==='Não reembolsável'?'Sem técnico reembolsado':i%7===0?technicians[(i*13)%45]:tech;
+    const purpose=pick(purposes), team=[...new Set([tech,...(i%4===0?[technicians[(i+11)%technicians.length]]:[])])];
+    const advanceCents=refund==='Reembolsável'&&i%5===0?Math.round(4500+rand()*18500):0;
+    const reportObservation=i%9===0?'Atendimento reagendado e concluído no mesmo deslocamento.':'';
     const first=rows.length;
     for(let j=0;j<(i<500?6:5);j++){
       const category=j===0&&i%8!==0?categories[0]:pick([1,1,1,2,2,3,4,5,6].map(k=>categories[k]));
@@ -79,7 +98,40 @@ export function generate(geo) {
       const payer=refund==='Não reembolsável'||rand()<.29?'Empresa':'Técnico';
       const approvedCents=status===statuses[3]?Math.round(cents*(1-((i+j)%11===0?.18:0))):0;
       const removedCents=status===statuses[3]||status===statuses[4]?cents-approvedCents:0;
-      rows.push({id:rows.length+1,report,trip,visit,date,tech,client,city,state,company,area,center,status,refund,beneficiary,type,category,km,cents,approvedCents,removedCents,payer});
+      const expenseDate=iso(Math.min(days(END),days(date)+(j%3)));
+      const description=pick(suppliers[category]);
+      const isRejected=status===statuses[4],isPending=[statuses[0],statuses[1],statuses[2]].includes(status);
+      const refusalReason=removedCents>0&&!isRejected?pick(adjustmentReasons):'';
+      const rejectionReason=isRejected?pick(rejectionReasons):'';
+      const observation=(i+j)%17===0?'Conferir horário de atendimento e documento anexado.':'';
+      const documentType=(i+j)%8===0?'Recibo':'Nota Fiscal';
+      const documentNumber=documentType==='Nota Fiscal'?`NF-${String(202600000+i*7+j).padStart(9,'0')}`:`REC-${String(i*7+j+1).padStart(6,'0')}`;
+      const hasReceipt=(i+j)%7!==0;
+      const attachmentList=hasReceipt?[{
+        name:`${documentType==='Recibo'?'recibo':'nota'}-${report}-${j+1}.pdf`,
+        type:'application/pdf',size:Math.round(48000+rand()*910000),source:'AnexoRelatorio (simulado)',
+      },...((i+j)%19===0?[{name:`complemento-${report}-${j+1}.jpg`,type:'image/jpeg',size:Math.round(24000+rand()*180000),source:'AnexoRelatorio (simulado)'}]:[])]:[];
+      const sharedClient=i%13===0&&j===2?customers[(i+37)%customers.length]:null;
+      const clientShares=sharedClient?[{client,share:.62},{client:sharedClient,share:.38}]:[{client,share:1}];
+      const [requestedFirst,requestedSecond]=allocate(cents,clientShares[0].share);
+      const [approvedFirst,approvedSecond]=allocate(approvedCents,clientShares[0].share);
+      const [removedFirst,removedSecond]=allocate(removedCents,clientShares[0].share);
+      const undecidedCents=cents-approvedCents-removedCents;
+      const [undecidedFirst,undecidedSecond]=allocate(undecidedCents,clientShares[0].share);
+      const clientAllocations=clientShares.map((share,index)=>({
+        client:share.client,requestedCents:index?requestedSecond:requestedFirst,
+        approvedCents:index?approvedSecond:approvedFirst,removedCents:index?removedSecond:removedFirst,
+        undecidedCents:index?undecidedSecond:undecidedFirst,
+        source:sharedClient?'DespesaRateio (simulado)':'DespesaCliente (simulado)',
+      }));
+      rows.push({
+        id:rows.length+1,report,trip,visit,date,expenseDate,tech,team,client,clientAllocations,city,state,
+        company,area,center,status,refund,beneficiary,type,category,km,cents,approvedCents,removedCents,payer,
+        financeDecision:isRejected?'rejected':isPending?'undecided':'approved',
+        description,reportPurpose:purpose,reportObservation,observation,refusalReason,rejectionReason,
+        advanceCents:advanceCents,documentType,documentNumber,hasReceipt,attachments:attachmentList,
+        receiptStatus:hasReceipt?'Comprovante anexado':'Sem comprovante simulado',
+      });
     }
     setReportTotals(rows.slice(first));
   }
@@ -130,6 +182,11 @@ export function value(rows,key){
   const total=rows.reduce((a,r)=>a+r.cents,0);
   const divisor=key==='average'?rows.length:key==='tripAvg'?value(rows,'trips'):key==='reportAvg'?value(rows,'reports'):key==='perKm'?value(rows,'km'):1;
   return divisor?total/divisor:null;
+}
+
+export function financialReconciliation(rows){
+  const requested=value(rows,'total'), approved=value(rows,'approved'), removed=value(rows,'removed');
+  return {requested,approved,removed,undecided:requested-approved-removed};
 }
 
 export function groups(rows,dimension,metric,grain='month',secondary=''){

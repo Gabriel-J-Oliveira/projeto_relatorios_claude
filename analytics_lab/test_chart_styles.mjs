@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {newSettings,resolveStyle,validateSettings,readSettings,presets,statusPalette,barFinish,paletteFor,checkedStyle} from './assets/lab-static/chart-styles.mjs';
+import {newSettings,resolveStyle,validateSettings,readSettings,presets,statusPalette,barFinish,paletteFor,checkedStyle,targets} from './assets/lab-static/chart-styles.mjs';
 import {finishes,identityDefault,referencePageAppearance,shortPeriodWidth,validateIdentity,validatePageAppearance} from './assets/lab-static/identity.mjs';
 
 test('defaults and presets have distinct finishes without analytical fields',()=>{
@@ -14,6 +14,14 @@ test('defaults and presets have distinct finishes without analytical fields',()=
   assert.equal(resolveStyle(newSettings('original'),'radial','composition').style,'classic');
   assert.equal(statusPalette.light.length,5);
   assert.equal(new Set(statusPalette.dark).size,5);
+});
+
+test('Chart Studio expõe a análise Financeira sem criar paleta ou sistema paralelo',()=>{
+  assert.equal(targets.trend['finance-evolution'],'Financeiro · reconciliação no tempo');
+  assert.equal(targets.chrome['finance-evolution'],'Financeiro · reconciliação no tempo');
+  assert.equal(targets.horizontal['finance-analysis'],'Financeiro · composição por dimensão');
+  assert.equal(targets.divergent['finance-analysis'],'Financeiro · variação por dimensão');
+  assert.equal(targets.vertical['finance-distribution'],'Distribuição de lançamentos por faixa');
 });
 
 test('Deep Chromatic resolves distinct accessible colorways for both themes',()=>{

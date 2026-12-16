@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {generate,filtered,groups,value,comparison,alignedTrend,START,END} from './assets/lab-static/data.mjs';
+import {generate,filtered,groups,value,comparison,alignedTrend,START,END,financialReconciliation} from './assets/lab-static/data.mjs';
 
 const catalog=JSON.parse(readFileSync(new URL('./assets/lab-static/geo/catalog.json',import.meta.url)));
 const {rows}=generate(catalog);
@@ -61,6 +61,14 @@ test('reconcilia solicitado, aprovado, removido e ainda nao decidido',()=>{
   assert.equal(value(rows,'total'),value(rows,'approved')+value(rows,'removed')+value(undecided,'total'));
   assert.ok(rows.every(r=>r.approvedCents<=r.cents&&Number.isInteger(r.approvedCents)));
   assert.equal(groups(rows,'date','total','year').length,2);
+});
+
+test('reconciliacao financeira preserva centavos e saldo residual',()=>{
+  const sample=[{cents:1250,approvedCents:700,removedCents:150},{cents:399,approvedCents:0,removedCents:0}];
+  assert.deepEqual(financialReconciliation(sample),{requested:1649,approved:700,removed:150,undecided:799});
+  assert.equal(financialReconciliation([]).undecided,0);
+  const all=financialReconciliation(rows);
+  assert.equal(all.requested,all.approved+all.removed+all.undecided);
 });
 
 test('comparacao mensal preserva bordas sem ponto sem rotulo',()=>{

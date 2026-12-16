@@ -1,5 +1,5 @@
-import {chart,dispose,trend,grouped,spark,summaryDonut,divergentBars,colors} from './charts.mjs?v=08';
-import {ringFinish,families,targets,ranges,sliders,presets,newSettings,readSettings,resolveStyle,validateSettings,checkedStyle,paletteFor} from './chart-styles.mjs?v=09';
+import {chart,dispose,trend,grouped,spark,summaryDonut,divergentBars,colors} from './charts.mjs?v=10';
+import {ringFinish,families,targets,ranges,sliders,presets,newSettings,readSettings,resolveStyle,validateSettings,checkedStyle,paletteFor} from './chart-styles.mjs?v=12';
 import {END,days,iso,filtered,groups,alignedTrend,comparison,value,format,number,statuses} from './data.mjs';
 import {expenseCategoryVariations} from './metric-spotlight.mjs';
 import {identityDefault,referencePageAppearance} from './identity.mjs?v=12';

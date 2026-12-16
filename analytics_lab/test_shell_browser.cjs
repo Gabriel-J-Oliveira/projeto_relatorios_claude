@@ -12,9 +12,12 @@ async function run(){
     const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',e=>{if(e.type()==='error')errors.push(e.text())});
     const root=page.locator('html');
     const setShell=async frame=>{
-      await page.locator('#playground').click();
-      await page.locator('#design-frame').selectOption(frame);
-      await page.keyboard.press('Escape');
+      await page.evaluate(frame=>{
+        const key='rv.analytics.01.design';
+        localStorage.setItem(key,JSON.stringify({...JSON.parse(localStorage.getItem(key)||'{}'),frame}));
+      },frame);
+      await page.reload();
+      await page.locator('#report-status canvas').first().waitFor();
       await page.waitForFunction(f=>document.documentElement.dataset.shell===f,frame);
     };
     const shot=async name=>{if(out){fs.mkdirSync(out,{recursive:true});await page.screenshot({path:path.join(out,name+'.png')})}};

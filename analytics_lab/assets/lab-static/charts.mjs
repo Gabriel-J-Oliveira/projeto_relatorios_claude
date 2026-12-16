@@ -1,6 +1,8 @@
 import {format, metrics, value, compact, number} from './data.mjs';
-import {alpha,barFinish,lineFinish,ringFinish,paletteFor,statusPalette,newSettings,originalStyle,resolveStyle,targets} from './chart-styles.mjs?v=07';
+import {financialTimelineSeries} from './finance.mjs?v=02';
+import {alpha,barFinish,lineFinish,ringFinish,paletteFor,statusPalette,newSettings,originalStyle,resolveStyle,targets} from './chart-styles.mjs?v=12';
 import {shortPeriodWidth} from './identity.mjs?v=06';
+import {chartEntrance} from './lab-motion.mjs?v=4';
 
 const $ = id=>document.getElementById(id);
 const theme = key=>getComputedStyle(document.documentElement).getPropertyValue('--'+key).trim();
@@ -69,7 +71,24 @@ export function chart(id,options,events={}){
     animation:motion(),animationDuration:+design.duration,animationDurationUpdate:Math.round(design.duration*.52),
     animationEasing:'cubicOut',aria:{enabled:true},
   };
-  c.setOption({...base,...options},{notMerge:fresh,replaceMerge:['dataset','series','visualMap','geo','xAxis','yAxis','legend','dataZoom','brush','toolbox','graphic']});
+  const entrance=chartEntrance(el);
+  const lead=fresh?entrance?.lead||0:0,maxDelay=fresh?entrance?.maxDelay:null;
+  const delayed=delay=>{
+    const resolve=(...args)=>{
+      const raw=typeof delay==='function'?Number(delay(...args))||0:Number(delay)||0;
+      return lead+(maxDelay==null?raw:Math.min(Math.max(0,raw),maxDelay));
+    };
+    return typeof delay==='function'?resolve:resolve();
+  };
+  const series=Array.isArray(options.series)?options.series.map(item=>({
+    ...item,animationDelay:delayed(item.animationDelay??options.animationDelay??0),
+  })):options.series;
+  c.setOption({...base,...options,
+    ...(fresh&&entrance?.animationDuration?{animationDuration:entrance.animationDuration}:{}),
+    animation:entrance?.animation===false?false:(options.animation??base.animation),
+    ...(series?{series}:{}),
+    animationDelay:delayed(options.animationDelay??0),
+  },{notMerge:fresh,replaceMerge:['dataset','series','visualMap','geo','xAxis','yAxis','legend','dataZoom','brush','toolbox','graphic']});
   for(const event of ['click','brushselected','georoam']){
     c.off(event); if(events[event])c.on(event,events[event]);
   }
@@ -172,6 +191,49 @@ export function trend(id,series,key,{kind='area',labelPrevious=true,onPick,onRan
   }});
 }
 
+export function financialTrend(id,current,previous,{onPick,grain='month',currentRange=null,comparisonRange=null}={}){
+  const now=financialTimelineSeries(current,grain,currentRange),before=financialTimelineSeries(previous,grain,comparisonRange);
+  const periods=[...now,...before].sort((a,b)=>a.start.localeCompare(b.start));
+  const labels=[...new Set(periods.map(period=>period.key))];
+  if(!labels.length)return chart(id,null);
+  const style=visual(id,'trend'),chrome=visual(id,'chrome'),colors=style.palette;
+  const seriesKeys=[
+    ['requested','Solicitado'],['approved','Aprovado'],['removed','Removido'],['undecided','Sem decisão final'],
+  ];
+  const series=[];
+  for(const [key,name] of seriesKeys){
+    for(const [side,buckets] of [['current',now],['comparison',before]]){
+      if(side==='comparison'&&!before.length)continue;
+      const lookup=new Map(buckets.map(bucket=>[bucket.key,bucket]));
+      const color=key==='requested'&&style.style.color?style.style.color:colors[seriesKeys.findIndex(item=>item[0]===key)%colors.length];
+      const compare=side==='comparison';
+      series.push({id:`finance-${key}-${side}`,name:`${name} · ${compare?'comparação':'atual'}`,type:'line',
+        data:labels.map(period=>{
+          const bucket=lookup.get(period);return bucket?{value:bucket.totals[key],financePeriod:{side,key:period,start:bucket.start,end:bucket.end,label:period}}:null;
+        }),
+        ...lineFinish(style.style,color,{compare,area:key==='requested'&&!compare,count:labels.length}),
+        connectNulls:false,animationDelay:compare?undefined:delay(seriesKeys.findIndex(item=>item[0]===key)),
+      });
+    }
+  }
+  return chart(id,{
+    legend:{type:'scroll',top:0,left:8,right:8,...legendFinish(style)},
+    tooltip:{...tooltip(chrome),trigger:'axis',axisPointer:{type:'line'},formatter:points=>{
+      const visible=points.filter(point=>point.value!=null&&point.value!=='-');
+      const bucket=visible.find(point=>point.data?.financePeriod)?.data.financePeriod;
+      return [labels[visible[0]?.dataIndex]||'',...(bucket?[bucket.start===bucket.end?bucket.start:`${bucket.start} a ${bucket.end}`]:[]),
+        ...visible.map(point=>`${point.seriesName}: ${format('total',point.value)}`)].join('\n');
+    }},
+    grid:{left:10,right:18,top:62,bottom:34,containLabel:true},
+    xAxis:{type:'category',...axis(style),boundaryGap:false,data:labels},
+    yAxis:{type:'value',...axisValue('total',style),scale:true},
+    series,
+  },{click:point=>{
+    const period=point.data?.financePeriod;
+    if(period)onPick?.(period);
+  }});
+}
+
 export function grouped(id,g,key,kind,label,onPick,options={}){
   if(!g.some(p=>p.value!==null))return chart(id,null);
   const p=colors();
@@ -196,7 +258,7 @@ export function grouped(id,g,key,kind,label,onPick,options={}){
     }
     return chart(id,{grid:{...grid,top:40},tooltip:{...tooltip(),formatter:p=>p.seriesName+' · '+p.name+'\n'+tipValue(key,p.value)},
       legend:{type:'scroll',top:2,textStyle:{color:theme('muted')}},xAxis:{type:'category',...axis(),data:names.map(label)},yAxis:axisValue(key),
-      series:segs.map(s=>({name:label(s),type:kind==='line'||kind==='area'?'line':'bar',stack:!nonAdditive.has(key)&&kind==='bar'?'total':undefined,
+      series:segs.map(s=>({name:label(s),type:kind==='line'||kind==='area'?'line':'bar',stack:!options.nonStack&&!nonAdditive.has(key)&&kind==='bar'?'total':undefined,
         areaStyle:kind==='area'?{opacity:.14}:undefined, itemStyle:{borderRadius:[4,4,0,0]},smooth:true,barMaxWidth:22,
         animationDelay:delay,data:names.map(n=>{const i=g.findIndex(x=>x.name===n&&x.segment===s);return i<0?null:{value:g[i].value,group:i}})}))},
     {click:p=>p.data&&onPick?.(g[p.data.group])});

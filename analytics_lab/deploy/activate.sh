@@ -38,14 +38,14 @@ http() {
 }
 for attempt in {1..12}; do
     status=$(http /analytics-lab/)
-    [[ "$status" != 404 ]] && break
+    [[ "$status" == 200 ]] && break
     sleep 1
 done
 echo "Lab without credentials: HTTP $status"
-[[ "$status" == 401 ]]
+[[ "$status" == 200 ]]
 status=$(http /analytics-lab/lab-static/data.mjs)
 echo "Lab asset without credentials: HTTP $status"
-[[ "$status" == 401 ]]
+[[ "$status" == 200 ]]
 [[ $(http /login/) == 200 ]]
 [[ $(systemctl show app_relatorios -p MainPID --value) == "$main_pid" ]]
 trap - ERR

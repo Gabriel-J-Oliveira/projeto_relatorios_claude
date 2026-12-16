@@ -7,11 +7,10 @@ release=/opt/analytics-lab-01
 service=analytics-lab-01.service
 unit=/etc/systemd/system/$service
 snippet=/etc/nginx/snippets/analytics-lab-01.conf
-passwords=/etc/nginx/analytics-lab-01.htpasswd
 site=$(readlink -f /etc/nginx/sites-enabled/app_relatorios)
 backup=/etc/nginx/sites-available/app_relatorios.before-analytics-lab-01
 [[ $(id -u) == 0 && -d "$stage" && "$site" == /etc/nginx/sites-available/* ]]
-for item in "$release" "$unit" "$snippet" "$passwords" "$backup"; do
+for item in "$release" "$unit" "$snippet" "$backup"; do
     [[ ! -e "$item" ]] || { echo "Already exists: $item" >&2; exit 1; }
 done
 [[ -z $(ss -ltnH 'sport = :18081') ]]
@@ -30,7 +29,6 @@ chmod -R a+rX "$release/venv"
 (cd "$release" && PYTHONDONTWRITEBYTECODE=1 venv/bin/python -m django check --settings=analytics_lab.settings)
 
 install -m 0644 "$release/analytics_lab/deploy/$service" "$unit"
-install -m 0640 -o root -g www-data "$stage/htpasswd" "$passwords"
 install -m 0644 "$release/analytics_lab/deploy/analytics-lab-01.nginx" "$snippet"
 install -m 0600 "$site" "$backup"
 bash "$release/analytics_lab/deploy/activate.sh"

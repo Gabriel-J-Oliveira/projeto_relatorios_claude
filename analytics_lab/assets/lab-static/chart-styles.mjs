@@ -11,13 +11,13 @@ export const families = {
 };
 
 export const targets = {
-  vertical:{'report-volume':'Volume de relatórios'},
-  trend:{evolution:'Evolução das despesas','report-avg':'Custo médio por relatório (período)','km-trend':'Evolução da quilometragem'},
+  vertical:{'report-volume':'Volume de relatórios','finance-distribution':'Distribuição de lançamentos por faixa','analysis-chart':'Explorador · análise personalizada'},
+  trend:{evolution:'Evolução das despesas','report-avg':'Custo médio por relatório (período)','km-trend':'Evolução da quilometragem','finance-evolution':'Financeiro · reconciliação no tempo','client-history':'Clientes · relatórios ao longo do tempo','analysis-chart':'Explorador · análise personalizada'},
   radial:{composition:'Composição das despesas','report-status':'Status dos relatórios'},
-  horizontal:{'category-avg':'Valor por categoria','report-avg':'Custo médio por relatório','km-trend':'Quilometragem por técnico',territory:'Rankings territoriais'},
-  divergent:{'spot-chart':'Variação de despesas por categoria'},
+  horizontal:{'category-avg':'Valor por categoria','report-avg':'Custo médio por relatório','km-trend':'Quilometragem por técnico',territory:'Rankings territoriais','finance-analysis':'Financeiro · composição por dimensão','analysis-chart':'Explorador · análise personalizada'},
+  divergent:{'spot-chart':'Variação de despesas por categoria','finance-analysis':'Financeiro · variação por dimensão'},
   spark:{'spark-total':'Despesas','spark-average':'Valor médio','spark-reports':'Relatórios','spark-km':'Quilometragem'},
-  chrome:{evolution:'Evolução das despesas',composition:'Composição das despesas','report-status':'Status dos relatórios','category-avg':'Valor por categoria','report-avg':'Custo médio por relatório','report-volume':'Volume de relatórios','km-trend':'Quilometragem',territory:'Mapa territorial'},
+  chrome:{evolution:'Evolução das despesas',composition:'Composição das despesas','report-status':'Status dos relatórios','category-avg':'Valor por categoria','report-avg':'Custo médio por relatório','report-volume':'Volume de relatórios','km-trend':'Quilometragem',territory:'Mapa territorial','finance-analysis':'Financeiro · análise por dimensão','finance-distribution':'Financeiro · faixas de lançamento','finance-evolution':'Financeiro · reconciliação no tempo','client-history':'Clientes · relatórios ao longo do tempo','analysis-chart':'Explorador · análise personalizada'},
 };
 
 export const statusPalette = {
