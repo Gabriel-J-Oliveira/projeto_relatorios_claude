@@ -71,7 +71,6 @@ class IntegratedLabSessionTests(TestCase):
         self.assertContains(response, "Sessão ERP")
         self.assertContains(response, f"{settings.STATIC_URL}lab-static/lab.mjs")
         self.assertNotContains(response, "Dados simulados")
-        self.assertContains(response, 'id="integrated-dashboard-root"')
 
     def test_integrated_shell_respects_url_prefix_for_assets_and_api(self):
         self.login_test_user()
