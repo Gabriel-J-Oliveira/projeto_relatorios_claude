@@ -259,7 +259,7 @@ html[data-global-palette] .sidebar .nav-btn.active{z-index:1;color:var(--sidebar
 html[data-global-palette] #navigation{position:relative;isolation:isolate}
 html[data-global-palette] #navigation .nav-btn{z-index:1}
 #navigation a.nav-btn{text-decoration:none;padding-right:10px;gap:7px}
-#navigation a.nav-btn svg:last-child{margin-left:auto;width:13px;opacity:.72}
+#navigation a.nav-btn svg:last-child:not(:first-child){margin-left:auto;width:13px;opacity:.72}
 @media(min-width:1041px){
   .sidebar #navigation{display:flex;flex:1 0 auto;flex-direction:column;gap:3px;margin-block:18px}
   #navigation .nav-label{margin:16px 10px 4px;text-transform:uppercase}

@@ -11,7 +11,9 @@ from django.views.decorators.http import require_GET
 
 from relatorios.services.autorizacao_service import exigir_acesso_erp
 from relatorios.services.permissoes_service import CodigoPermissao, usuario_tem_permissao
-from relatorios.services.dashboard_service import get_dashboard_context
+from relatorios.services.dashboard_service import get_dashboard_context, usuario_pode_acessar_financeiro
+from .dashboard_rows import dashboard_rows
+from django.utils import timezone
 from relatorios.services.permissoes_service import snapshot_overrides_para_consulta
 
 
@@ -40,7 +42,10 @@ def routes_for(user):
     return [
         {"key": key, "label": label, "href": f"{prefix}{href}"}
         for key, label, href, permission in ROUTES
-        if permission is None or usuario_tem_permissao(user, permission)
+        if permission is None or usuario_tem_permissao(user, permission) or (
+            permission == CodigoPermissao.RELATORIOS_VISUALIZAR
+            and usuario_tem_permissao(user, CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS)
+        )
     ]
 
 
@@ -61,6 +66,7 @@ def integrated_lab(request):
     full_name = request.user.get_full_name().strip() or request.user.get_username()
     bootstrap = {
         "integrated": True,
+        "today": timezone.localdate().isoformat(),
         "user": {"name": full_name, "username": request.user.get_username()},
         "csrfToken": get_token(request),
         "csrfCookieName": settings.CSRF_COOKIE_NAME,
@@ -83,6 +89,10 @@ def integrated_lab(request):
 @exigir_acesso_erp
 def integrated_dashboard_data(request):
     with snapshot_overrides_para_consulta(request.user):
+        if request.GET.get("detail") == "items":
+            if not usuario_pode_acessar_financeiro(request.user):
+                return JsonResponse({"error": "Acesso financeiro necessário."}, status=403)
+            return JsonResponse({"rows": list(dashboard_rows(request.user))})
         context = get_dashboard_context(request.user, request.GET)
     data = context["dashboard_data"]
     payload = {

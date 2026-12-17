@@ -1,4 +1,4 @@
-export const START = '2025-06-01', END = '2026-11-30';
+export const START = '2025-06-01', END = globalThis.LAB_BOOTSTRAP?.today || '2026-11-30';
 export const DAY = 86400000;
 export const days = x => Date.parse(x + 'T00:00:00Z') / DAY;
 export const iso = n => new Date(n * DAY).toISOString().slice(0,10);
@@ -147,7 +147,10 @@ export function setReportTotals(rows){
 export function filtered(rows,filters,start,end,ranges={}){
   const entries=Object.entries(filters).filter(([,values])=>values.length).map(([key,values])=>[key,new Set(values)]);
   const limits=Object.entries(ranges).filter(([key])=>Object.hasOwn(rangeLabels,key));
-  return rows.filter(r=>(!start||r.date>=start)&&(!end||r.date<=end)&&entries.every(([key,set])=>set.has(r[key]))&&
+  const matches=(r,key,set)=>set.has(r[key])||(globalThis.LAB_BOOTSTRAP?.integrated&&(
+    (key==='client'&&r.clientAllocations?.some(a=>set.has(a.client)))||
+    (key==='tech'&&r.team?.some(name=>set.has(name)))));
+  return rows.filter(r=>(!start||r.date>=start)&&(!end||r.date<=end)&&entries.every(([key,set])=>matches(r,key,set))&&
     limits.every(([k,[min,max]])=>(min==null||r[k]>=min)&&(max==null||r[k]<=max)));
 }
 

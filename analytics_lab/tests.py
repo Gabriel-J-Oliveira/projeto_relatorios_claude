@@ -100,6 +100,22 @@ class IntegratedLabSessionTests(TestCase):
         get_context.assert_called_once()
         self.assertEqual(get_context.call_args.args[1]["status"], "conferencia")
 
+    @patch("analytics_lab.integrated.dashboard_rows")
+    @patch("analytics_lab.integrated.usuario_pode_acessar_financeiro", return_value=False)
+    def test_item_data_requires_financial_permission(self, permission, rows):
+        self.login_test_user()
+        response = self.client.get("/analytics-lab/api/dashboard/?detail=items")
+        self.assertEqual(response.status_code, 403)
+        rows.assert_not_called()
+
+    @patch("analytics_lab.integrated.dashboard_rows", return_value=[])
+    @patch("analytics_lab.integrated.usuario_pode_acessar_financeiro", return_value=True)
+    def test_empty_dashboard_has_no_generated_fallback(self, permission, rows):
+        self.login_test_user()
+        response = self.client.get("/analytics-lab/api/dashboard/?detail=items")
+        self.assertEqual(response.json(), {"rows": []})
+        self.assertIn("no-store", response["Cache-Control"])
+
     def test_live_dashboard_api_requires_erp_session(self):
         response = self.client.get("/analytics-lab/api/dashboard/")
         self.assertEqual(response.status_code, 302)

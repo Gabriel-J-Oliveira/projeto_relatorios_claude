@@ -38,7 +38,7 @@ const finalizedSeedConfigs=new Map([
 export function makeReportRecords(rows,label){
   const records=new Map(),documents=new Map(),territory=new Map();
   for(const row of rows){
-    if(!documents.has(row.client))documents.set(row.client,mockDocument(documents.size+1));
+    if(!documents.has(row.client))documents.set(row.client,globalThis.LAB_BOOTSTRAP?.integrated?'':mockDocument(documents.size+1));
     if(!territory.has(row.state))territory.set(row.state,new Set());
     territory.get(row.state).add(label(row.city));
     if(!records.has(row.report))records.set(row.report,{
@@ -60,6 +60,7 @@ export function makeReportRecords(rows,label){
     record.items.push({date:end,category:row.category,description:row.description||row.category,
       cents:row.cents,km:row.km,attachments:row.attachments?.map(file=>file.name)||[]});
   }
+  if(globalThis.LAB_BOOTSTRAP?.integrated)return [...records.values()];
   // Simulate a second service city in a few records; the analytical dataset stays untouched.
   for(const row of rows){
     if(row.report%11!==0)continue;

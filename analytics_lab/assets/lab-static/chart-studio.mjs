@@ -179,7 +179,7 @@ export function createStudio({dialog,rows,icons,identity,applyIdentity,page,appl
     const family=ui.family, selected=ui.draft, presetsTab=family==='preset', multi=family==='radial'&&selected.style==='multi';
     const modelOptions={...ui,compare:ui.compare&&!presetsTab&&!multi};
     dialog.innerHTML='<header class="studio-head"><div><div class="eyebrow">'+glyph('swatch-book')+' DESIGN PLAYGROUND</div><h2 id="studio-title">Chart Studio</h2></div>'+
-      '<div class="tools"><span class="lab-badge"><span></span> Dados simulados</span><button class="icon-button" data-studio="close" aria-label="Fechar Chart Studio" title="Fechar">'+glyph('x')+'</button></div></header>'+
+      '<div class="tools"><span class="lab-badge"><span></span> '+(globalThis.LAB_BOOTSTRAP?.integrated?'Homologação':'Dados simulados')+'</span><button class="icon-button" data-studio="close" aria-label="Fechar Chart Studio" title="Fechar">'+glyph('x')+'</button></div></header>'+
       '<div class="studio-layout"><nav class="studio-nav" aria-label="Famílias de gráficos">'+
       Object.entries({...families,preset:{label:'Presets globais'}}).map(([k,v])=>'<button class="nav-btn'+(family===k?' active':'')+'" data-studio="family:'+k+'" aria-pressed="'+(family===k)+'">'+glyph(symbols[k])+escape(v.label)+'</button>').join('')+
       '</nav><div class="studio-main"><section class="studio-gallery" aria-label="Galeria de estilos">'+(presetsTab?

@@ -52,7 +52,7 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
         const output=root.querySelector('.corporate-results');output.innerHTML='<p role="status">Consultando solicitações...</p>';
         try{
           const params=new URLSearchParams(Object.entries(filters).filter(([,value])=>value));
-          const response=await fetch('/relatorios/corporativas/api/?'+params,{credentials:'same-origin',headers:{Accept:'application/json'}});
+          const response=await fetch((window.LAB_BOOTSTRAP?.urlPrefix||'')+'/relatorios/corporativas/api/?'+params,{credentials:'same-origin',headers:{Accept:'application/json'}});
           const data=await response.json();
           if(!response.ok||!data.ok)throw new Error(data.error||'Não foi possível consultar as solicitações.');
           results=data.items||[];draw();
