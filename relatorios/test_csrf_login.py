@@ -6,7 +6,11 @@ from django.urls import reverse
 from django.utils.crypto import get_random_string
 
 
-@override_settings(CSRF_FAILURE_VIEW="relatorios.views_csrf.csrf_failure")
+@override_settings(
+    CSRF_FAILURE_VIEW="relatorios.views_csrf.csrf_failure",
+    FORCE_SCRIPT_NAME="",
+    LOGIN_URL="/login/",
+)
 class LoginCsrfRecoveryTests(TestCase):
     def setUp(self):
         self.client = Client(enforce_csrf_checks=True)

@@ -2,6 +2,12 @@
 
 ## Estado desta entrega
 
+O dashboard integrado é servido em `https://relatorios.control.local/rv-v2/`.
+O build implantado desta rodada é registrado no arquivo remoto
+`/opt/rv-v2/REVISION`. A publicação atualiza somente a instância isolada
+`rv-v2.service`; não altera a URL produtiva nem aplica migrations no banco
+produtivo.
+
 Esta iteração substitui a página de atalhos do modo autenticado por um dashboard
 do Analytics Lab que consulta `dashboard_service.get_dashboard_context`, o mesmo
 serviço utilizado pelo dashboard oficial. A resposta permanece vinculada à
@@ -19,7 +25,11 @@ agregações oficiais precomputadas; não oferece agrupamento livre nem drill-do
 | Área | Estado | Observação |
 | --- | --- | --- |
 | Sessão e identidade | Integrada e validada | Sessão Django e verificação `erp.acessar` na entrada e API. |
-| Dashboard / filtros / agregações existentes | Integrado e validado | Nova tela consulta `dashboard_service`; homologação começa sem registros. Não inclui agenda, recorrência, mapa ou solicitações corporativas nas agregações. |
+| Visão geral | Integrada e validada | KPIs e evolução retornados pelo serviço oficial; o estado inicial sem registros é explicitamente vazio. |
+| Despesas / Clientes / Técnicos no dashboard | Integradas e validadas | Visões e filtros consultam agregações oficiais permitidas pela sessão. Não inclui ainda agenda, recorrência ou mapa. |
+| Explorador do dashboard | Parcialmente integrado | Usa agregações oficiais precomputadas; exploração livre, combinações ad hoc e drill-down permanecem pendentes. |
+| Solicitações corporativas | Parcialmente integrada | Os formulários e persistência da DI-03 existem; ainda não há agregado dessas modalidades nos indicadores atuais do dashboard. |
+| Filtros e autorização do dashboard | Integrados e validados | Período, cliente, técnico (condicionado à permissão) e status; API privada, sem cache compartilhado. |
 | Despesas avulsas | Integrada na DI-03 | Form Studio usa API Django corporativa, rascunhos, itens, anexos e envio. |
 | Clientes e Parceiros | Integrada na DI-03 | Mesmo contrato persistente de solicitações corporativas. |
 | Lista de relatórios de viagem | Pendente | A navegação ainda leva à view oficial legada; não é contada como integração da nova tela. |
@@ -31,6 +41,22 @@ agregações oficiais precomputadas; não oferece agrupamento livre nem drill-do
 | PDFs e ZIP | Pendente na nova UI | Os serviços oficiais continuam disponíveis somente nas páginas oficiais. |
 | Autorização do dashboard | Integrada | A API segue o limite `exigir_acesso_erp` da view oficial; o serviço restringe registros e dados financeiros. |
 | PostgreSQL de homologação | Integrado e validado | DB `rv_v2_homol` isolado no CS-HOST-INFRA; migrations completas aplicadas, sem dados produtivos. |
+
+## Validação da publicação
+
+- Branch `codex/di-03b` publicada no remoto; nenhum merge na `main`.
+- O banco de homologação tem escopo isolado e inicia sem registros de negócio; os
+  zeros apresentados são respostas reais desse banco vazio, não dados sintéticos.
+- Migrações verificadas em `rv_v2_homol`; a 0067 é apenas merge, e a 0065
+  internacional não foi modificada.
+- Smoke em navegador autenticado: login, rota padrão Overview, 6 indicadores,
+  estado vazio dos gráficos e ausência de erros JS/HTTP.
+- Responsividade em 1440 px e 390 px; sem overflow horizontal do documento. A
+  navegação mobile é uma faixa rolável para alcançar todos os módulos.
+- Os testes JavaScript do Lab passaram (31/31). Os testes Django do shell/API
+  passaram no PostgreSQL isolado. Testes CSRF são executados separadamente com
+  `FORCE_SCRIPT_NAME` neutralizado no contexto do test client; a configuração
+  publicada mantém o prefixo `/rv-v2/`.
 
 ## Migrações
 
