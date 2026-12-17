@@ -44,6 +44,7 @@ class IntegratedLabTests(SimpleTestCase):
 
 @override_settings(
     ERP_FULL_ACCESS_USERS=["lab.integrated.tester"],
+    ALLOWED_HOSTS=["testserver", "relatorios.control.local"],
     EXTRA_ADMIN_USERS=[],
     PERMISSOES_CENTRAL_ENABLED=False,
     LDAP_BLOCK_USERS_WITHOUT_ERP_GROUP=False,
