@@ -10,7 +10,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
 from relatorios.services.autorizacao_service import exigir_acesso_erp
-from relatorios.services.permissoes_service import CodigoPermissao
+from relatorios.services.permissoes_service import CodigoPermissao, usuario_tem_permissao
 from relatorios.services.dashboard_service import get_dashboard_context
 from relatorios.services.permissoes_service import snapshot_overrides_para_consulta
 

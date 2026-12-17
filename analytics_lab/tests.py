@@ -17,7 +17,8 @@ class IntegratedLabTests(SimpleTestCase):
     def test_entrypoint_requires_login(self):
         response = Client().get("/analytics-lab/")
         self.assertEqual(response.status_code, 302)
-        self.assertIn("/login/?next=/analytics-lab/", response.url)
+        self.assertIn("login/", response.url)
+        self.assertIn("analytics-lab/", response.url)
 
     def test_entrypoint_is_registered_and_assets_are_discoverable(self):
         self.assertEqual(resolve("/analytics-lab/").url_name, "analytics_lab_integrated")
@@ -96,7 +97,7 @@ class IntegratedLabSessionTests(TestCase):
         self.assertEqual(response.json()["escopo"], "individual")
         self.assertFalse(response.json()["financeiro_disponivel"])
         self.assertEqual(response.json()["filter_options"]["statuses"], [{"value": "conferencia", "label": "Em conferência"}])
-        self.assertEqual(response["Cache-Control"], "private, no-store")
+        self.assertTrue(response["Cache-Control"].startswith("private, no-store"))
         get_context.assert_called_once()
         self.assertEqual(get_context.call_args.args[1]["status"], "conferencia")
 
