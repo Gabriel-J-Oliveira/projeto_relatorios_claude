@@ -12,11 +12,10 @@ import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=1';
 import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
-let financeReady=!integrated;
-const financeNotice='Dados financeiros indisponíveis para o escopo exibido.';
-
 const $=id=>document.getElementById(id);
 const integrated=window.LAB_BOOTSTRAP?.integrated===true;
+let financeReady=!integrated;
+const financeNotice='Dados financeiros indisponíveis para o escopo exibido.';
 
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon=name=>'<i data-lucide="'+name+'" aria-hidden="true"></i>';
