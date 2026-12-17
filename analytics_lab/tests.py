@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.staticfiles import finders
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -67,7 +68,7 @@ class IntegratedLabSessionTests(TestCase):
         self.assertEqual(response.status_code, 200, response.get("Location"))
         self.assertContains(response, "Lab Tester")
         self.assertContains(response, "Sessão ERP")
-        self.assertContains(response, "/static/lab-static/lab.mjs")
+        self.assertContains(response, f"{settings.STATIC_URL}lab-static/lab.mjs")
         self.assertNotContains(response, "Dados simulados")
         self.assertContains(response, 'id="integrated-dashboard-root"')
 
