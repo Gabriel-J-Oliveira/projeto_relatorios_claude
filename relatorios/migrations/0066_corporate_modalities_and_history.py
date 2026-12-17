@@ -10,33 +10,61 @@ MODALITIES = {
     "uber": "DU",
     "quilometragem": "DKM",
     "clientes_parceiros": "DCP",
+    "legado": "DLEG",
 }
+ALIASES = {
+    "hospedagem": "hotel", "hotel": "hotel",
+    "estacionamento": "estacionamento", "quilometragem": "quilometragem",
+    "uber": "uber", "alimentação": "alimentacao", "alimentacao": "alimentacao",
+    "passagem": "passagem", "taxi": "taxi", "táxi": "taxi",
+    "locacao": "locacao", "locação": "locacao", "combustivel": "combustivel",
+    "combustível": "combustivel", "pedagio": "pedagio", "pedágio": "pedagio",
+    "outros": "outros",
+}
+
+
+def modality_for_legacy_request(payload, item_categories=()):
+    payload_categories = payload.get("categories") if isinstance(payload, dict) else {}
+    raw_categories = set()
+    if isinstance(payload_categories, dict):
+        raw_categories.update(
+            str(key).strip().casefold()
+            for key, value in payload_categories.items()
+            if value
+        )
+    lines = payload.get("lines", []) if isinstance(payload, dict) else []
+    if isinstance(lines, list):
+        raw_categories.update(
+            str(line.get("category", "")).strip().casefold()
+            for line in lines if isinstance(line, dict) and line.get("category")
+        )
+    raw_categories.update(str(category).strip().casefold() for category in item_categories if category)
+    categories_found = {ALIASES.get(value, "legacy:" + value) for value in raw_categories}
+    if len(categories_found) == 1:
+        category = next(iter(categories_found))
+        if category in MODALITIES and category != "clientes_parceiros":
+            return category, ""
+    if len(categories_found) > 1:
+        return "legado", "multicategoria"
+    if categories_found:
+        return "legado", "categoria_nao_classificada"
+    return "legado", "sem_categoria_identificavel"
 
 
 def backfill_identifiers_and_history(apps, schema_editor):
     Request = apps.get_model("relatorios", "SolicitacaoCorporativa")
     Sequence = apps.get_model("relatorios", "SequenciaSolicitacaoCorporativa")
     History = apps.get_model("relatorios", "HistoricoSolicitacaoCorporativa")
+    Item = apps.get_model("relatorios", "ItemSolicitacaoCorporativa")
     counters = {key: 1 for key in MODALITIES}
     for request in Request.objects.order_by("pk").iterator():
         if request.origem == "clientes_parceiros":
             modality = "clientes_parceiros"
+            legacy_classification = ""
         else:
-            modality = "alimentacao"
             payload = request.dados_formulario if isinstance(request.dados_formulario, dict) else {}
-            categories = payload.get("categories") or {}
-            if isinstance(categories, dict):
-                for key in categories:
-                    normalized = str(key).strip().casefold()
-                    aliases = {
-                        "hospedagem": "hotel", "hotel": "hotel",
-                        "estacionamento": "estacionamento", "quilometragem": "quilometragem",
-                        "uber": "uber", "alimentação": "alimentacao", "alimentacao": "alimentacao",
-                    }
-                    candidate = aliases.get(normalized)
-                    if candidate:
-                        modality = candidate
-                        break
+            item_categories = Item.objects.filter(solicitacao_id=request.pk).values_list("categoria", flat=True).distinct()
+            modality, legacy_classification = modality_for_legacy_request(payload, item_categories)
         number = counters[modality]
         counters[modality] += 1
         request.modalidade = modality
@@ -46,7 +74,11 @@ def backfill_identifiers_and_history(apps, schema_editor):
             solicitacao_id=request.pk,
             ator_id=request.criado_por_id,
             evento="migrada",
-            detalhes={"modalidade": modality, "identificador": request.identificador},
+            detalhes={
+                "modalidade": modality,
+                "identificador": request.identificador,
+                **({"classificacao_legada": legacy_classification} if legacy_classification else {}),
+            },
         )
     for modality, number in counters.items():
         Sequence.objects.create(modalidade=modality, proximo_numero=number)
@@ -66,6 +98,7 @@ class Migration(migrations.Migration):
                 ("alimentacao", "Alimentação"), ("hotel", "Hospedagem"),
                 ("estacionamento", "Estacionamento"), ("uber", "Uber"),
                 ("quilometragem", "Quilometragem"), ("clientes_parceiros", "Clientes e parceiros"),
+                ("legado", "Legado multicategoria/não classificado"),
             ], max_length=24, null=True),
         ),
         migrations.AddField(
@@ -81,6 +114,7 @@ class Migration(migrations.Migration):
                     ("alimentacao", "Alimentação"), ("hotel", "Hospedagem"),
                     ("estacionamento", "Estacionamento"), ("uber", "Uber"),
                     ("quilometragem", "Quilometragem"), ("clientes_parceiros", "Clientes e parceiros"),
+                    ("legado", "Legado multicategoria/não classificado"),
                 ], max_length=24, unique=True)),
                 ("proximo_numero", models.PositiveBigIntegerField(default=1)),
             ],
@@ -104,6 +138,7 @@ class Migration(migrations.Migration):
                 ("alimentacao", "Alimentação"), ("hotel", "Hospedagem"),
                 ("estacionamento", "Estacionamento"), ("uber", "Uber"),
                 ("quilometragem", "Quilometragem"), ("clientes_parceiros", "Clientes e parceiros"),
+                ("legado", "Legado multcategoria/não classificado"),
             ], max_length=24),
         ),
         migrations.AlterField(

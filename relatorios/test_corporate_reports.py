@@ -177,6 +177,31 @@ class CorporateReportApiTests(TestCase):
         self.assertEqual(saved.itens.get().pagador, "colaborador")
         self.assertEqual(RelatorioTecnico.objects.count(), 0)
 
+    def test_create_only_permission_can_load_own_draft_without_global_report_view(self):
+        response = self.client.post(
+            reverse("relatorios:corporate_requests"),
+            data=json.dumps({"origem": "despesas_avulsas", "modalidade": "alimentacao", "data": self.request_data()}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        request_id = response.json()["id"]
+
+        listing = self.client.get(reverse("relatorios:corporate_requests"), {"origem": "despesas_avulsas", "modalidade": "alimentacao"})
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual([item["id"] for item in listing.json()["items"]], [request_id])
+        detail = self.client.get(reverse("relatorios:corporate_request_detail", args=[request_id]))
+        self.assertEqual(detail.status_code, 200)
+
+        self.grant(self.other, CodigoPermissao.ERP_ACESSAR)
+        self.client.force_login(self.other)
+        invisible = self.client.get(reverse("relatorios:corporate_requests"), {"origem": "despesas_avulsas"})
+        self.assertEqual(invisible.status_code, 200)
+        self.assertEqual(invisible.json()["items"], [])
+        self.assertEqual(
+            self.client.get(reverse("relatorios:corporate_request_detail", args=[request_id])).status_code,
+            404,
+        )
+
     def test_modality_ids_are_independent_and_never_reused_after_deletion(self):
         created = []
         for modality in ("alimentacao", "hotel", "estacionamento", "uber", "quilometragem"):
@@ -442,6 +467,7 @@ class CorporateReportApiTests(TestCase):
         ))
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(b"".join(preview.streaming_content), b"%PDF-1.4\nfixture\n%%EOF")
+        preview.close()
 
         self.grant(self.user, CodigoPermissao.RELATORIOS_VISUALIZAR, EstadoPermissaoUsuario.NEGAR)
         denied = self.client.get(

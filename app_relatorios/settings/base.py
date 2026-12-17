@@ -105,7 +105,7 @@ USE_TZ = True
 
 # ─── Arquivos estáticos ───────────────────────────────────────────────────────
 STATIC_URL = "/static/"
-STATICFILES_DIRS = []
+STATICFILES_DIRS = [BASE_DIR / "analytics_lab" / "assets"]
 STATIC_ROOT = BASE_DIR / "static"
 STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 

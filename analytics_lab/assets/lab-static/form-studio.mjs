@@ -32,6 +32,7 @@ function sample(k,blank=false){
 const studioDrafts={};
 const serverDraftIds={};
 const serverReferences={};
+let attachmentLimits={perFileBytes:10*1024**2,totalBytes:1024**3};
 const corporateApiRoot='/relatorios/corporativas/api/';
 function csrfToken(){return document.cookie.split(';').map(part=>part.trim()).find(part=>part.startsWith('csrftoken='))?.slice(10)||''}
 async function corporateApi(path='',options={}){
@@ -67,10 +68,10 @@ async function loadCorporateDraft(flow){
     const modality=apiModality(flow);
     const saved=await corporateApi(`?origem=${encodeURIComponent(origin)}&modalidade=${encodeURIComponent(modality)}`);
     const latest=saved.items.find(item=>item.status==='rascunho');
-    if(!latest)return {available:true,data:null,kmRate:catalog.kmReimbursementRate};
+    if(!latest)return {available:true,data:null,kmRate:catalog.kmReimbursementRate,attachmentLimits:catalog.attachmentLimits};
     serverDraftIds[flow]=latest.id;
     serverReferences[flow]=latest.identifier;
-    return {available:true,data:latest.data,kmRate:catalog.kmReimbursementRate};
+    return {available:true,data:latest.data,kmRate:catalog.kmReimbursementRate,attachmentLimits:catalog.attachmentLimits};
   }catch(error){
     if([401,403].includes(error.status))return {available:true,denied:true,data:null};
     return {available:false,data:null};
@@ -172,13 +173,18 @@ export async function formStudio({root,esc,btn,field,icon,icons,mount,modal,open
     return;
   }
   const backendEnabled=apiState.available;
+  if(window.LAB_BOOTSTRAP?.integrated&&!backendEnabled){
+    if(marker.isConnected)mount(`<div class="fs"><header class="fs-tools"><h1>${esc(flowNames[partnersFlow?'partners':activeFlow])}</h1>${btn('back','Voltar','arrow-left')}</header><p role="alert">Não foi possível confirmar a conexão com o servidor. Nenhum rascunho local ou dado demonstrativo foi aberto.</p></div>`,op=>op==='back'&&openDestination('reports'));
+    return;
+  }
+  if(apiState.attachmentLimits)attachmentLimits=apiState.attachmentLimits;
   if(!marker.isConnected)return;
   if(!drafts[activeFlow]){
     try{
       await splitLegacyCasualDraft();
       const localSaved=await localReport(activeFlow);
       if(!marker.isConnected)return;
-      drafts[activeFlow]=apiState.data||localSaved||fresh();
+      drafts[activeFlow]=apiState.data||(window.LAB_BOOTSTRAP?.integrated?null:localSaved)||fresh();
     }catch{
       if(marker.isConnected)marker.textContent='Não foi possível abrir o armazenamento local. Verifique as permissões do navegador.';
       return;
@@ -354,7 +360,7 @@ export async function formStudio({root,esc,btn,field,icon,icons,mount,modal,open
         if(km){modal('Comprovantes','<p>Comprovantes não se aplicam a solicitações de quilometragem.</p>',null,'Fechar');return}
         const used=allLines.flatMap(line=>line.files).reduce((sum,file)=>sum+file.size,0);
         const count=allLines.reduce((sum,line)=>sum+line.files.length,0);
-        modal('Utilização de anexos',`<p>${count} arquivo(s) · ${formatBytes(used)} utilizados · ${formatBytes(Math.max(0,1024**3-used))} disponíveis</p><p>Limite conjunto demonstrativo: 1.024 MB. Os arquivos permanecem no navegador e não são enviados.</p>`,null,'Fechar');return;
+        modal('Utilização de anexos',`<p>${count} arquivo(s) · ${formatBytes(used)} utilizados · ${formatBytes(Math.max(0,attachmentLimits.totalBytes-used))} disponíveis</p><p>Limite por arquivo: ${formatBytes(attachmentLimits.perFileBytes)} · Limite total: ${formatBytes(attachmentLimits.totalBytes)}${backendEnabled?' · conforme servidor':' · somente demonstração local'}.</p>`,null,'Fechar');return;
       }
       if(op==='review'){
         const sections=Object.entries({[casual?kinds[k]:'Clientes e parceiros']:d.lines}).map(([category,items])=>{
@@ -425,8 +431,8 @@ export async function formStudio({root,esc,btn,field,icon,icons,mount,modal,open
         const added=[...(e.dataTransfer?.files||t.files)];t.value='';
         if(!added.length)return;
         const all=[...allLines.flatMap(x=>x.files),...added];
-        if(added.some(x=>!['application/pdf','image/jpeg','image/png'].includes(x.type)||!x.size||!/[.](pdf|png|jpe?g)$/i.test(x.name))||all.reduce((n,x)=>n+x.size,0)>1024**3){
-          entry.querySelector('[data-error]').textContent='Use PDF, JPG ou PNG não vazio. Limite conjunto de 1.024 MB.';return;
+        if(added.some(x=>!['application/pdf','image/jpeg','image/png'].includes(x.type)||!x.size||x.size>attachmentLimits.perFileBytes||!/[.](pdf|png|jpe?g)$/i.test(x.name))||all.reduce((n,x)=>n+x.size,0)>attachmentLimits.totalBytes){
+          entry.querySelector('[data-error]').textContent='Use PDF, JPG ou PNG não vazio, respeitando o limite por arquivo e o limite conjunto.';return;
         }
         pendingFiles++;
         try{for(const file of added){
@@ -440,8 +446,8 @@ export async function formStudio({root,esc,btn,field,icon,icons,mount,modal,open
         if(drafts[activeFlow]!==d)return;
         const current=d.lines;
         if(!current.includes(obj))return;
-        if(current.flatMap(x=>x.files).reduce((n,file)=>n+file.size,0)+added.reduce((n,file)=>n+file.size,0)>1024**3){
-          entry.querySelector('[data-error]').textContent='Limite conjunto de 1.024 MB.';return;
+        if(added.some(file=>file.size>attachmentLimits.perFileBytes)||current.flatMap(x=>x.files).reduce((n,file)=>n+file.size,0)+added.reduce((n,file)=>n+file.size,0)>attachmentLimits.totalBytes){
+          entry.querySelector('[data-error]').textContent='Limite por arquivo ou conjunto excedido.';return;
         }
         obj.files.push(...added);
         if(entry.isConnected)refresh(+entry.dataset.line);
@@ -468,7 +474,7 @@ export async function formStudio({root,esc,btn,field,icon,icons,mount,modal,open
       <div class="fs-category-bar">${btn('review','Revisão consolidada','clipboard-check')}</div>
       <div class="fs-work"><section><div class="fs-tools"><h2>${kinds[k]}</h2></div>
       ${context()}<div class="fs-list">${body()}</div>
-      <p>${km?'Comprovantes não se aplicam a solicitações de quilometragem.':'Somente neste navegador · PDF, JPG e PNG · Limite simulado conjunto de 1.024 MB'}</p>
+      <p>${km?'Comprovantes não se aplicam a solicitações de quilometragem.':backendEnabled?'Anexos vinculados ao rascunho no servidor · PDF, JPG e PNG · '+formatBytes(attachmentLimits.totalBytes)+' no conjunto':'Somente neste navegador · PDF, JPG e PNG · Limite simulado conjunto de 1.024 MB'}</p>
       </section><aside class="fs-total"></aside></div></div>`,action,change);
     root.querySelector('.fs').addEventListener('receipts',draw);
     for(const area of [root.querySelector('.fs'),root.querySelector('dialog')]){

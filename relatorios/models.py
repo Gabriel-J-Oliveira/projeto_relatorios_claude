@@ -137,6 +137,7 @@ class ModalidadeSolicitacaoCorporativa(models.TextChoices):
     UBER = "uber", "Uber"
     QUILOMETRAGEM = "quilometragem", "Quilometragem"
     CLIENTES_PARCEIROS = "clientes_parceiros", "Clientes e parceiros"
+    LEGADO = "legado", "Legado multicategoria/não classificado"
 
 
 PREFIXO_MODALIDADE_SOLICITACAO = {
@@ -146,6 +147,7 @@ PREFIXO_MODALIDADE_SOLICITACAO = {
     ModalidadeSolicitacaoCorporativa.UBER: "DU",
     ModalidadeSolicitacaoCorporativa.QUILOMETRAGEM: "DKM",
     ModalidadeSolicitacaoCorporativa.CLIENTES_PARCEIROS: "DCP",
+    ModalidadeSolicitacaoCorporativa.LEGADO: "DLEG",
 }
 
 
@@ -3168,7 +3170,11 @@ class ItemSolicitacaoCorporativa(models.Model):
         indexes = [models.Index(fields=["solicitacao", "categoria", "data"])]
 
     def clean(self):
-        if self.solicitacao_id and self.solicitacao.origem == OrigemSolicitacaoCorporativa.DESPESAS_AVULSAS:
+        if (
+            self.solicitacao_id
+            and self.solicitacao.origem == OrigemSolicitacaoCorporativa.DESPESAS_AVULSAS
+            and self.solicitacao.modalidade != ModalidadeSolicitacaoCorporativa.LEGADO
+        ):
             if self.categoria != self.solicitacao.modalidade:
                 raise ValidationError("A categoria do item deve corresponder à modalidade da solicitação.")
         if self.categoria == CategoriaDespesaCorporativa.QUILOMETRAGEM:

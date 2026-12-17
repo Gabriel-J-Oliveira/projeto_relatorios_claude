@@ -1,0 +1,56 @@
+name: DI-03 PostgreSQL contracts
+
+on:
+  push:
+    branches: [codex/di-02]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-contracts:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: controlsul_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d controlsul_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      SECRET_KEY: di03-ci-only-not-for-deployment
+      PGDATABASE: controlsul_test
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install system libraries
+        run: sudo apt-get update && sudo apt-get install -y libldap2-dev libsasl2-dev libffi-dev libcairo2 libpango-1.0-0 libgdk-pixbuf-2.0-0 shared-mime-info
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+      - name: Check model migration state
+        run: python manage.py makemigrations --check --dry-run --settings=app_relatorios.settings.ci_postgres
+      - name: Apply complete migration chain and run focused contracts
+        run: >-
+          python manage.py test
+          analytics_lab.tests
+          relatorios.tests_migration_0066
+          relatorios.test_corporate_reports
+          relatorios.tests.RelatorioTecnicoFlowTests.test_resumo_financeiro_km_usa_reembolso_tecnico_e_separa_cobranca_cliente
+          --settings=app_relatorios.settings.ci_postgres
+          --verbosity=2

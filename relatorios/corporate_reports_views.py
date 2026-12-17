@@ -12,10 +12,12 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from relatorios.models import (
     AnexoSolicitacaoCorporativa,
+    EstadoPermissaoUsuario,
     EmpresaGrupo,
     HistoricoSolicitacaoCorporativa,
     ModalidadeSolicitacaoCorporativa,
     OrigemSolicitacaoCorporativa,
+    PermissaoUsuarioOverride,
     SolicitacaoCorporativa,
     StatusSolicitacaoCorporativa,
     Tecnico,
@@ -75,9 +77,26 @@ def _exigir_capacidade(user, origem):
         raise PermissionDenied("Você não tem permissão para criar este tipo de relatório.")
 
 
+def _pode_acessar_solicitacao(user, item):
+    if usuario_tem_permissao(user, CodigoPermissao.RELATORIOS_VISUALIZAR, item):
+        return True
+    if PermissaoUsuarioOverride.objects.filter(
+        usuario=user,
+        codigo=CodigoPermissao.RELATORIOS_VISUALIZAR,
+        estado=EstadoPermissaoUsuario.NEGAR,
+    ).exists():
+        return False
+    return bool(
+        item.criado_por_id == user.pk
+        and item.status == StatusSolicitacaoCorporativa.RASCUNHO
+        and item.origem in CAPACIDADE_POR_ORIGEM
+        and usuario_tem_permissao(user, CAPACIDADE_POR_ORIGEM[item.origem])
+    )
+
+
 def _owned_request(request, pk):
     item = get_object_or_404(SolicitacaoCorporativa, pk=pk)
-    if not usuario_tem_permissao(request.user, CodigoPermissao.RELATORIOS_VISUALIZAR, item):
+    if not _pode_acessar_solicitacao(request.user, item):
         raise Http404
     return item
 
@@ -162,6 +181,10 @@ def corporate_catalog(request):
             Tecnico.objects.filter(ativo=True).order_by("nome").values("id", "nome")
         ),
         "kmReimbursementRate": str(valor_km_reembolso_tecnico()),
+        "attachmentLimits": {
+            "perFileBytes": int(getattr(settings, "ANEXO_MAX_UPLOAD_MB", 10)) * 1024 * 1024,
+            "totalBytes": int(getattr(settings, "RELATORIO_ANEXOS_MAX_TOTAL_MB", 1024)) * 1024 * 1024,
+        },
     })
 
 
@@ -215,7 +238,7 @@ def corporate_requests(request):
                            Q(criado_por__last_name__icontains=termo))
         visible = []
         for item in qs.order_by("-atualizado_em", "-pk")[:250]:
-            if usuario_tem_permissao(request.user, CodigoPermissao.RELATORIOS_VISUALIZAR, item):
+            if _pode_acessar_solicitacao(request.user, item):
                 visible.append(_serialize(item))
             if len(visible) >= 100:
                 break

@@ -14,6 +14,7 @@ import {createFinancialReview} from './financial-review.mjs?v=1';
 import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
 
 const $=id=>document.getElementById(id);
+const integrated=window.LAB_BOOTSTRAP?.integrated===true;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon=name=>'<i data-lucide="'+name+'" aria-hidden="true"></i>';
 const icons=()=>window.lucide?.createIcons();
@@ -33,7 +34,9 @@ const nav={
 };
 import {directory} from './directory.mjs';
 import {labNavigation} from './access-lab.mjs';
-const allowed=labNavigation((key,fallback)=>local.get('office.'+key,fallback));
+const allowed=integrated
+  ?Object.fromEntries((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,true]))
+  :labNavigation((key,fallback)=>local.get('office.'+key,fallback));
 const sections=[
   ['',{dashboard:['Dashboard','layout-dashboard']}],
   ['Operações',{reports:['Relatórios','files'],legacy:['Histórico legado','archive','/relatorios/legados/'],advances:['Adiantamentos','wallet','/adiantamentos/']}],
@@ -42,6 +45,22 @@ const sections=[
 ];
 const workspaces={};
 function sidebarMarkup(){
+  if(integrated){
+    const routeMap=new Map((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,route]));
+    const integratedItems=[
+      ['', [['dashboard','Dashboard','layout-dashboard']]],
+      ['Operações', [['reports','Relatórios','files'],['legacy','Histórico legado','archive'],['advances','Adiantamentos','wallet']]],
+      ['Cadastros', [['technicians','Técnicos','contact-round'],['customers','Clientes','building-2']]],
+      ['Sistema', [['help','Ajuda','circle-help'],['maintenance','Manutenção','settings-2'],['users','Usuários','users'],['access','Permissões','shield-check']]],
+    ];
+    return integratedItems.map(([title,items])=>{
+      const links=items.map(([key,label,glyph])=>{
+        const route=routeMap.get(key);if(!route)return '';
+        return `<a class="nav-btn" href="${esc(route.href)}">${icon(glyph)}${esc(label)}</a>`;
+      }).join('');
+      return links+(title?`<span class="nav-label">${title}</span>`:'');
+    }).join('');
+  }
   return sections.map(([title,entries])=>{
     const items=Object.entries(entries).filter(([key])=>allowed[key]!==false).map(([key,[name,glyph,url]])=>{
       const content=icon(glyph)+esc(name);
@@ -92,7 +111,7 @@ const reportRecords=()=>makeReportRecords(rows,label);
 const showOffice=directory({root:$('office'),local,esc,icon,icons,records:reportRecords,openDestination(path){
   if(path.startsWith('access/')&&allowed.access)return selectWorkspace('access',path.split('/')[1]);
   if(path==='clients')return navigate(path);
-  if(path==='reports')return selectWorkspace(path);
+  if(path==='reports')return integrated?location.assign('/relatorios/'):selectWorkspace(path);
   const [,mode,id]=path.split('/');
   const record=reportRecords().find(r=>r.id===Number(id));
   if(!record)return;
@@ -2551,7 +2570,12 @@ async function init(){
   try{
     gsap.registerPlugin(Flip);
     const r=await fetch(geoAsset('catalog.json'));if(!r.ok)throw new Error('catálogo');
-    geo=await r.json();({rows,labels}=generate(geo));rows.push(...local.get(draftKey,[]));
+    geo=await r.json();
+    if(integrated){
+      for(const g of geo)cityByState[g[0]]=g[5];
+      initIntegrated();icons();return;
+    }
+    ({rows,labels}=generate(geo));rows.push(...local.get(draftKey,[]));
     for(const g of geo)cityByState[g[0]]=g[5];
     datasetFilters=Object.fromEntries(Object.keys(dimensions).filter(k=>k!=='date').map(k=>[k,[...new Set(rows.map(r=>r[k]))].sort((a,b)=>label(a).localeCompare(label(b)))]));
     $('base-filters').innerHTML=baseDimensions.map(filterField).join('');
@@ -2580,5 +2604,32 @@ async function init(){
     $('error').hidden=false;$('error').textContent='Não foi possível carregar o laboratório. Atualize a página para tentar novamente.';
     $('kpis').replaceChildren();$('content').replaceChildren();
   }
+}
+function initIntegrated(){
+  const routes=new Map((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,route]));
+  const route=key=>routes.get(key)?.href||'';
+  const link=(key,label,style='button')=>routes.has(key)?`<a class="${style}" href="${esc(route(key))}">${esc(label)}</a>`:'';
+  const name=esc(window.LAB_BOOTSTRAP.user?.name||'Usuário autenticado');
+  $('dashboard-workspace').hidden=true;
+  $('reports-workspace').hidden=true;
+  $('office').hidden=false;
+  $('report-create-workspace').hidden=true;
+  $('report-create-v2-workspace').hidden=true;
+  $('financial-review-workspace').hidden=true;
+  $('financial-consultation-workspace').hidden=true;
+  $('crumb-area').textContent='Workspace conectado';
+  $('crumb').textContent='Aplicação Django';
+  $('dataset').textContent='';
+  $('office').hidden=false;
+  $('office').innerHTML=`<header class="office-head"><div><small>CONTROLSUL · AMBIENTE AUTENTICADO</small><h1>Olá, ${name}</h1><p>Os módulos abaixo abrem as telas oficiais com a sua sessão e as permissões efetivas.</p></div></header><div class="office-split"><section class="office-paper"><h2>Operação</h2><div class="office-actions">${link('dashboard','Dashboard','button primary')}${link('reports','Relatórios')}${link('travel_create','Novo relatório de viagem')}</div></section><section class="office-paper"><h2>Solicitações corporativas</h2><p>Rascunhos, itens, anexos e envio utilizam os endpoints Django autenticados. Nenhum dado de demonstração é carregado neste modo.</p><div class="office-actions">${link('corporate_list','Consultar solicitações')}${link('casual_create','Nova despesa avulsa','button primary')}${link('partners_create','Clientes e Parceiros')}</div></section></div><section class="office-paper"><h2>Módulos ERP</h2><div class="office-actions">${[...routes.values()].filter(item=>!['dashboard','reports','travel_create','corporate_list','casual_create','partners_create'].includes(item.key)).map(item=>`<a class="button" href="${esc(item.href)}">${esc(item.label)}</a>`).join('')}</div></section>`;
+  $('main-scroll').style.overflow='auto';
+  const destination=location.hash.slice(1);
+  if(destination==='reports/corporate'){
+    showCorporateRequests();
+  }else if(/^reports\/create\/(casual-(food|hotel|parking|uber|km)|partners)$/.test(destination)){
+    showOffice('studio',destination.split('/').pop());
+  }else if(destination==='overview'||destination==='dashboard'){if(route('dashboard'))location.replace(route('dashboard'))}
+  else if(destination==='reports'){if(route('reports'))location.replace(route('reports'))}
+  else if(destination==='reports/create'||destination==='reports/create-v2'){if(route('travel_create'))location.replace(route('travel_create'))}
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
