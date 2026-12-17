@@ -132,13 +132,17 @@ class DashboardProfileTests(TestCase):
 
     def test_profiles_and_negative_overrides_use_official_object_scope(self):
         def account(name, group):
-            user = get_user_model().objects.create_user(username=name)
+            user = get_user_model().objects.create_user(username=name, first_name="Perfil", last_name="Teste",
+                                                       email=name+"@example.invalid")
             user.groups.add(Group.objects.get_or_create(name=group)[0])
             PerfilUsuario.objects.get_or_create(usuario=user, defaults={"cadastro_confirmado_em": timezone.now()})
+            PermissaoUsuarioOverride.objects.create(usuario=user, codigo=CodigoPermissao.ERP_ACESSAR, estado="permitir")
             return user
 
         admin = account("dashboard-admin", "Administrador ERP")
         finance = account("dashboard-finance", "Financeiro")
+        for code in (CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS, CodigoPermissao.FINANCEIRO_ACESSAR):
+            PermissaoUsuarioOverride.objects.create(usuario=finance, codigo=code, estado="permitir")
         operator = account("dashboard-operator", "Tecnico")
         reader = account("dashboard-reader", "Tecnico")
         PermissaoUsuarioOverride.objects.create(usuario=reader, codigo=CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL, estado="permitir")
