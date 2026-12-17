@@ -41,6 +41,8 @@ urlpatterns = [
     path("dashboard/dados/", views.dashboard_dados_json, name="dashboard_dados"),
     path("politica-despesa/", views.politica_despesa_json, name="politica_despesa"),
     path("municipios/buscar/", views.municipios_buscar_json, name="municipios_buscar"),
+    path("localidades/divisoes/", views.divisoes_internacionais_json, name="divisoes_internacionais"),
+    path("localidades/cidades/", views.cidades_internacionais_json, name="cidades_internacionais"),
 
     # Relatórios
     path("relatorios/", views.RelatorioListView.as_view(), name="relatorio_list"),

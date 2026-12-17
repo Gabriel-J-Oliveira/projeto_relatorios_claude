@@ -247,7 +247,13 @@ def resolver_politica_despesa(
     descricao="",
     valor_informado=None,
     empresa_grupo=None,
+    itinerario_internacional=False,
 ):
+    # Policies in the current registry are Brazil-specific. Until an expense
+    # can be tied to a particular city, do not infer a domestic cap for a mixed
+    # itinerary that includes an international destination.
+    if itinerario_internacional or tipo_localidade == "internacional":
+        return None
     if tipo_despesa in TIPOS_DESPESA_SEM_POLITICA:
         return None
 
