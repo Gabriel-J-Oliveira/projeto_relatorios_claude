@@ -467,7 +467,6 @@ class CorporateReportApiTests(TestCase):
         ))
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(b"".join(preview.streaming_content), b"%PDF-1.4\nfixture\n%%EOF")
-        preview.close()
 
         self.grant(self.user, CodigoPermissao.RELATORIOS_VISUALIZAR, EstadoPermissaoUsuario.NEGAR)
         denied = self.client.get(
