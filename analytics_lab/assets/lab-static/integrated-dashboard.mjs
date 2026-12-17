@@ -44,8 +44,8 @@ export function createIntegratedDashboard({root, api, userName, onTabChange}) {
       selectTab(next);root.querySelector('[data-live-tab="'+next+'"]').focus();
     });
     for(const id of ['live-start','live-end','live-client','live-tech','live-status'])root.querySelector('#'+id).addEventListener('change',load);
-    if(Object.hasOwn(labels,initial)){
-      selectTab(initial);
+    if(Object.hasOwn(labels,initial)||initial===''){
+      selectTab(initial||'overview');
       load();
     }else{
       root.hidden=true;
