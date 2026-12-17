@@ -168,7 +168,7 @@ export function comparison(start,end,mode){
 
 export function value(rows,key){
   if(!rows.length) return ['average','median','tripAvg','reportAvg','kmAvg','perKm'].includes(key) ? null : 0;
-  if(key==='count')return rows.length;
+  if(key==='count')return rows.filter(r=>!r.reportOnly).length;
   const distinct={reports:'report',trips:'trip',visits:'visit',clients:'client',techs:'tech'}[key];
   if(distinct)return new Set(rows.map(r=>r[distinct])).size;
   if(key==='km')return rows.reduce((a,r)=>a+r.km,0);
@@ -178,12 +178,13 @@ export function value(rows,key){
     return count?value(rows,'km')/count:null;
   }
   if(key==='median'){
-    const a=rows.map(r=>r.cents).sort((x,y)=>x-y), i=Math.floor(a.length/2);
+    const a=rows.filter(r=>!r.reportOnly).map(r=>r.cents).sort((x,y)=>x-y), i=Math.floor(a.length/2);
+    if(!a.length)return null;
     return a.length%2?a[i]:(a[i-1]+a[i])/2;
   }
   if(key==='hotel'||key==='food')return rows.reduce((a,r)=>a+(r.category===(key==='hotel'?categories[2]:categories[1])?r.cents:0),0);
   const total=rows.reduce((a,r)=>a+r.cents,0);
-  const divisor=key==='average'?rows.length:key==='tripAvg'?value(rows,'trips'):key==='reportAvg'?value(rows,'reports'):key==='perKm'?value(rows,'km'):1;
+  const divisor=key==='average'?value(rows,'count'):key==='tripAvg'?value(rows,'trips'):key==='reportAvg'?value(rows,'reports'):key==='perKm'?value(rows,'km'):1;
   return divisor?total/divisor:null;
 }
 

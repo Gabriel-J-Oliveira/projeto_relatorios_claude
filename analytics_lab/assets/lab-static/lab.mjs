@@ -424,7 +424,7 @@ function update({refresh=false}={}){
     aggregate();chips();
     withChartMotion(phase,()=>{renderKpis();renderSpot();renderPage(refresh)});
     content.classList.remove('busy');content.setAttribute('aria-busy','false');
-    $('status').textContent=number.format(current.length)+' despesas na seleção.';
+    $('status').textContent=number.format(current.filter(row=>!row.reportOnly).length)+' lançamentos na seleção.';
     icons();
     if(kind!=='update')enterView({...phase,motion:motion(),intensity:prefs.motion});
   },state.sim==='slow'?1100:0);
@@ -482,8 +482,8 @@ function renderKpis(replay=false){
     }
     nav.disabled=explore.disabled=false;
     if(overview){
-      if(key==='total')info.innerHTML='<span>Aprovado <b>'+format('approved',value(current,'approved'))+'</b></span><span>Removido <b>'+format('removed',value(current,'removed'))+'</b></span>';
-      if(key==='average')info.textContent=number.format(current.length)+' despesas consideradas';
+      if(key==='total')info.innerHTML='<span>Aprovado <b>'+format('approved',value(current,'approved'))+'</b></span><span>Removido <b>'+format('removed',value(current,'removed'))+'</b></span>'+(integrated?'<span>Sem decisão final <b>'+format('total',value(current,'total')-value(current,'approved')-value(current,'removed'))+'</b></span>':'');
+      if(key==='average')info.textContent=number.format(current.filter(row=>!row.reportOnly).length)+' lançamentos considerados';
       if(key==='reports')info.textContent=value(current.filter(r=>r.status===statuses[1]),'reports')+' em conferência · '+value(current.filter(r=>r.status===statuses[2]),'reports')+' em ajuste';
       if(key==='km')info.textContent=number.format(value(current.filter(r=>r.km>0),'reports'))+' relatórios com deslocamento';
     }
