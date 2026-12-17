@@ -27,7 +27,7 @@ O backfill combina categorias não vazias do payload e itens persistidos. Catego
 - SQLite isolado: `manage.py check`, `makemigrations --check --dry-run`, 30 testes de Lab/API corporativa/backfill; 1 teste de concorrência é corretamente ignorado por exigir PostgreSQL.
 - Regressão financeira de separação entre reembolso técnico e cobrança ao cliente passou na branch e na base `origin/main` em SQLite.
 - JavaScript: `node --check` para `lab.mjs` e `form-studio.mjs` passou.
-- Uma execução GitHub Actions com PostgreSQL 16 foi adicionada. Ela aplica a cadeia completa de migrations ao banco efêmero e executa os contratos focados, inclusive concorrência. A máquina Windows desta sessão não dispõe de PostgreSQL, Docker/Podman ou WSL; portanto o resultado PostgreSQL só pode ser declarado após a execução do workflow.
+- GitHub Actions PostgreSQL 16: execução [50079928160](https://github.com/Gabriel-J-Oliveira/projeto_relatorios_claude/actions/runs/50079928160) passou. `makemigrations --check` retornou “No changes detected”; a cadeia completa aplicou 0064, 0065 e 0066; 31 testes passaram, incluindo concorrência com 8 criadores paralelos e a regressão financeira. O PostgreSQL é efêmero do CI. A máquina Windows desta sessão não dispõe de PostgreSQL, Docker/Podman ou WSL.
 - Sem usuários de teste criados no banco produtivo, sem migrations ou operações produtivas nesta missão.
 
 ## Fronteira da integração / pendências DI-04

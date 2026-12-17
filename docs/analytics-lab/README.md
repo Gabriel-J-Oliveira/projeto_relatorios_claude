@@ -1,5 +1,9 @@
 # Analytics Lab 01
 
+O estado da integração autenticada com o ERP, as rotas oficiais reutilizadas,
+os limites da DI-03 e a validação PostgreSQL estão em
+[DI-03 — Integração ao ERP](di-03-integration.md).
+
 Protótipo de homologação do RV. A branch `feature/analytics-lab-01` não altera
 nem substitui o dashboard oficial. O laboratório não importa settings, apps,
 middleware, sessões nem credenciais do ERP. O único backend de banco configurado
