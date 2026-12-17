@@ -13,7 +13,14 @@ location = /rv-v2/ {
     proxy_redirect off;
 }
 
-location ^~ /rv-v2/static/ {
+location ~ ^/rv-v2/static/(.+\.mjs)$ {
+    alias /opt/rv-v2/staticfiles/$1;
+    default_type application/javascript;
+    access_log off;
+    expires 1h;
+}
+
+location /rv-v2/static/ {
     alias /opt/rv-v2/staticfiles/;
     access_log off;
     expires 1h;

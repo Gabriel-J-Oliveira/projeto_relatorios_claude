@@ -12,7 +12,7 @@ import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=1';
 import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
-import {createIntegratedDashboard} from './integrated-dashboard.mjs?v=1';
+import {createIntegratedDashboard} from './integrated-dashboard.mjs?v=2';
 
 const $=id=>document.getElementById(id);
 const integrated=window.LAB_BOOTSTRAP?.integrated===true;
@@ -2622,6 +2622,8 @@ function initIntegrated(){
   $('crumb-area').textContent='Relatórios de viagem';
   $('crumb').textContent='Visão geral';
   $('dataset').textContent='';
+  const footer=document.querySelector('.footer');
+  if(footer)footer.innerHTML='<span>RV-v2 · Homologação</span><span>Dados da instância isolada de homologação</span>';
   $('office').hidden=true;
   $('dashboard-workspace').innerHTML='<section id="integrated-dashboard-root" class="integrated-dashboard-root" aria-live="polite"></section>';
   $('navigation').innerHTML=sidebarMarkup();

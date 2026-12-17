@@ -19,7 +19,7 @@ agregações oficiais precomputadas; não oferece agrupamento livre nem drill-do
 | Área | Estado | Observação |
 | --- | --- | --- |
 | Sessão e identidade | Integrada e validada | Sessão Django e verificação `erp.acessar` na entrada e API. |
-| Dashboard / filtros / agregações existentes | Integrado e validado | Consulta `dashboard_service`; não inclui agenda, recorrência, mapa ou solicitações corporativas nas agregações. |
+| Dashboard / filtros / agregações existentes | Integrado e validado | Nova tela consulta `dashboard_service`; homologação começa sem registros. Não inclui agenda, recorrência, mapa ou solicitações corporativas nas agregações. |
 | Despesas avulsas | Integrada na DI-03 | Form Studio usa API Django corporativa, rascunhos, itens, anexos e envio. |
 | Clientes e Parceiros | Integrada na DI-03 | Mesmo contrato persistente de solicitações corporativas. |
 | Lista de relatórios de viagem | Pendente | A navegação ainda leva à view oficial legada; não é contada como integração da nova tela. |
@@ -30,7 +30,7 @@ agregações oficiais precomputadas; não oferece agrupamento livre nem drill-do
 | Conferência e consulta financeira de RV | Pendente | Não há sincronização com workflow/snapshots no Lab. |
 | PDFs e ZIP | Pendente na nova UI | Os serviços oficiais continuam disponíveis somente nas páginas oficiais. |
 | Autorização do dashboard | Integrada | A API segue o limite `exigir_acesso_erp` da view oficial; o serviço restringe registros e dados financeiros. |
-| PostgreSQL de homologação | Pendente de provisionamento | Esta documentação não afirma que migration, conta ou instância remota foi criada. |
+| PostgreSQL de homologação | Integrado e validado | DB `rv_v2_homol` isolado no CS-HOST-INFRA; migrations completas aplicadas, sem dados produtivos. |
 
 ## Migrações
 
@@ -38,12 +38,19 @@ As migrations corporativas 0065 e 0066 foram mantidas. A migration 0065 de
 localidades internacionais publicada em `origin/main` não foi editada. A
 0067 é somente uma migration de merge com dependências nas duas linhas:
 `0065_cidadeinternacional_and_more` e `0066_corporate_modalities_and_history`.
-Ela não contém operações de esquema/dados. A cadeia precisa ser aplicada e
-verificada em PostgreSQL isolado antes de declarar a etapa pronta para publicar.
+Ela não contém operações de esquema/dados. A cadeia completa foi aplicada no
+PostgreSQL isolado `rv_v2_homol`; a migration 0065 internacional permaneceu intacta.
 
 ## Prefixo de implantação
 
 O shell usa `FORCE_SCRIPT_NAME` e `STATIC_URL` para que rotas externas, assets e
-API possam viver sob `/rv-v2/`. A Nginx precisa encaminhar somente esse prefixo
-para a unidade e banco isolados; não reutilizar o socket do ERP principal, banco,
+API vivam sob `/rv-v2/`. `rv-v2.service` usa Gunicorn na porta 18082, banco e
+diretórios próprios, autenticação local e cookies `rv_v2_*`; LDAP, API externa
+de clientes e envio de e-mail estão desativados. A conta `rv-v2.tester` é a
+única conta de homologação criada nesta instância. Não há ligação com o banco,
 arquivos, cookies ou sessões de produção.
+
+URL: `https://relatorios.control.local/rv-v2/`. O prefixo foi incluído no
+virtual host existente após `nginx -t`; somente Nginx recebeu reload, sem
+reiniciar o ERP nem o Analytics Lab independente. A rota está protegida por
+login e acesso ERP. Arquivos `.mjs` recebem MIME JavaScript apenas no prefixo RV-v2.

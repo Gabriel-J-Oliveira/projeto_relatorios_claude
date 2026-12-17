@@ -9,7 +9,7 @@ Group=rv-v2
 WorkingDirectory=/opt/rv-v2/app
 EnvironmentFile=/etc/rv-v2/rv-v2.env
 Environment=DJANGO_SETTINGS_MODULE=app_relatorios.settings.rv_v2
-ExecStart=/opt/rv-v2/venv/bin/gunicorn app_relatorios.wsgi:application --bind 127.0.0.1:18082 --workers 2 --timeout 60 --access-logfile /var/log/rv-v2/gunicorn-access.log --error-logfile /var/log/rv-v2/gunicorn-error.log
+ExecStart=/opt/rv-v2/venv/bin/gunicorn app_relatorios.wsgi:application --env DJANGO_SETTINGS_MODULE=app_relatorios.settings.rv_v2 --bind 127.0.0.1:18082 --workers 2 --timeout 60 --access-logfile /var/log/rv-v2/gunicorn-access.log --error-logfile /var/log/rv-v2/gunicorn-error.log
 Restart=on-failure
 RestartSec=5
 PrivateTmp=true

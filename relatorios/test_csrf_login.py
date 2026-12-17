@@ -28,6 +28,13 @@ class LoginCsrfRecoveryTests(TestCase):
         })
         self.assertEqual(response.status_code, 302)
 
+    @override_settings(CSRF_COOKIE_NAME="rv_v2_csrf")
+    def test_login_page_guard_uses_the_configured_csrf_cookie_name(self):
+        response = self.client.get(reverse("login"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("const csrfCookieName = \"rv_v2_csrf\";", response.content.decode())
+        self.assertIn("rv_v2_csrf", self.client.cookies)
+
     def test_invalid_credentials_remain_on_login_with_friendly_validation(self):
         token = self.csrf_token()
         response = self.client.post(reverse("login"), {

@@ -23,6 +23,7 @@ class LoginViewSeguro(LoginView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        context["csrf_cookie_name"] = settings.CSRF_COOKIE_NAME
         context["csrf_refresh_message"] = (
             LOGIN_REFRESH_MESSAGE if self.request.GET.get("csrf_refresh") == "1" else ""
         )

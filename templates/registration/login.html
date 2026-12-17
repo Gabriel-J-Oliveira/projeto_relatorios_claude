@@ -288,8 +288,12 @@
     (() => {
       const form = document.querySelector('form[method="post"]');
       if (!form) return;
+      const csrfCookieName = "{{ csrf_cookie_name|escapejs }}";
       const cookieValues = () => {
-        return Array.from(document.cookie.matchAll(/(?:^|;\s*)csrftoken=([^;]*)/g), match => match[1]);
+        const prefix = csrfCookieName + "=";
+        return document.cookie.split(";").map(cookie => cookie.trim())
+          .filter(cookie => cookie.startsWith(prefix))
+          .map(cookie => cookie.slice(prefix.length));
       };
       const initialCookies = cookieValues();
       const cookieState = (values) => values.length === 1 ? values[0] : "";
