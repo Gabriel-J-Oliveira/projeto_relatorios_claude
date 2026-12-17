@@ -138,7 +138,7 @@ class Migration(migrations.Migration):
                 ("alimentacao", "Alimentação"), ("hotel", "Hospedagem"),
                 ("estacionamento", "Estacionamento"), ("uber", "Uber"),
                 ("quilometragem", "Quilometragem"), ("clientes_parceiros", "Clientes e parceiros"),
-                ("legado", "Legado multcategoria/não classificado"),
+                ("legado", "Legado multicategoria/não classificado"),
             ], max_length=24),
         ),
         migrations.AlterField(
