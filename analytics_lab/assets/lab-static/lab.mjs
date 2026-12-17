@@ -12,7 +12,7 @@ import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=1';
 import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
-import {createIntegratedDashboard} from './integrated-dashboard.mjs?v=3';
+import {createIntegratedDashboard} from './integrated-dashboard.mjs?v=4';
 
 const $=id=>document.getElementById(id);
 const integrated=window.LAB_BOOTSTRAP?.integrated===true;

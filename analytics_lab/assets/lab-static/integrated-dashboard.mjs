@@ -154,8 +154,10 @@ export function createIntegratedDashboard({root, api, userName, onTabChange}) {
   }
   function donutChart(id, series) {
     const node=root.querySelector('#'+id);if(!node||!series?.labels?.length){noChart(id);return}
+    const values=series.labels.map((name,index)=>Array.isArray(series.series?.[0]?.data)?series.series[0].data[index]:(series.series?.[index]||0));
+    if(!values.some(value=>Number(value)>0)){noChart(id);return}
     const token=themeTokens(),palette=series.colors?.length?series.colors:colors(node);
-    chart(node,{tooltip:{trigger:'item',formatter:'{b}: {c} ({d}%)'},legend:{type:'scroll',orient:'vertical',right:4,top:'middle',textStyle:{color:token.muted}},series:[{type:'pie',radius:['47%','73%'],center:['37%','52%'],avoidLabelOverlap:true,itemStyle:{borderColor:token.surface,borderWidth:2},label:{show:false},emphasis:{scale:true,scaleSize:6},data:series.labels.map((name,index)=>({name,value:Array.isArray(series.series?.[0]?.data)?series.series[0].data[index]:(series.series?.[index]||0),itemStyle:{color:palette[index%palette.length]}}))}]});
+    chart(node,{tooltip:{trigger:'item',formatter:'{b}: {c} ({d}%)'},legend:{type:'scroll',orient:'vertical',right:4,top:'middle',textStyle:{color:token.muted}},series:[{type:'pie',radius:['47%','73%'],center:['37%','52%'],avoidLabelOverlap:true,itemStyle:{borderColor:token.surface,borderWidth:2},label:{show:false},emphasis:{scale:true,scaleSize:6},data:series.labels.map((name,index)=>({name,value:values[index],itemStyle:{color:palette[index%palette.length]}}))}]});
   }
   function noChart(id){const node=root.querySelector('#'+id);if(node)node.innerHTML='<p class="live-empty">Nenhum registro no período e escopo selecionados.</p>'}
   function noFinance(id){const node=root.querySelector('#'+id);if(node)node.innerHTML='<p class="live-empty">Dados financeiros indisponíveis para as permissões efetivas desta sessão.</p>'}
