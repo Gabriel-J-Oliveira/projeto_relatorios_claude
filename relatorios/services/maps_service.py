@@ -19,6 +19,7 @@ NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 OSRM_ROUTE_URL = "https://router.project-osrm.org/route/v1/driving"
 GEOAPIFY_URL = "https://api.geoapify.com/v1/geocode/"
 MARCO_KM = re.compile(r"\bkm\s*\.?\s*(\d+)(?!\d)", re.I)
+PAISES_AMERICA_SUL = {"ar", "bo", "br", "cl", "co", "ec", "gy", "py", "pe", "sr", "uy", "ve"}
 
 
 class MapsServiceError(Exception):
@@ -171,7 +172,7 @@ def _reservar_cota_geoapify():
         raise MapsServiceError("Limite de consultas de endereços atingido. Tente novamente mais tarde.")
 
 
-def buscar_endereco(query, *, modo="autocomplete", contexto=None, localidade="", provider=None, metricas=None):
+def buscar_endereco(query, *, modo="autocomplete", contexto=None, localidade="", provider=None, metricas=None, pais_iso=None):
     """Busca endereços sem confirmar automaticamente nenhum resultado."""
     query = _preparar_busca(query)
     localidade = _preparar_busca(localidade)[:100]
@@ -190,7 +191,12 @@ def buscar_endereco(query, *, modo="autocomplete", contexto=None, localidade="",
         raise MapsServiceError("Autocomplete não disponível para este provedor.")
     if provider not in {"geoapify", "nominatim"}:
         raise MapsServiceError("Provedor de endereços não configurado.")
-    cache_key = _cache_key("geocode:v4", (provider, modo, contexto, localidade, query_normalizada))
+    codigos_permitidos = PAISES_AMERICA_SUL
+    pais_iso = (pais_iso or "").strip().lower()
+    if pais_iso and pais_iso not in codigos_permitidos:
+        raise MapsServiceError("País de referência não permitido para geocodificação.")
+    codigos_busca = pais_iso or ",".join(sorted(codigos_permitidos))
+    cache_key = _cache_key("geocode:v5", (provider, modo, contexto, localidade, pais_iso, query_normalizada))
     marco = MARCO_KM.search(query)
     numero = re.search(r",\s*(\d+[a-zA-Z]?)(?=\s*(?:[-,]|$))", query)
     cep = re.search(r"\b\d{5}-\d{3}\b", query)
@@ -199,7 +205,13 @@ def buscar_endereco(query, *, modo="autocomplete", contexto=None, localidade="",
         final = query.rsplit(",", 1)[1].strip()
         if re.fullmatch(r"[^\W\d_]+(?:\s+[^\W\d_]+){0,4}", final):
             cidade_digitada = re.search(r"(.+)", final)
-    cidade_prevista = cidade_digitada.group(1).strip() if cidade_digitada else re.split(r"\s*[-/]\s*(?=[A-Z]{2}$)", localidade)[0]
+    localidades_previstas = [parte.strip() for parte in localidade.split(";") if parte.strip()]
+    cidade_contexto = localidades_previstas[0] if len(localidades_previstas) == 1 else ""
+    if " — " in cidade_contexto:
+        cidade_contexto = cidade_contexto.split(" — ", 1)[0]
+    cidade_prevista = cidade_digitada.group(1).strip() if cidade_digitada else (
+        cidade_contexto or re.split(r"\s*[-/]\s*(?=[A-Z]{2}$)", localidade)[0]
+    )
     via = re.match(r"^(?:rua|avenida|rodovia|travessa|praça)\s+([^,]+)", query, flags=re.I)
 
     def termos(texto):
@@ -225,7 +237,7 @@ def buscar_endereco(query, *, modo="autocomplete", contexto=None, localidade="",
         chave = _config("GEOAPIFY_API_KEY", "")
         if not chave:
             raise MapsServiceError("Busca de endereço não configurada.")
-        params = {"text": query.strip(), "apiKey": chave, "filter": "countrycode:br", "lang": "pt", "limit": int(_config("MAPS_GEOCODE_LIMIT", 5))}
+        params = {"text": query.strip(), "apiKey": chave, "filter": f"countrycode:{codigos_busca}", "lang": "pt", "limit": int(_config("MAPS_GEOCODE_LIMIT", 5))}
         if contexto:
             try:
                 lat, lon = (_decimal_coord(v, "contexto") for v in contexto.split(","))
@@ -269,9 +281,9 @@ def buscar_endereco(query, *, modo="autocomplete", contexto=None, localidade="",
             municipio = item.get("city") or item.get("town")
             uf = item.get("state_code")
             uf_prevista = cidade_digitada.group(2) if cidade_digitada and cidade_digitada.lastindex == 2 else partes_local[1] if not cidade_digitada and len(partes_local) > 1 else ""
-            return bool(cidade_prevista and (
+            return bool(len(localidades_previstas) <= 1 and cidade_prevista and (
                 (municipio and _normalizar_query(cidade_prevista) != _normalizar_query(municipio))
-                or (uf and uf_prevista and uf.upper() != uf_prevista)
+                or (pais_iso == "br" and uf and uf_prevista and uf.upper() != uf_prevista)
             ))
 
         def relevancia(item):
@@ -349,7 +361,7 @@ def buscar_endereco(query, *, modo="autocomplete", contexto=None, localidade="",
         "q": query_normalizada,
         "format": "jsonv2",
         "limit": int(_config("MAPS_GEOCODE_LIMIT", 5)),
-        "countrycodes": _config("MAPS_COUNTRYCODES", "br"),
+        "countrycodes": codigos_busca,
         "addressdetails": 1,
     }
     headers = {"User-Agent": _user_agent()}

@@ -19,7 +19,10 @@ class GeoapifyTests(SimpleTestCase):
             cache.get.return_value = None
             resultado = buscar_endereco("85806-096", contexto="-24.9,-53.4")
         self.assertEqual(resultado[0]["result_type"], "city")
-        self.assertEqual(get.call_args.kwargs["params"]["filter"], "countrycode:br")
+        self.assertEqual(
+            get.call_args.kwargs["params"]["filter"],
+            "countrycode:ar,bo,br,cl,co,ec,gy,pe,py,sr,uy,ve",
+        )
         self.assertEqual(get.call_args.kwargs["params"]["bias"], "proximity:-53.4,-24.9")
         reservar.assert_called_once()
 

@@ -23,6 +23,9 @@ from .models import (
     TipoLocalidade,
     TipoReembolso,
     Municipio,
+    PaisInternacional,
+    DivisaoAdministrativaInternacional,
+    CidadeInternacional,
     PoliticaValor,
     Setor,
     ArtigoAjuda,
@@ -433,6 +436,11 @@ class RelatorioTecnicoForm(BootstrapMixin, forms.ModelForm):
         required=False,
         widget=forms.HiddenInput(),
     )
+    cidade_internacional_atendimento = forms.ModelChoiceField(
+        queryset=CidadeInternacional.objects.filter(ativo=True),
+        required=False,
+        widget=forms.HiddenInput(),
+    )
     empresa_grupo = forms.ChoiceField(
         choices=[("", "Selecione")] + list(EmpresaGrupo.choices),
         required=False,
@@ -446,6 +454,7 @@ class RelatorioTecnicoForm(BootstrapMixin, forms.ModelForm):
             "tecnico_responsavel",
             "tecnico_reembolso",
             "municipio_atendimento",
+            "cidade_internacional_atendimento",
             "cidade_atendimento",
             "uf_atendimento",
             "tipo_localidade",
@@ -513,6 +522,7 @@ class RelatorioTecnicoForm(BootstrapMixin, forms.ModelForm):
         self.fields["cidade_atendimento"].required = False
         self.fields["uf_atendimento"].required = False
         self.fields["tipo_localidade"].required = False
+        self.fields["cidade_internacional_atendimento"].required = False
         self.fields["cidade_atendimento"].widget.attrs.update(
             {
                 "autocomplete": "off",
@@ -601,8 +611,16 @@ class RelatorioTecnicoForm(BootstrapMixin, forms.ModelForm):
         if fim and fim > hoje:
             self.add_error("data_fim", "Data fim não pode ser futura.")
         municipio = cd.get("municipio_atendimento")
+        cidade_internacional = cd.get("cidade_internacional_atendimento")
         cidade = (cd.get("cidade_atendimento") or "").strip()
-        if municipio:
+        if municipio and cidade_internacional:
+            self.add_error("cidade_internacional_atendimento", "Selecione uma cidade brasileira ou internacional, não ambas.")
+        elif cidade_internacional:
+            cd["municipio_atendimento"] = None
+            cd["cidade_atendimento"] = cidade_internacional.nome
+            cd["uf_atendimento"] = ""
+            cd["tipo_localidade"] = TipoLocalidade.INTERNACIONAL
+        elif municipio:
             cd["cidade_atendimento"] = municipio.nome
             cd["uf_atendimento"] = municipio.uf
             cd["tipo_localidade"] = municipio.tipo_localidade_padrao
@@ -682,10 +700,18 @@ class RelatorioTecnicoForm(BootstrapMixin, forms.ModelForm):
 
 
 class CidadeAtendimentoForm(BootstrapMixin, forms.ModelForm):
+    pais_iso = forms.ChoiceField(required=False, label="País")
+    divisao_internacional = forms.ModelChoiceField(
+        queryset=DivisaoAdministrativaInternacional.objects.none(),
+        required=False,
+        label="Estado, província ou divisão",
+    )
+
     class Meta:
         model = CidadeAtendimento
         fields = [
             "municipio",
+            "cidade_internacional",
             "cidade",
             "uf",
             "tipo_localidade",
@@ -695,6 +721,7 @@ class CidadeAtendimentoForm(BootstrapMixin, forms.ModelForm):
         ]
         widgets = {
             "municipio": forms.HiddenInput(),
+            "cidade_internacional": forms.HiddenInput(),
             "cidade": forms.TextInput(
                 attrs={
                     "autocomplete": "off",
@@ -733,7 +760,38 @@ class CidadeAtendimentoForm(BootstrapMixin, forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        paises = PaisInternacional.objects.filter(ativo=True).order_by("nome")
+        self.fields["pais_iso"].choices = [("BR", "Brasil")] + [
+            (pais.codigo_iso, pais.nome) for pais in paises
+        ]
         self.fields["municipio"].queryset = Municipio.objects.filter(ativo=True).order_by("nome", "uf")
+        cidade_salva = self.instance.cidade_internacional if self.instance and self.instance.pk else None
+        pais_iso = self.data.get(self.add_prefix("pais_iso")) or (
+            cidade_salva.pais_id if cidade_salva else "BR"
+        )
+        divisao_id = self.data.get(self.add_prefix("divisao_internacional")) or (
+            cidade_salva.divisao_id if cidade_salva else None
+        )
+        self.fields["divisao_internacional"].queryset = (
+            DivisaoAdministrativaInternacional.objects.filter(pais_id=pais_iso).order_by("nome")
+            if pais_iso and pais_iso != "BR"
+            else DivisaoAdministrativaInternacional.objects.none()
+        )
+        cidades_qs = CidadeInternacional.objects.filter(ativo=True, pais_id=pais_iso)
+        if divisao_id and pais_iso != "BR":
+            cidades_qs = cidades_qs.filter(divisao_id=divisao_id)
+        self.fields["cidade_internacional"].queryset = (
+            cidades_qs if pais_iso and pais_iso != "BR" else CidadeInternacional.objects.none()
+        )
+        self.fields["pais_iso"].initial = pais_iso
+        self.fields["divisao_internacional"].initial = divisao_id
+        self.fields["pais_iso"].widget.attrs.update({"class": "form-select form-select-sm cidade-pais-input"})
+        self.fields["divisao_internacional"].widget.attrs.update({
+            "class": "form-select form-select-sm cidade-divisao-input",
+        })
+        self.fields["cidade"].widget.attrs.update({"data-cidade-picker": "true"})
+        if cidade_salva:
+            self.initial["cidade"] = str(cidade_salva)
         self.fields["cidade"].required = False
         self.fields["uf"].required = False
         self.fields["tipo_localidade"].required = False
@@ -746,17 +804,41 @@ class CidadeAtendimentoForm(BootstrapMixin, forms.ModelForm):
         if cd.get("DELETE"):
             return cd
         municipio = cd.get("municipio")
+        cidade_internacional = cd.get("cidade_internacional")
+        pais_iso = cd.get("pais_iso") or "BR"
+        divisao = cd.get("divisao_internacional")
         cidade = (cd.get("cidade") or "").strip()
         endereco = (cd.get("endereco") or "").strip()
         observacao = (cd.get("observacao") or "").strip()
-        if not municipio and not cidade and not endereco and not observacao:
+        if not municipio and not cidade_internacional and not cidade and not endereco and not observacao:
             return cd
-        if municipio:
-            cd["cidade"] = municipio.nome
-            cd["uf"] = municipio.uf
-            cd["tipo_localidade"] = municipio.tipo_localidade_padrao
-        elif not cidade:
-            self.add_error("cidade", "Informe a cidade de atendimento.")
+        if pais_iso == "BR":
+            cd["cidade_internacional"] = None
+            if cidade_internacional:
+                self.add_error("cidade_internacional", "A cidade internacional não corresponde ao país selecionado.")
+            if municipio:
+                cd["cidade"] = municipio.nome
+                cd["uf"] = municipio.uf
+                cd["tipo_localidade"] = municipio.tipo_localidade_padrao
+            elif cidade:
+                self.add_error("cidade", "Selecione uma cidade brasileira oficial da lista.")
+            else:
+                self.add_error("cidade", "Informe a cidade de atendimento.")
+        else:
+            if municipio:
+                self.add_error("municipio", "Selecione uma cidade do país informado.")
+            if not cidade_internacional:
+                self.add_error("cidade", "Selecione uma cidade internacional da lista.")
+            elif (
+                cidade_internacional.pais_id != pais_iso
+                or cidade_internacional.divisao_id != getattr(divisao, "pk", None)
+            ):
+                self.add_error("cidade_internacional", "A cidade não pertence ao país e à divisão selecionados.")
+            else:
+                cd["municipio"] = None
+                cd["cidade"] = cidade_internacional.nome
+                cd["uf"] = ""
+                cd["tipo_localidade"] = TipoLocalidade.INTERNACIONAL
         return cd
 
 
@@ -768,12 +850,16 @@ class BaseCidadeAtendimentoFormSet(BaseInlineFormSet):
             if not hasattr(form, "cleaned_data") or form.cleaned_data.get("DELETE"):
                 continue
             municipio = form.cleaned_data.get("municipio")
+            cidade_internacional = form.cleaned_data.get("cidade_internacional")
+            pais_iso = form.cleaned_data.get("pais_iso") or "BR"
             cidade = (form.cleaned_data.get("cidade") or "").strip()
             endereco = (form.cleaned_data.get("endereco") or "").strip()
             observacao = (form.cleaned_data.get("observacao") or "").strip()
-            if not municipio and not cidade and not endereco and not observacao:
+            if not municipio and not cidade_internacional and not cidade and not endereco and not observacao:
                 continue
-            if not municipio and not cidade:
+            if pais_iso != "BR" and not cidade_internacional:
+                form.add_error("cidade", "Selecione uma cidade internacional da lista.")
+            elif pais_iso == "BR" and not municipio:
                 form.add_error("cidade", "Informe a cidade de atendimento.")
             form.cleaned_data["ordem"] = ordem
             ordem += 1

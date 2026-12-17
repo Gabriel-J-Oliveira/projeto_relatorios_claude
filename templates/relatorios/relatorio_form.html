@@ -76,6 +76,8 @@
                 data-valor-km-cliente="{{ valor_km_padrao|default:0 }}"
                 data-politica-url="{% url 'relatorios:politica_despesa' %}"
                 data-municipios-url="{% url 'relatorios:municipios_buscar' %}"
+                data-international-divisions-url="{% url 'relatorios:divisoes_internacionais' %}"
+                data-international-cities-url="{% url 'relatorios:cidades_internacionais' %}"
                 data-autosave-url="{% url 'relatorios:relatorio_autosave' %}"
                 data-autosave-storage-key="relatorio-autosave-{{ instance.pk|default:'novo' }}"
                 data-relatorio-id="{{ instance.pk|default:'' }}"
@@ -93,6 +95,7 @@
             {{ fs_desp.management_form }}
             {{ fs_km.management_form }}
             {{ form.municipio_atendimento }}
+            {{ form.cidade_internacional_atendimento }}
             {{ form.non_field_errors }}
 
             {# ── NAVEGAÇÃO POR ABAS (Estilo Visual + Badges Funcionais) ── #}
@@ -399,8 +402,18 @@
                             {{ f.id }}
                             {{ f.ordem }}
                             {{ f.municipio }}
+                            {{ f.cidade_internacional }}
+                            <div class="d-none">{{ f.uf }}{{ f.tipo_localidade }}</div>
                             <div class="row g-2 align-items-start">
-                              <div class="col-md-4 position-relative">
+                              <div class="col-md-2">
+                                <label class="form-label fw-medium small text-muted">País</label>
+                                {{ f.pais_iso }}
+                              </div>
+                              <div class="col-md-3">
+                                <label class="form-label fw-medium small text-muted">Estado / província</label>
+                                {{ f.divisao_internacional }}
+                              </div>
+                              <div class="col-md-3 position-relative">
                                 <label class="form-label fw-medium small text-muted">Cidade *</label>
                                 {{ f.cidade }}
                                 <div class="cidade-sugestoes list-group position-absolute w-100 shadow-sm d-none z-3"></div>
@@ -408,17 +421,9 @@
                                   <div class="text-danger small mt-1">{{ f.cidade.errors.0 }}</div>
                                 {% endif %}
                               </div>
-                              <div class="col-md-4">
+                              <div class="col-md-3">
                                 <label class="form-label fw-medium small text-muted">Endereço</label>
                                 {{ f.endereco }}
-                              </div>
-                              <div class="col-md-1">
-                                <label class="form-label fw-medium small text-muted">UF</label>
-                                {{ f.uf }}
-                              </div>
-                              <div class="col-md-2">
-                                <label class="form-label fw-medium small text-muted">Localidade</label>
-                                {{ f.tipo_localidade }}
                               </div>
                               <div class="col-md-1 d-flex justify-content-end pt-4">
                                 <button type="button"
@@ -441,23 +446,25 @@
                           {{ fs_cidades.empty_form.id }}
                           {{ fs_cidades.empty_form.ordem }}
                           {{ fs_cidades.empty_form.municipio }}
+                          {{ fs_cidades.empty_form.cidade_internacional }}
+                          <div class="d-none">{{ fs_cidades.empty_form.uf }}{{ fs_cidades.empty_form.tipo_localidade }}</div>
                           <div class="row g-2 align-items-start">
-                            <div class="col-md-4 position-relative">
+                            <div class="col-md-2">
+                              <label class="form-label fw-medium small text-muted">País</label>
+                              {{ fs_cidades.empty_form.pais_iso }}
+                            </div>
+                            <div class="col-md-3">
+                              <label class="form-label fw-medium small text-muted">Estado / província</label>
+                              {{ fs_cidades.empty_form.divisao_internacional }}
+                            </div>
+                            <div class="col-md-3 position-relative">
                               <label class="form-label fw-medium small text-muted">Cidade *</label>
                               {{ fs_cidades.empty_form.cidade }}
                               <div class="cidade-sugestoes list-group position-absolute w-100 shadow-sm d-none z-3"></div>
                             </div>
-                            <div class="col-md-4">
+                            <div class="col-md-3">
                               <label class="form-label fw-medium small text-muted">Endereço</label>
                               {{ fs_cidades.empty_form.endereco }}
-                            </div>
-                            <div class="col-md-1">
-                              <label class="form-label fw-medium small text-muted">UF</label>
-                              {{ fs_cidades.empty_form.uf }}
-                            </div>
-                            <div class="col-md-2">
-                              <label class="form-label fw-medium small text-muted">Localidade</label>
-                              {{ fs_cidades.empty_form.tipo_localidade }}
                             </div>
                             <div class="col-md-1 d-flex justify-content-end pt-4">
                               <button type="button"
@@ -2176,7 +2183,9 @@
     const cidadeInput = document.getElementById("id_cidade_atendimento");
     const ufInput = document.getElementById("id_uf_atendimento");
     const localidadeInput = document.getElementById("id_tipo_localidade");
+    const internacionalInput = document.getElementById("id_cidade_internacional_atendimento");
     if (municipioInput) municipioInput.value = municipio.id;
+    if (internacionalInput) internacionalInput.value = "";
     if (cidadeInput) {
       cidadeInput.value = municipio.label || `${municipio.nome}/${municipio.uf}`;
       cidadeInput.classList.remove("is-invalid");
@@ -2292,9 +2301,11 @@
     const cidade = document.getElementById("id_cidade_atendimento")?.value || "";
     const municipioId = document.getElementById("id_municipio_atendimento")?.value || "";
     const tipoLocalidade = document.getElementById("id_tipo_localidade")?.value || "";
+    const itinerarioInternacional = Array.from(document.querySelectorAll(".cidade-atendimento-row"))
+      .some(row => cidadeRowAtiva(row) && (row.querySelector('[name$="-pais_iso"]')?.value || "BR") !== "BR");
     const valor = normalizarNumero(linha.querySelector(".campo-valor-desp")?.value);
     const quantidadeTecnicos = quantidadeTecnicosDespesa(linha);
-    const chave = `${tipo}|${data}|${tipoLocalidade}|${cidade}|${municipioId}|${descricao}|${valor}|${entradaHospedagem}|${saidaHospedagem}|${quantidadeTecnicos}`;
+    const chave = `${tipo}|${data}|${tipoLocalidade}|${cidade}|${municipioId}|${itinerarioInternacional}|${descricao}|${valor}|${entradaHospedagem}|${saidaHospedagem}|${quantidadeTecnicos}`;
     if (info.dataset.policyKey === chave) return;
     info.dataset.policyKey = chave;
 
@@ -2309,6 +2320,7 @@
     url.searchParams.set("tipo_localidade", tipoLocalidade);
     url.searchParams.set("cidade", cidade);
     url.searchParams.set("municipio_id", municipioId);
+    if (itinerarioInternacional) url.searchParams.set("itinerario_internacional", "1");
     url.searchParams.set("descricao", descricao);
     url.searchParams.set("valor", String(valor));
     url.searchParams.set("quantidade_tecnicos", String(quantidadeTecnicos));
@@ -2322,6 +2334,11 @@
       const limite = normalizarNumero(payload?.data?.limite);
       if (!payload.success || !limite) {
         limparPolitica();
+        if (itinerarioInternacional) {
+          info.textContent = "Sem política específica para itinerário internacional. Lançamento permitido; requer revisão financeira autorizada.";
+          info.className = "small mt-1 politica-despesa-info text-warning";
+          info.dataset.policyKey = chave;
+        }
         return;
       }
       const excedeu = valor > limite;
@@ -2364,19 +2381,25 @@
     const cidadeLegado = document.getElementById("id_cidade_atendimento");
     const ufLegado = document.getElementById("id_uf_atendimento");
     const localidadeLegado = document.getElementById("id_tipo_localidade");
+    const internacionalLegado = document.getElementById("id_cidade_internacional_atendimento");
     if (!row) {
       if (municipioLegado) municipioLegado.value = "";
       if (cidadeLegado) cidadeLegado.value = "";
+      if (ufLegado) ufLegado.value = "";
+      if (localidadeLegado) localidadeLegado.value = "";
+      if (internacionalLegado) internacionalLegado.value = "";
       return;
     }
     const municipio = row.querySelector('[name$="-municipio"]')?.value || "";
+    const internacional = row.querySelector('[name$="-cidade_internacional"]')?.value || "";
     const cidade = row.querySelector('[name$="-cidade"]')?.value || "";
     const uf = row.querySelector('[name$="-uf"]')?.value || "";
     const localidade = row.querySelector('[name$="-tipo_localidade"]')?.value || "";
     if (municipioLegado) municipioLegado.value = municipio;
+    if (internacionalLegado) internacionalLegado.value = internacional;
     if (cidadeLegado) cidadeLegado.value = cidade;
-    if (ufLegado) ufLegado.value = uf;
-    if (localidadeLegado) localidadeLegado.value = localidade;
+    if (ufLegado) ufLegado.value = internacional ? "" : uf;
+    if (localidadeLegado) localidadeLegado.value = internacional ? "internacional" : localidade;
   }
 
   function aplicarMunicipioCidadeRow(row, municipio) {
@@ -2385,7 +2408,9 @@
     const cidadeInput = row.querySelector('[name$="-cidade"]');
     const ufInput = row.querySelector('[name$="-uf"]');
     const localidadeInput = row.querySelector('[name$="-tipo_localidade"]');
+    const internacionalInput = row.querySelector('[name$="-cidade_internacional"]');
     if (municipioInput) municipioInput.value = municipio.id;
+    if (internacionalInput) internacionalInput.value = "";
     if (cidadeInput) {
       cidadeInput.value = municipio.label || `${municipio.nome}/${municipio.uf}`;
       cidadeInput.classList.remove("is-invalid");
@@ -2414,10 +2439,14 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "list-group-item list-group-item-action d-flex justify-content-between align-items-center";
-      btn.innerHTML = `<span>${escapeHtmlMapa(municipio.label)}</span><small class="text-muted">${escapeHtmlMapa(municipio.uf_nome)} · ${escapeHtmlMapa(municipio.tipo_localidade_label || localidadeLabel(municipio.tipo_localidade))}</small>`;
+      const pais = row.querySelector('[name$="-pais_iso"]')?.value || "BR";
+      btn.innerHTML = pais === "BR"
+        ? `<span>${escapeHtmlMapa(municipio.label)}</span><small class="text-muted">${escapeHtmlMapa(municipio.uf_nome)} · ${escapeHtmlMapa(municipio.tipo_localidade_label || localidadeLabel(municipio.tipo_localidade))}</small>`
+        : `<span>${escapeHtmlMapa(municipio.label)}</span>`;
       btn.addEventListener("mousedown", event => {
         event.preventDefault();
-        aplicarMunicipioCidadeRow(row, municipio);
+        if (pais === "BR") aplicarMunicipioCidadeRow(row, municipio);
+        else aplicarCidadeInternacionalRow(row, municipio);
       });
       box.appendChild(btn);
     });
@@ -2427,8 +2456,18 @@
   async function buscarMunicipiosCidadeRow(row, termo) {
     const form = document.getElementById("form-relatorio");
     if (!form || !row || !termo || termo.trim().length < 2) return [];
-    const url = new URL(form.dataset.municipiosUrl || "/municipios/buscar/", window.location.origin);
+    const pais = row.querySelector('[name$="-pais_iso"]')?.value || "BR";
+    const url = new URL(
+      pais === "BR" ? (form.dataset.municipiosUrl || "/municipios/buscar/") : (form.dataset.internationalCitiesUrl || "/localidades/cidades/"),
+      window.location.origin
+    );
     url.searchParams.set("q", termo.trim());
+    if (pais !== "BR") {
+      const divisao = row.querySelector('[name$="-divisao_internacional"]')?.value || "";
+      if (!divisao) return [];
+      url.searchParams.set("pais", pais);
+      url.searchParams.set("divisao", divisao);
+    }
     try {
       const response = await fetch(url, { headers: { "X-Requested-With": "XMLHttpRequest" } });
       const payload = await response.json();
@@ -2438,6 +2477,56 @@
     } catch (error) {
       renderSugestoesCidadeRow(row, []);
       return [];
+    }
+  }
+
+  function aplicarCidadeInternacionalRow(row, cidade) {
+    if (!row || !cidade) return;
+    const municipioInput = row.querySelector('[name$="-municipio"]');
+    const internacionalInput = row.querySelector('[name$="-cidade_internacional"]');
+    const cidadeInput = row.querySelector('[name$="-cidade"]');
+    const ufInput = row.querySelector('[name$="-uf"]');
+    const localidadeInput = row.querySelector('[name$="-tipo_localidade"]');
+    if (municipioInput) municipioInput.value = "";
+    if (internacionalInput) internacionalInput.value = cidade.id;
+    if (cidadeInput) {
+      cidadeInput.value = cidade.label || cidade.nome;
+      cidadeInput.classList.remove("is-invalid");
+    }
+    if (ufInput) ufInput.value = "";
+    if (localidadeInput) localidadeInput.value = "internacional";
+    const box = row.querySelector(".cidade-sugestoes");
+    if (box) {
+      box.innerHTML = "";
+      box.classList.add("d-none");
+    }
+    sincronizarPrimeiraCidadeLegada();
+    recalcular();
+  }
+
+  async function carregarDivisoesInternacionais(row, selecionada = "") {
+    const form = document.getElementById("form-relatorio");
+    const pais = row?.querySelector('[name$="-pais_iso"]')?.value || "BR";
+    const select = row?.querySelector('[name$="-divisao_internacional"]');
+    if (!form || !select) return;
+    select.innerHTML = '<option value="">Selecione a divisão</option>';
+    select.disabled = pais === "BR";
+    if (pais === "BR") return;
+    const url = new URL(form.dataset.internationalDivisionsUrl || "/localidades/divisoes/", window.location.origin);
+    url.searchParams.set("pais", pais);
+    try {
+      const response = await fetch(url, { headers: { "X-Requested-With": "XMLHttpRequest" } });
+      const payload = await response.json();
+      (payload.data || []).forEach(divisao => {
+        const option = document.createElement("option");
+        option.value = divisao.id;
+        option.textContent = divisao.nome;
+        option.selected = String(divisao.id) === String(selecionada);
+        select.appendChild(option);
+      });
+      select.disabled = false;
+    } catch (error) {
+      select.disabled = false;
     }
   }
 
@@ -2829,7 +2918,17 @@
     const params = new URLSearchParams({ q: query, modo });
     const cidade = document.getElementById("id_cidade_atendimento")?.value;
     const uf = document.getElementById("id_uf_atendimento")?.value;
-    if (cidade) params.set("localidade", [cidade, uf].filter(Boolean).join(" - "));
+    const localidades = Array.from(document.querySelectorAll(".cidade-atendimento-row"))
+      .filter(cidadeRowAtiva)
+      .map(row => row.querySelector('[name$="-cidade"]')?.value?.trim())
+      .filter(Boolean);
+    if (localidades.length) params.set("localidade", localidades.join("; ").slice(0, 100));
+    else if (cidade) params.set("localidade", [cidade, uf].filter(Boolean).join(" - "));
+    const paisesAtendimento = Array.from(document.querySelectorAll(".cidade-atendimento-row"))
+      .filter(cidadeRowAtiva)
+      .map(row => row.querySelector('[name$="-pais_iso"]')?.value || "BR");
+    const paisesUnicos = [...new Set(paisesAtendimento)];
+    if (paisesUnicos.length === 1) params.set("pais", paisesUnicos[0]);
     const linha = input.closest(".linha-trecho");
     const outro = input.dataset.mapRole === "origem" ? "destino" : "origem";
     const lat = campoCoordenada(linha, outro, "lat")?.value;
@@ -4014,11 +4113,41 @@ function validarKmGlobal() {
         if (!campo) return;
         const row = campo.closest(".cidade-atendimento-row");
         const municipioInput = row?.querySelector('[name$="-municipio"]');
+        const internacionalInput = row?.querySelector('[name$="-cidade_internacional"]');
         if (municipioInput) municipioInput.value = "";
+        if (internacionalInput) internacionalInput.value = "";
         window.clearTimeout(row?._cidadeBuscaTimer);
         row._cidadeBuscaTimer = window.setTimeout(() => buscarMunicipiosCidadeRow(row, campo.value), 220);
         sincronizarPrimeiraCidadeLegada();
         recalcular();
+      });
+    document.getElementById("lista-cidades-atendimento")
+      ?.addEventListener("change", event => {
+        const row = event.target.closest(".cidade-atendimento-row");
+        if (!row) return;
+        if (event.target.matches('[name$="-pais_iso"]')) {
+          const city = row.querySelector('[name$="-cidade"]');
+          const municipality = row.querySelector('[name$="-municipio"]');
+          const international = row.querySelector('[name$="-cidade_internacional"]');
+          const uf = row.querySelector('[name$="-uf"]');
+          const type = row.querySelector('[name$="-tipo_localidade"]');
+          if (city) city.value = "";
+          if (municipality) municipality.value = "";
+          if (international) international.value = "";
+          if (uf) uf.value = "";
+          if (type) type.value = "";
+          row.querySelector(".cidade-sugestoes")?.classList.add("d-none");
+          carregarDivisoesInternacionais(row);
+          sincronizarPrimeiraCidadeLegada();
+          recalcular();
+        } else if (event.target.matches('[name$="-divisao_internacional"]')) {
+          const city = row.querySelector('[name$="-cidade"]');
+          if (city) city.value = "";
+          const international = row.querySelector('[name$="-cidade_internacional"]');
+          if (international) international.value = "";
+          sincronizarPrimeiraCidadeLegada();
+          recalcular();
+        }
       });
     document.getElementById("lista-cidades-atendimento")
       ?.addEventListener("click", event => {

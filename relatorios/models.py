@@ -188,6 +188,12 @@ class TipoLocalidade(models.TextChoices):
     CAPITAL = "capital", "Capital"
     INTERIOR = "interior", "Interior"
     FRONTEIRA = "fronteira", "Fronteira"
+    INTERNACIONAL = "internacional", "Internacional"
+
+
+TIPOS_LOCALIDADE_BRASIL = [
+    choice for choice in TipoLocalidade.choices if choice[0] != TipoLocalidade.INTERNACIONAL
+]
 
 
 class TipoDespesa(models.TextChoices):
@@ -795,6 +801,93 @@ class EmpresaGrupoCliente(models.Model):
         return f"{self.get_empresa_grupo_display()} -> {self.cliente}"
 
 
+class PaisInternacional(models.Model):
+    codigo_iso = models.CharField("Código ISO", max_length=2, primary_key=True)
+    nome = models.CharField("País", max_length=100)
+    nome_normalizado = models.CharField("País normalizado", max_length=100, db_index=True)
+    geoname_id = models.PositiveIntegerField("Identificador GeoNames", unique=True)
+    ativo = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["nome"]
+        verbose_name = "País internacional"
+        verbose_name_plural = "Países internacionais"
+
+    def __str__(self):
+        return self.nome
+
+    def save(self, *args, **kwargs):
+        self.nome_normalizado = normalizar_texto_busca(self.nome)
+        super().save(*args, **kwargs)
+
+
+class DivisaoAdministrativaInternacional(models.Model):
+    pais = models.ForeignKey(PaisInternacional, on_delete=models.PROTECT, related_name="divisoes")
+    codigo = models.CharField("Código da divisão", max_length=24)
+    nome = models.CharField("Divisão administrativa", max_length=120)
+    nome_normalizado = models.CharField(max_length=120, db_index=True)
+    geoname_id = models.PositiveIntegerField("Identificador GeoNames", null=True, blank=True, unique=True)
+    sem_divisao_informada = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["nome"]
+        constraints = [
+            models.UniqueConstraint(fields=["pais", "codigo"], name="uniq_divisao_geo_pais_codigo"),
+        ]
+        indexes = [models.Index(fields=["pais", "nome_normalizado"])]
+        verbose_name = "Divisão administrativa internacional"
+        verbose_name_plural = "Divisões administrativas internacionais"
+
+    def __str__(self):
+        return f"{self.nome}, {self.pais.nome}"
+
+    def save(self, *args, **kwargs):
+        self.nome_normalizado = normalizar_texto_busca(self.nome)
+        super().save(*args, **kwargs)
+
+
+class CidadeInternacional(models.Model):
+    pais = models.ForeignKey(PaisInternacional, on_delete=models.PROTECT, related_name="cidades")
+    divisao = models.ForeignKey(
+        DivisaoAdministrativaInternacional,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="cidades",
+    )
+    geoname_id = models.PositiveIntegerField("Identificador GeoNames", unique=True)
+    nome = models.CharField("Cidade", max_length=120)
+    nome_normalizado = models.CharField(max_length=120, db_index=True)
+    latitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
+    ativo = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["nome", "pk"]
+        indexes = [
+            models.Index(fields=["pais", "divisao", "nome_normalizado"]),
+            models.Index(fields=["ativo", "nome_normalizado"]),
+        ]
+        verbose_name = "Cidade internacional"
+        verbose_name_plural = "Cidades internacionais"
+
+    def __str__(self):
+        divisao = self.divisao
+        if divisao and not divisao.sem_divisao_informada:
+            return f"{self.nome} — {divisao.nome}, {self.pais.nome}"
+        return f"{self.nome} — {self.pais.nome}"
+
+    def clean(self):
+        super().clean()
+        if self.divisao_id and self.divisao.pais_id != self.pais_id:
+            raise ValidationError({"divisao": "A divisão administrativa deve pertencer ao país selecionado."})
+
+    def save(self, *args, **kwargs):
+        self.nome_normalizado = normalizar_texto_busca(self.nome)
+        self.full_clean(exclude=None)
+        super().save(*args, **kwargs)
+
+
 class Municipio(models.Model):
     codigo_ibge = models.CharField("Código IBGE", max_length=7, unique=True)
     nome = models.CharField("Município", max_length=120)
@@ -804,8 +897,8 @@ class Municipio(models.Model):
     eh_capital = models.BooleanField("É capital", default=False)
     tipo_localidade_padrao = models.CharField(
         "Localidade padrão",
-        max_length=12,
-        choices=TipoLocalidade.choices,
+        max_length=16,
+        choices=TIPOS_LOCALIDADE_BRASIL,
         default=TipoLocalidade.INTERIOR,
     )
     aliases = models.JSONField("Aliases", default=list, blank=True)
@@ -872,8 +965,8 @@ class PoliticaValor(models.Model):
     )
     tipo_localidade = models.CharField(
         "Tipo de localidade",
-        max_length=12,
-        choices=TipoLocalidade.choices,
+        max_length=16,
+        choices=TIPOS_LOCALIDADE_BRASIL,
         blank=True,
     )
     cidade = models.CharField("Cidade", max_length=80, blank=True)
@@ -1079,9 +1172,17 @@ class RelatorioTecnico(models.Model):
         related_name="relatorios_atendimento",
         verbose_name="Município de atendimento",
     )
+    cidade_internacional_atendimento = models.ForeignKey(
+        "CidadeInternacional",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="relatorios_atendimento",
+        verbose_name="Cidade internacional de atendimento",
+    )
     cidade_atendimento_normalizada = models.CharField(
         "Cidade normalizada",
-        max_length=120,
+        max_length=200,
         blank=True,
     )
     uf_atendimento_normalizada = models.CharField(
@@ -1091,13 +1192,13 @@ class RelatorioTecnico(models.Model):
     )
     tipo_localidade_calculada = models.CharField(
         "Localidade calculada",
-        max_length=12,
+        max_length=16,
         choices=TipoLocalidade.choices,
         blank=True,
     )
     localidade_override = models.BooleanField("Localidade alterada manualmente", default=False)
     motivo_override_localidade = models.TextField("Motivo da alteração de localidade", blank=True)
-    cidade_atendimento = models.CharField("Cidade de atendimento", max_length=100)
+    cidade_atendimento = models.CharField("Cidade de atendimento", max_length=360)
     uf_atendimento = models.CharField(
         "UF",
         max_length=2,
@@ -1106,7 +1207,7 @@ class RelatorioTecnico(models.Model):
     )
     tipo_localidade = models.CharField(
         "Tipo de localidade",
-        max_length=10,
+        max_length=16,
         choices=TipoLocalidade.choices,
         default=TipoLocalidade.INTERIOR,
     )
@@ -1190,6 +1291,12 @@ class RelatorioTecnico(models.Model):
         verbose_name = "Relatório Técnico"
         verbose_name_plural = "Relatórios Técnicos"
         ordering = ["-data_inicio", "-criado_em"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(municipio_atendimento__isnull=True) | Q(cidade_internacional_atendimento__isnull=True),
+                name="relatorio_uma_cidade_atendimento",
+            ),
+        ]
         indexes = [
             models.Index(fields=["status", "data_inicio"]),
             models.Index(fields=["data_inicio", "data_fim"]),
@@ -1200,6 +1307,16 @@ class RelatorioTecnico(models.Model):
         return f"{self.identificador} — {self.cliente}"
 
     def sincronizar_municipio_atendimento(self):
+        if self.cidade_internacional_atendimento_id:
+            internacional = self.cidade_internacional_atendimento
+            self.municipio_atendimento = None
+            self.cidade_atendimento = str(internacional)
+            self.uf_atendimento = ""
+            self.cidade_atendimento_normalizada = internacional.nome_normalizado
+            self.uf_atendimento_normalizada = ""
+            self.tipo_localidade = TipoLocalidade.INTERNACIONAL
+            self.tipo_localidade_calculada = TipoLocalidade.INTERNACIONAL
+            return
         municipio = self.municipio_atendimento
         if not municipio:
             self.cidade_atendimento_normalizada = normalizar_texto_busca(self.cidade_atendimento)
@@ -1216,6 +1333,8 @@ class RelatorioTecnico(models.Model):
 
     @property
     def tipo_localidade_efetiva(self):
+        if self.cidade_internacional_atendimento_id:
+            return TipoLocalidade.INTERNACIONAL
         if self.localidade_override and self.tipo_localidade:
             return self.tipo_localidade
         if self.municipio_atendimento_id:
@@ -1224,15 +1343,38 @@ class RelatorioTecnico(models.Model):
 
     @property
     def cidade_politica(self):
+        if self.cidade_internacional_atendimento_id:
+            return self.cidade_internacional_atendimento.nome
         if self.municipio_atendimento_id:
             return self.municipio_atendimento.nome
         return self.cidade_atendimento
 
     @property
     def uf_politica(self):
+        if self.cidade_internacional_atendimento_id:
+            return ""
         if self.municipio_atendimento_id:
             return self.municipio_atendimento.uf
         return self.uf_atendimento
+
+    @property
+    def tem_localidade_internacional(self):
+        if self.cidade_internacional_atendimento_id:
+            return True
+        if not self.pk:
+            return False
+        cached = getattr(self, "_tem_localidade_internacional", None)
+        if cached is None:
+            prefetched = getattr(self, "_prefetched_objects_cache", {})
+            if "cidades_atendimento" in prefetched:
+                cached = any(
+                    cidade.cidade_internacional_id
+                    for cidade in prefetched["cidades_atendimento"]
+                )
+            else:
+                cached = self.cidades_atendimento.filter(cidade_internacional__isnull=False).exists()
+            self._tem_localidade_internacional = cached
+        return cached
 
     def save(self, *args, **kwargs):
         self.sincronizar_municipio_atendimento()
@@ -1337,8 +1479,22 @@ class RelatorioTecnico(models.Model):
                 key=lambda cidade: (cidade.ordem, cidade.pk or 0),
             )
         else:
-            cidades = list(self.cidades_atendimento.order_by("ordem", "pk"))
+            cidades = list(
+                self.cidades_atendimento.select_related(
+                    "municipio",
+                    "cidade_internacional__pais",
+                    "cidade_internacional__divisao",
+                ).order_by("ordem", "pk")
+            )
         if not cidades and (self.cidade_atendimento or self.uf_atendimento):
+            if self.cidade_internacional_atendimento_id:
+                return [
+                    _CidadeAtendimentoLegada(
+                        cidade=str(self.cidade_internacional_atendimento),
+                        tipo_localidade=TipoLocalidade.INTERNACIONAL,
+                        tipo_localidade_label=TipoLocalidade.INTERNACIONAL.label,
+                    )
+                ]
             cidades = [
                 _CidadeAtendimentoLegada(
                     cidade=self.cidade_atendimento,
@@ -2007,11 +2163,19 @@ class CidadeAtendimento(models.Model):
         related_name="cidades_atendimento",
         verbose_name="Município",
     )
+    cidade_internacional = models.ForeignKey(
+        CidadeInternacional,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="cidades_atendimento",
+        verbose_name="Cidade internacional",
+    )
     cidade = models.CharField("Cidade", max_length=120)
     uf = models.CharField("UF", max_length=2, choices=UF.choices, blank=True)
     tipo_localidade = models.CharField(
         "Localidade",
-        max_length=12,
+        max_length=16,
         choices=TipoLocalidade.choices,
         blank=True,
     )
@@ -2023,12 +2187,20 @@ class CidadeAtendimento(models.Model):
         verbose_name = "Cidade de atendimento"
         verbose_name_plural = "Cidades de atendimento"
         ordering = ["ordem", "pk"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(municipio__isnull=True) | Q(cidade_internacional__isnull=True),
+                name="cidade_atendimento_um_catalogo",
+            ),
+        ]
         indexes = [
             models.Index(fields=["relatorio", "ordem"], name="relatorios__relator_4caa1d_idx"),
             models.Index(fields=["cidade", "uf"], name="relatorios__cidade_25b8d7_idx"),
         ]
 
     def __str__(self):
+        if self.cidade_internacional_id:
+            return str(self.cidade_internacional)
         return f"{self.cidade}/{self.uf}" if self.uf else self.cidade
 
     @property
@@ -2044,6 +2216,12 @@ class CidadeAtendimento(models.Model):
         return bool(self.municipio_id)
 
     def sincronizar_municipio(self):
+        if self.cidade_internacional_id:
+            self.municipio = None
+            self.cidade = self.cidade_internacional.nome
+            self.uf = ""
+            self.tipo_localidade = TipoLocalidade.INTERNACIONAL
+            return
         if not self.municipio_id:
             self.cidade = (self.cidade or "").strip()
             self.uf = (self.uf or "").strip().upper()
@@ -2308,6 +2486,7 @@ class ItemDespesa(models.Model):
             descricao=self.descricao,
             valor_informado=self.valor,
             empresa_grupo=getattr(relatorio, "empresa_grupo", ""),
+            itinerario_internacional=getattr(relatorio, "tem_localidade_internacional", False),
         )
 
     @property
@@ -2326,6 +2505,8 @@ class ItemDespesa(models.Model):
         politica = self.politica_aplicavel
         if politica:
             return politica.descricao
+        if self.relatorio_id and self.relatorio.tem_localidade_internacional:
+            return "Sem política específica para itinerário internacional"
         return "Sem politica definida"
 
     @property

@@ -2101,6 +2101,7 @@ def _cidade_form_has_content(form) -> bool:
     return any(
         [
             form.cleaned_data.get("municipio"),
+            form.cleaned_data.get("cidade_internacional"),
             (form.cleaned_data.get("cidade") or "").strip(),
             (form.cleaned_data.get("endereco") or "").strip(),
             (form.cleaned_data.get("observacao") or "").strip(),
@@ -2118,10 +2119,25 @@ def _primeira_cidade_atendimento_form(fs_cidades):
 def _sincronizar_relatorio_com_primeira_cidade(relatorio, fs_cidades):
     form_cidade = _primeira_cidade_atendimento_form(fs_cidades)
     if not form_cidade:
+        relatorio.municipio_atendimento = None
+        relatorio.cidade_internacional_atendimento = None
+        relatorio.cidade_atendimento = ""
+        relatorio.uf_atendimento = ""
+        relatorio.tipo_localidade = ""
         return
     dados = form_cidade.cleaned_data
+    cidade_internacional = dados.get("cidade_internacional")
+    if cidade_internacional:
+        relatorio.municipio_atendimento = None
+        relatorio.cidade_internacional_atendimento = cidade_internacional
+        relatorio.cidade_atendimento = str(cidade_internacional)
+        relatorio.uf_atendimento = ""
+        relatorio.tipo_localidade = "internacional"
+        relatorio.localidade_override = False
+        return
     municipio = dados.get("municipio")
     if municipio:
+        relatorio.cidade_internacional_atendimento = None
         relatorio.municipio_atendimento = municipio
         relatorio.cidade_atendimento = municipio.nome
         relatorio.uf_atendimento = municipio.uf
@@ -2131,6 +2147,7 @@ def _sincronizar_relatorio_com_primeira_cidade(relatorio, fs_cidades):
     cidade = (dados.get("cidade") or "").strip()
     if cidade:
         relatorio.municipio_atendimento = None
+        relatorio.cidade_internacional_atendimento = None
         relatorio.cidade_atendimento = cidade
         relatorio.uf_atendimento = (dados.get("uf") or relatorio.uf_atendimento or "").strip().upper()[:2]
         relatorio.tipo_localidade = dados.get("tipo_localidade") or relatorio.tipo_localidade
@@ -2694,6 +2711,7 @@ def _duplicar_relatorio(original, usuario=None):
         cliente=original.cliente,
         tecnico_responsavel=original.tecnico_responsavel,
         municipio_atendimento=original.municipio_atendimento,
+        cidade_internacional_atendimento=original.cidade_internacional_atendimento,
         cidade_atendimento=original.cidade_atendimento,
         uf_atendimento=original.uf_atendimento,
         tipo_localidade=original.tipo_localidade,
@@ -2711,6 +2729,20 @@ def _duplicar_relatorio(original, usuario=None):
         criado_por=usuario,
     )
     novo.save()
+    for cidade in original.cidades_atendimento.select_related(
+        "municipio", "cidade_internacional"
+    ).all():
+        CidadeAtendimento.objects.create(
+            relatorio=novo,
+            municipio=cidade.municipio,
+            cidade_internacional=cidade.cidade_internacional,
+            cidade=cidade.cidade,
+            uf=cidade.uf,
+            tipo_localidade=cidade.tipo_localidade,
+            endereco=cidade.endereco,
+            ordem=cidade.ordem,
+            observacao=cidade.observacao,
+        )
     registrar_evento(
         novo,
         usuario,
@@ -3050,6 +3082,7 @@ def politica_despesa_json(request):
     data_txt = (request.GET.get("data") or "").strip()
     tipo_localidade = (request.GET.get("tipo_localidade") or "").strip()
     municipio = None
+    itinerario_internacional = request.GET.get("itinerario_internacional") == "1"
     municipio_id = (request.GET.get("municipio_id") or "").strip()
     if municipio_id:
         municipio = Municipio.objects.filter(pk=municipio_id, ativo=True).first()
@@ -3080,6 +3113,7 @@ def politica_despesa_json(request):
         descricao=(request.GET.get("descricao") or "").strip(),
         valor_informado=request.GET.get("valor") or "0",
         empresa_grupo=(request.GET.get("empresa_grupo") or "").strip(),
+        itinerario_internacional=itinerario_internacional,
     )
     if politica is None:
         logger.warning(
@@ -3090,9 +3124,12 @@ def politica_despesa_json(request):
             (request.GET.get("empresa_grupo") or "").strip(),
             getattr(request.user, "pk", None),
         )
-        return JsonResponse(
-            {"success": True, "data": {"limite": None, "mensagem": "Sem politica definida"}}
+        mensagem = (
+            "Sem política específica para itinerário internacional; requer revisão financeira autorizada."
+            if itinerario_internacional or tipo_localidade == "internacional"
+            else "Sem politica definida"
         )
+        return JsonResponse({"success": True, "data": {"limite": None, "mensagem": mensagem}})
     try:
         quantidade_tecnicos = int(request.GET.get("quantidade_tecnicos") or "1")
     except (TypeError, ValueError):
@@ -3185,6 +3222,59 @@ def municipios_buscar_json(request):
         for municipio in municipios[:20]
     ]
     return JsonResponse({"success": True, "data": dados})
+
+
+@require_GET
+@login_required
+def divisoes_internacionais_json(request):
+    from .models import DivisaoAdministrativaInternacional, PaisInternacional
+
+    pais_iso = (request.GET.get("pais") or "").strip().upper()
+    if len(pais_iso) != 2 or not PaisInternacional.objects.filter(codigo_iso=pais_iso, ativo=True).exists():
+        return JsonResponse({"success": False, "error": "País internacional inválido."}, status=400)
+    dados = list(
+        DivisaoAdministrativaInternacional.objects.filter(pais_id=pais_iso)
+        .order_by("nome")
+        .values("id", "codigo", "nome", "sem_divisao_informada")
+    )
+    return JsonResponse({"success": True, "data": dados})
+
+
+@require_GET
+@login_required
+def cidades_internacionais_json(request):
+    from .models import CidadeInternacional, DivisaoAdministrativaInternacional, PaisInternacional
+
+    pais_iso = (request.GET.get("pais") or "").strip().upper()
+    divisao_id = (request.GET.get("divisao") or "").strip()
+    termo = (request.GET.get("q") or "").strip()[:100]
+    if len(termo) < 2:
+        return JsonResponse({"success": True, "data": []})
+    if len(pais_iso) != 2 or not PaisInternacional.objects.filter(codigo_iso=pais_iso, ativo=True).exists():
+        return JsonResponse({"success": False, "error": "País internacional inválido."}, status=400)
+    if not divisao_id:
+        return JsonResponse({"success": False, "error": "Selecione primeiro a divisão administrativa."}, status=400)
+    divisao = DivisaoAdministrativaInternacional.objects.filter(pk=divisao_id, pais_id=pais_iso).first()
+    if not divisao:
+        return JsonResponse({"success": False, "error": "Divisão administrativa inválida para o país."}, status=400)
+    from .models import normalizar_texto_busca
+
+    termo_normalizado = normalizar_texto_busca(termo)
+    cidades = list(
+        CidadeInternacional.objects.filter(
+            ativo=True,
+            pais_id=pais_iso,
+            divisao_id=divisao.pk,
+            nome_normalizado__icontains=termo_normalizado,
+        ).select_related("pais", "divisao").order_by("nome")[:30]
+    )
+    cidades.sort(key=lambda cidade: (not cidade.nome_normalizado.startswith(termo_normalizado), cidade.nome_normalizado))
+    return JsonResponse({
+        "success": True,
+        "data": [{"id": city.pk, "geoname_id": city.geoname_id, "nome": city.nome,
+                  "divisao": city.divisao.nome if city.divisao and not city.divisao.sem_divisao_informada else "",
+                  "pais": city.pais.nome, "label": str(city)} for city in cidades],
+    })
 
 
 def _relatorio_bloqueado(relatorio):
@@ -3560,6 +3650,8 @@ class RelatorioListView(AcessoErpMixin, ListView):
             ).prefetch_related(
                 "clientes_vinculados__cliente",
                 "cidades_atendimento__municipio",
+                "cidades_atendimento__cidade_internacional__pais",
+                "cidades_atendimento__cidade_internacional__divisao",
                 "equipe__tecnico",
                 "despesas",
                 "trechos",
@@ -3591,6 +3683,9 @@ class RelatorioListView(AcessoErpMixin, ListView):
                     | Q(cidade_atendimento__icontains=q)
                     | Q(cidades_atendimento__cidade__icontains=q)
                     | Q(cidades_atendimento__uf__icontains=q)
+                    | Q(cidades_atendimento__cidade_internacional__nome__icontains=q)
+                    | Q(cidades_atendimento__cidade_internacional__pais__nome__icontains=q)
+                    | Q(cidades_atendimento__cidade_internacional__divisao__nome__icontains=q)
                 ).distinct()
         sort = self.request.GET.get("sort")
         direction = self.request.GET.get("dir")
@@ -4707,6 +4802,8 @@ def relatorio_detail_view(request, pk):
             ).prefetch_related(
                 "clientes_vinculados__cliente",
                 "cidades_atendimento__municipio",
+                "cidades_atendimento__cidade_internacional__pais",
+                "cidades_atendimento__cidade_internacional__divisao",
                 "despesas__clientes_vinculados__cliente",
                 "despesas__tecnicos_vinculados__tecnico",
                 "despesas__rateios__cliente",
@@ -4747,6 +4844,8 @@ def relatorio_detail_view(request, pk):
         .prefetch_related(
             "clientes_vinculados__cliente",
             "cidades_atendimento__municipio",
+            "cidades_atendimento__cidade_internacional__pais",
+            "cidades_atendimento__cidade_internacional__divisao",
             "despesas__clientes_vinculados__cliente",
             "despesas__rateios__cliente",
             "trechos__clientes_vinculados__cliente",
@@ -4835,6 +4934,8 @@ def relatorio_consulta_view(request, pk):
             ).prefetch_related(
                 "clientes_vinculados__cliente",
                 "cidades_atendimento__municipio",
+                "cidades_atendimento__cidade_internacional__pais",
+                "cidades_atendimento__cidade_internacional__divisao",
                 "despesas__clientes_vinculados__cliente",
                 "despesas__rateios__cliente",
                 "despesas__anexos",
@@ -5223,8 +5324,11 @@ def relatorio_import_list_json(request):
             | Q(cliente__cnpj_cpf__icontains=busca_digits or busca)
             | Q(tecnico_responsavel__nome__icontains=busca)
             | Q(cidade_atendimento__icontains=busca)
+            | Q(cidades_atendimento__cidade_internacional__nome__icontains=busca)
+            | Q(cidades_atendimento__cidade_internacional__pais__nome__icontains=busca)
+            | Q(cidades_atendimento__cidade_internacional__divisao__nome__icontains=busca)
             | Q(motivo__icontains=busca)
-        )
+        ).distinct()
     if excluir:
         qs = qs.exclude(pk=excluir)
 
@@ -5332,6 +5436,7 @@ def mapa_buscar_endereco_json(request):
         resultados = buscar_endereco(
             query, modo=request.GET.get("modo", "autocomplete"),
             contexto=request.GET.get("contexto") or None, localidade=request.GET.get("localidade", ""),
+            pais_iso=request.GET.get("pais") or None,
         )
     except MapsServiceError as exc:
         return JsonResponse({"success": False, "error": str(exc)}, status=400)

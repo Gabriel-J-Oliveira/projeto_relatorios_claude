@@ -106,6 +106,7 @@ def _tecnico_payload(tecnico, papel=""):
 
 
 def _cidade_atendimento_payload(cidade):
+    cidade_internacional = getattr(cidade, "cidade_internacional", None)
     return {
         "id": getattr(cidade, "pk", None),
         "cidade": cidade.cidade,
@@ -124,6 +125,21 @@ def _cidade_atendimento_payload(cidade):
                 "uf": cidade.municipio.uf,
             }
             if getattr(cidade, "municipio_id", None)
+            else None
+        ),
+        "cidade_internacional": (
+            {
+                "id": cidade_internacional.pk,
+                "geoname_id": cidade_internacional.geoname_id,
+                "nome": cidade_internacional.nome,
+                "pais_iso": cidade_internacional.pais_id,
+                "pais": cidade_internacional.pais.nome,
+                "divisao_codigo": cidade_internacional.divisao.codigo if cidade_internacional.divisao_id else "",
+                "divisao": cidade_internacional.divisao.nome if cidade_internacional.divisao_id else "",
+                "latitude": _decimal(cidade_internacional.latitude),
+                "longitude": _decimal(cidade_internacional.longitude),
+            }
+            if cidade_internacional
             else None
         ),
     }
@@ -504,6 +520,27 @@ def construir_snapshot_financeiro(relatorio, usuario=None):
                     "tipo_localidade_label": relatorio.municipio_atendimento.get_tipo_localidade_padrao_display(),
                 }
                 if relatorio.municipio_atendimento_id
+                else None
+            ),
+            "cidade_internacional_atendimento": (
+                {
+                    "id": relatorio.cidade_internacional_atendimento_id,
+                    "geoname_id": relatorio.cidade_internacional_atendimento.geoname_id,
+                    "nome": relatorio.cidade_internacional_atendimento.nome,
+                    "pais_iso": relatorio.cidade_internacional_atendimento.pais_id,
+                    "pais": relatorio.cidade_internacional_atendimento.pais.nome,
+                    "divisao_codigo": (
+                        relatorio.cidade_internacional_atendimento.divisao.codigo
+                        if relatorio.cidade_internacional_atendimento.divisao_id else ""
+                    ),
+                    "divisao": (
+                        relatorio.cidade_internacional_atendimento.divisao.nome
+                        if relatorio.cidade_internacional_atendimento.divisao_id else ""
+                    ),
+                    "latitude": _decimal(relatorio.cidade_internacional_atendimento.latitude),
+                    "longitude": _decimal(relatorio.cidade_internacional_atendimento.longitude),
+                }
+                if relatorio.cidade_internacional_atendimento_id
                 else None
             ),
             "cidade_atendimento": relatorio.cidade_atendimento,
