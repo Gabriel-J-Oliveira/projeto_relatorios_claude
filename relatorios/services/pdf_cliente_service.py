@@ -14,7 +14,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 
 from relatorios.models import StatusFinanceiroItem, StatusRelatorio
-from relatorios.services.km_financeiro_service import valor_km_cliente_contratual
+from relatorios.services.km_financeiro_service import rateios_efetivos_trecho
 from relatorios.services.snapshot_service import SnapshotError, validar_snapshot_payload
 
 
@@ -323,35 +323,20 @@ def _itens_vivos_cliente(relatorio, cliente_id):
     for trecho in relatorio.trechos.all():
         if _item_rejeitado(trecho):
             continue
-        rateios = list(trecho.rateios.all())
-        if rateios:
-            total_trecho = sum((rateio.valor_final for rateio in rateios), Decimal("0.00"))
-            valores = [
-                (
-                    rateio.valor_final,
-                    _percentual(rateio.valor_final, total_trecho),
-                    rateio.km_cliente,
-                    rateio.valor_km,
-                )
-                for rateio in rateios
-                if rateio.cliente_id == cliente_id
-            ]
-        else:
-            clientes = list(trecho.clientes_vinculados.all())
-            cliente_participa = (
-                len(clientes) == 1
-                and any(vinculo.cliente_id == cliente_id for vinculo in clientes)
-                if clientes
-                else relatorio.cliente_id == cliente_id
+        rateios = rateios_efetivos_trecho(trecho)
+        total_trecho = sum(
+            (rateio["valor_final"] for rateio in rateios), Decimal("0.00")
+        )
+        valores = [
+            (
+                rateio["valor_final"],
+                _percentual(rateio["valor_final"], total_trecho),
+                rateio["km_cliente"],
+                rateio["valor_km"],
             )
-            cliente = next((vinculo.cliente for vinculo in clientes if vinculo.cliente_id == cliente_id), None)
-            if cliente is None and relatorio.cliente_id == cliente_id:
-                cliente = relatorio.cliente
-            valor_km_cliente = valor_km_cliente_contratual(cliente) if cliente else None
-            valor_cliente = _money(trecho.km * valor_km_cliente) if valor_km_cliente else trecho.valor_final_clientes
-            valores = [
-                (valor_cliente, _percentual(valor_cliente, valor_cliente), trecho.km, valor_km_cliente)
-            ] if cliente_participa else []
+            for rateio in rateios
+            if rateio["cliente_id"] == cliente_id
+        ]
         for valor_rateado, percentual, km_cliente, valor_km_unitario in valores:
             valor = _money(valor_rateado)
             if valor <= 0:

@@ -1470,7 +1470,7 @@
   const URL_MAPAS_BUSCAR_ENDERECO = "{% url 'relatorios:mapa_buscar_endereco' %}";
   const URL_MAPAS_CALCULAR_ROTA = "{% url 'relatorios:mapa_calcular_rota' %}";
   const RELATORIO_ATUAL_ID = "{{ instance.pk|default:'' }}";
-  const VALOR_KM_CONTROLSUL = Number("{{ valor_km_control_sul|default:'1.35' }}".replace(",", ".")) || 1.35;
+  const VALOR_KM_CONTROLSUL = "{{ valor_km_control_sul|default:'1.35' }}";
 
   // ── Contadores de índice (nunca reutilizados) ──────────────────
   let _idxCidades = {{ fs_cidades.total_form_count }};
@@ -1984,12 +1984,12 @@
       } else if (!campoValorKm.value || normalizarNumero(campoValorKm.value) <= 0) {
         const clienteId = idsFromValue(linha.querySelector(".clientes-item-input")?.value)[0] || getClientesRelatorioIds()[0];
         const valorPadrao = obterValorKmCliente(clienteId) || normalizarNumero(document.getElementById("form-relatorio")?.dataset?.valorKmCliente);
-        if (valorPadrao) campoValorKm.value = valorPadrao.toFixed(2).replace(".", ",");
+        if (valorPadrao) campoValorKm.value = valorPadrao.toFixed(4).replace(".", ",");
       } else {
         const clienteId = idsFromValue(linha.querySelector(".clientes-item-input")?.value)[0] || getClientesRelatorioIds()[0];
         const valorPadrao = obterValorKmCliente(clienteId);
         if (valorPadrao && Math.abs(normalizarNumero(campoValorKm.value) - valorPadrao) > 0.0001) {
-          campoValorKm.value = valorPadrao.toFixed(2).replace(".", ",");
+          campoValorKm.value = valorPadrao.toFixed(4).replace(".", ",");
         }
       }
     }
@@ -1999,7 +1999,9 @@
         : "";
     }
     if (multi && total) {
-      total.childNodes[0].textContent = "Por cliente";
+      total.childNodes[0].textContent = formatarCentavos(
+        calcularCobrancaTrechoCentavos(linha)
+      );
     } else if (campoValorKm) {
       calcularTrechoKm(campoValorKm);
     }
@@ -3556,12 +3558,12 @@ async function adicionarLinhaKm() {
     const tr = input.closest("tr");
     if (trechoTemMultiplosClientes(tr)) {
       atualizarEstadoKmMultiCliente(tr);
+      if (input.matches(".campo-km")) validarDivergenciaKm(tr);
       return;
     }
     const km = normalizarNumero(tr.querySelector(".campo-km")?.value);
-    const vkm = normalizarNumero(tr.querySelector(".campo-vkm")?.value);
     const cel = tr.querySelector(".total-trecho");
-    if (cel) cel.textContent = "R$ " + (km * vkm).toFixed(2).replace(".", ",");
+    if (cel) cel.textContent = formatarCentavos(calcularCobrancaTrechoCentavos(tr));
     if (input.matches(".campo-km")) validarDivergenciaKm(tr);
   }
 
@@ -3582,6 +3584,77 @@ async function adicionarLinhaKm() {
     return normalizarNumero(opcao?.dataset?.clienteValorKm || "0");
   }
 
+  function decimalParaUnidades(valor, casas) {
+    let texto = String(valor ?? "0").trim().replace(/\s/g, "");
+    if (texto.includes(",")) texto = texto.replace(/\./g, "").replace(",", ".");
+    const partes = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(texto);
+    if (!partes) return 0n;
+    const sinal = partes[1] === "-" ? -1n : 1n;
+    const inteiro = BigInt(partes[2] || "0");
+    const fracao = BigInt((partes[3] || "").slice(0, casas).padEnd(casas, "0") || "0");
+    return sinal * (inteiro * (10n ** BigInt(casas)) + fracao);
+  }
+
+  function formatarCentavos(centavos, incluirSimbolo = true) {
+    const valor = BigInt(centavos || 0);
+    const sinal = valor < 0n ? "-" : "";
+    const absoluto = valor < 0n ? -valor : valor;
+    const inteiro = (absoluto / 100n).toLocaleString("pt-BR");
+    const fracao = String(absoluto % 100n).padStart(2, "0");
+    return `${incluirSimbolo ? "R$ " : ""}${sinal}${inteiro},${fracao}`;
+  }
+
+  function calcularCobrancaKmCentavos(kmValor, clienteIds, tarifaUnica = null) {
+    const ids = Array.from(new Set((clienteIds || []).map(String)))
+      .sort((a, b) => BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0);
+    if (!ids.length) return 0n;
+    const kmUnidades = decimalParaUnidades(kmValor, 2);
+    if (kmUnidades <= 0n) return 0n;
+    const quantidade = BigInt(ids.length);
+    const base = kmUnidades / quantidade;
+    const sobra = kmUnidades % quantidade;
+    const itens = ids.map((id, indice) => {
+      const kmCliente = base + (BigInt(indice) < sobra ? 1n : 0n);
+      const opcao = document.querySelector(`.cliente-opcao[data-cliente-id="${id}"]`);
+      const tarifa = decimalParaUnidades(
+        tarifaUnica ?? opcao?.dataset?.clienteValorKm ?? "0", 4
+      );
+      return { id, exatoMicro: kmCliente * tarifa };
+    });
+    const totalExatoMicro = itens.reduce((total, item) => total + item.exatoMicro, 0n);
+    const centavosAlvo = (totalExatoMicro + 5000n) / 10000n;
+    let centavosDistribuidos = 0n;
+    for (const item of itens) {
+      item.centavos = item.exatoMicro / 10000n;
+      item.resto = item.exatoMicro % 10000n;
+      centavosDistribuidos += item.centavos;
+    }
+    let residuais = centavosAlvo - centavosDistribuidos;
+    const ordem = [...itens].sort((a, b) =>
+      a.resto === b.resto ? (BigInt(a.id) < BigInt(b.id) ? -1 : 1) : (a.resto > b.resto ? -1 : 1)
+    );
+    for (const item of ordem) {
+      if (residuais <= 0n) break;
+      item.centavos += 1n;
+      residuais -= 1n;
+    }
+    return centavosAlvo;
+  }
+
+  function clientesTrechoParaCalculo(linha) {
+    const clientesTrecho = idsFromValue(linha?.querySelector(".clientes-item-input")?.value);
+    if (clientesTrecho.length) return clientesTrecho;
+    const clientesRelatorio = getClientesRelatorioIds();
+    return clientesRelatorio.length === 1 ? clientesRelatorio : [];
+  }
+
+  function calcularCobrancaTrechoCentavos(linha) {
+    return calcularCobrancaKmCentavos(
+      linha?.querySelector(".campo-km")?.value,
+      clientesTrechoParaCalculo(linha)
+    );
+  }
+
   function calcularKmExcedenteFrontend() {
     const campo = document.querySelector("[name='km_excedente_interno']");
     const aviso = document.getElementById("aviso-km-excedente");
@@ -3590,67 +3663,66 @@ async function adicionarLinhaKm() {
 
     if (aviso) aviso.textContent = "";
     if (!kmTotal || kmTotal <= 0 || !clientes.length) {
-      return { km: 0, valor: 0 };
+      return { km: 0, kmInput: "0", valorCentavos: 0n };
     }
 
-    const base = Math.round((kmTotal / clientes.length) * 100) / 100;
-    let kmAcumulado = 0;
-    let valor = 0;
-    clientes.forEach((clienteId, index) => {
-      const kmCliente = index === clientes.length - 1
-        ? Math.round((kmTotal - kmAcumulado) * 100) / 100
-        : base;
-      kmAcumulado += kmCliente;
-      valor += kmCliente * obterValorKmCliente(clienteId);
-    });
+    const valorCentavos = calcularCobrancaKmCentavos(campo.value, clientes);
 
     if (aviso && kmTotal >= 100) {
       aviso.textContent = "Revise se este KM excedente corresponde apenas a deslocamentos internos.";
     }
-    return { km: kmTotal, valor };
+    return { km: kmTotal, kmInput: campo.value, valorCentavos };
   }
 
   // ── Recalcula todos os totais e o resumo financeiro ──────────
   function recalcular() {
-    let totalTec = 0, totalEmp = 0;
+    let totalTecCentavos = 0n, totalEmpCentavos = 0n;
 
     // Despesas
     document.querySelectorAll(".linha-despesa").forEach(tr => {
       if (linhaEstaRemovida(tr)) return;
       calcularDiariasHospedagemLinha(tr);
-      const val = normalizarNumero(tr.querySelector(".campo-valor-desp")?.value);
+      const valorCampo = tr.querySelector(".campo-valor-desp")?.value;
       const quem = tr.querySelector(".campo-quem-pagou")?.value || "tecnico";
-      if (quem === "tecnico") totalTec += val;
-      else totalEmp += val;
+      if (quem === "tecnico") totalTecCentavos += decimalParaUnidades(valorCampo, 2);
+      else totalEmpCentavos += decimalParaUnidades(valorCampo, 2);
       atualizarPoliticaDespesa(tr);
     });
 
-    let totalKmCobranca = 0, totalKmReembolso = 0, totalKmKm = 0, totalKmTrechosKm = 0, totalKmReembolsoTrechos = 0;
+    let totalKmCobrancaCentavos = 0n, totalKmReembolsoTrechosCentavos = 0n, totalKmKm = 0, totalKmTrechosKm = 0;
     document.querySelectorAll(".linha-trecho").forEach(tr => {
       if (linhaEstaRemovida(tr)) return;
       const km = normalizarNumero(tr.querySelector(".campo-km")?.value);
-      const vkm = normalizarNumero(tr.querySelector(".campo-vkm")?.value);
       totalKmKm += km;
       totalKmTrechosKm += km;
-      totalKmReembolsoTrechos += km * VALOR_KM_CONTROLSUL;
-      if (!trechoTemMultiplosClientes(tr)) {
-        totalKmCobranca += km * vkm;
-      }
+      totalKmReembolsoTrechosCentavos += calcularCobrancaKmCentavos(
+        tr.querySelector(".campo-km")?.value,
+        ["0"],
+        VALOR_KM_CONTROLSUL
+      );
+      totalKmCobrancaCentavos += calcularCobrancaTrechoCentavos(tr);
     });
     const kmExcedente = calcularKmExcedenteFrontend();
-    const totalKmInternoReembolso = kmExcedente.km * VALOR_KM_CONTROLSUL;
-    totalKmReembolso = totalKmReembolsoTrechos + totalKmInternoReembolso;
-    totalKmKm += kmExcedente.km;
-    totalKmCobranca += kmExcedente.valor;
-
-    const totalGeral = totalTec + totalEmp + totalKmReembolso;
-    const adiant = normalizarNumero(
-      document.querySelector("[name='valor_adiantamento']")?.value
+    const totalKmInternoReembolsoCentavos = calcularCobrancaKmCentavos(
+      kmExcedente.kmInput,
+      ["0"],
+      VALOR_KM_CONTROLSUL
     );
-    const saldo = totalTec + totalKmReembolso - adiant;
+    const totalKmReembolsoCentavos =
+      totalKmReembolsoTrechosCentavos + totalKmInternoReembolsoCentavos;
+    totalKmKm += kmExcedente.km;
+    totalKmCobrancaCentavos += kmExcedente.valorCentavos;
+
+    const totalDespesasCentavos = totalTecCentavos + totalEmpCentavos;
+    const totalGeralCentavos = totalDespesasCentavos + totalKmReembolsoCentavos;
+    const adiantamentoCentavos = decimalParaUnidades(
+      document.querySelector("[name='valor_adiantamento']")?.value,
+      2
+    );
+    const saldoCentavos = totalTecCentavos + totalKmReembolsoCentavos - adiantamentoCentavos;
 
     // Rodapés das tabelas
-    setText("total-despesas", (totalTec + totalEmp).toFixed(2).replace(".", ","));
+    setText("total-despesas", formatarCentavos(totalDespesasCentavos, false));
     setText("total-km-percorrido", totalKmKm.toFixed(2).replace(".", ","));
     setText(
       "total-km-breakdown",
@@ -3658,37 +3730,39 @@ async function adicionarLinhaKm() {
         ? `Trechos ${totalKmTrechosKm.toFixed(2).replace(".", ",")} km + interno ${kmExcedente.km.toFixed(2).replace(".", ",")} km`
         : ""
     );
-    setText("total-km-valor", totalKmCobranca.toFixed(2).replace(".", ","));
+    setText("total-km-valor", formatarCentavos(totalKmCobrancaCentavos, false));
 
     // Resumo
-    setText("res-tec-desp", totalTec.toFixed(2).replace(".", ","));
-    setText("res-emp-desp", totalEmp.toFixed(2).replace(".", ","));
-    setText("res-km", totalKmReembolso.toFixed(2).replace(".", ","));
+    setText("res-tec-desp", formatarCentavos(totalTecCentavos, false));
+    setText("res-emp-desp", formatarCentavos(totalEmpCentavos, false));
+    setText("res-km", formatarCentavos(totalKmReembolsoCentavos, false));
     setText(
       "res-km-breakdown",
       kmExcedente.km > 0
-        ? `Trechos R$ ${totalKmReembolsoTrechos.toFixed(2).replace(".", ",")} + interno R$ ${totalKmInternoReembolso.toFixed(2).replace(".", ",")}`
+        ? `Trechos R$ ${formatarCentavos(totalKmReembolsoTrechosCentavos, false)} + interno R$ ${formatarCentavos(totalKmInternoReembolsoCentavos, false)}`
         : ""
     );
-    setText("res-subtotal-tec", (totalTec + totalKmReembolso).toFixed(2).replace(".", ","));
-    setText("res-subtotal-emp", totalEmp.toFixed(2).replace(".", ","));
-    setText("res-total-geral", totalGeral.toFixed(2).replace(".", ","));
-    setText("res-km-cobranca", totalKmCobranca.toFixed(2).replace(".", ","));
-    setText("res-adiantamento", adiant.toFixed(2).replace(".", ","));
+    setText("res-subtotal-tec", formatarCentavos(totalTecCentavos + totalKmReembolsoCentavos, false));
+    setText("res-subtotal-emp", formatarCentavos(totalEmpCentavos, false));
+    setText("res-total-geral", formatarCentavos(totalGeralCentavos, false));
+    setText("res-km-cobranca", formatarCentavos(totalKmCobrancaCentavos, false));
+    setText("res-adiantamento", formatarCentavos(adiantamentoCentavos, false));
 
-    const saldoFmt = (saldo < 0 ? "-R$ " : "R$ ") + Math.abs(saldo).toFixed(2).replace(".", ",");
+    const saldoFmt = saldoCentavos < 0n
+      ? `-R$ ${formatarCentavos(-saldoCentavos, false)}`
+      : formatarCentavos(saldoCentavos);
     setText("res-saldo", saldoFmt);
 
     const cardSaldo = document.getElementById("card-saldo");
     const msgEl = document.getElementById("res-msg");
     if (cardSaldo && msgEl) {
       cardSaldo.className = "card border-0 h-100 "
-        + (saldo > 0 ? "bg-success-subtle"
-          : saldo < 0 ? "bg-danger-subtle"
+        + (saldoCentavos > 0n ? "bg-success-subtle"
+          : saldoCentavos < 0n ? "bg-danger-subtle"
             : "bg-body-tertiary");
-      msgEl.innerHTML = saldo > 0
+      msgEl.innerHTML = saldoCentavos > 0n
         ? '<i class="bi bi-arrow-left-circle text-success me-1"></i>Empresa deve reembolsar o técnico.'
-        : saldo < 0
+        : saldoCentavos < 0n
           ? '<i class="bi bi-arrow-right-circle text-danger me-1"></i>Técnico deve devolver à empresa.'
           : '<i class="bi bi-check-circle text-success me-1"></i>Contas zeradas.';
     }
@@ -3763,10 +3837,9 @@ function validarKmGlobal() {
         linhasAtivasFormulario(".linha-trecho").forEach(tr => {
           atualizarEstadoKmMultiCliente(tr);
           const km = normalizarNumero(tr.querySelector(".campo-km")?.value);
-          const vkm = normalizarNumero(tr.querySelector(".campo-vkm")?.value);
           const cel = tr.querySelector(".total-trecho");
-          if (cel && km && vkm) {
-            cel.textContent = "R$ " + (km * vkm).toFixed(2).replace(".", ",");
+          if (cel && km) {
+            cel.textContent = formatarCentavos(calcularCobrancaTrechoCentavos(tr));
           }
         });
       },

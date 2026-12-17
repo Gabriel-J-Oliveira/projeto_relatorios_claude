@@ -2790,17 +2790,13 @@ def _duplicar_relatorio(original, usuario=None):
             fonte_calculo_rota=trecho.fonte_calculo_rota,
             calculado_em=trecho.calculado_em,
             rota_geojson=trecho.rota_geojson or {},
-            valor_km=valor_km_control_sul(),
+            valor_km=Decimal("0.00"),
             valor_km_aprovado=None,
             comprovante=None,
             observacao=trecho.observacao,
         )
         for trecho in trechos_originais
     ]
-    for trecho in trechos:
-        trecho.valor_calculado = (trecho.km * trecho.valor_km).quantize(
-            Decimal("0.01")
-        )
     if trechos:
         trechos_criados = TrechoKm.objects.bulk_create(trechos)
         for trecho_original, trecho_novo in zip(trechos_originais, trechos_criados):
@@ -2809,6 +2805,20 @@ def _duplicar_relatorio(original, usuario=None):
                 trecho_novo.clientes_vinculados.create(cliente=original.cliente)
             for vinculo in vinculos_item:
                 trecho_novo.clientes_vinculados.create(cliente=vinculo.cliente)
+            clientes_do_novo_trecho = list(
+                trecho_novo.clientes_vinculados.select_related("cliente").values_list(
+                    "cliente_id", flat=True
+                )
+            )
+            if len(clientes_do_novo_trecho) == 1:
+                cliente_novo = Cliente.objects.filter(
+                    pk=clientes_do_novo_trecho[0]
+                ).first()
+                trecho_novo.valor_km = valor_km_cliente_contratual(cliente_novo) or Decimal("0.00")
+                trecho_novo.save(update_fields=["valor_km"])
+            from .services.trecho_km_calculo_service import sincronizar_calculo_trecho
+
+            sincronizar_calculo_trecho(trecho_novo)
 
     return novo
 
@@ -4718,10 +4728,18 @@ def relatorio_detail_view(request, pk):
         request.user, relatorio
     )
     if not motor_central_ativo_para(request.user) or pode_alterar_rateios:
-        try:
-            garantir_rateios_relatorio(relatorio)
-        except RateioError as exc:
-            inconsistencias_rateio = [str(exc)]
+        from .services.trecho_km_calculo_service import analisar_rateio_trecho
+
+        for trecho in relatorio.trechos.all():
+            auditoria = analisar_rateio_trecho(trecho)
+            if auditoria["estado"] == "revisao_financeira":
+                inconsistencias_rateio.append(
+                    f"Trecho KM {trecho.pk}: rateio manual/aprovado divergente; revisão financeira necessária."
+                )
+            elif auditoria["estado"] == "desatualizado":
+                inconsistencias_rateio.append(
+                    f"Trecho KM {trecho.pk}: rateio automático pendente de atualização explícita."
+                )
     relatorio = (
         RelatorioTecnico.objects.select_related(
             "cliente", "tecnico_responsavel", "aprovado_por", "criado_por", "snapshot_financeiro"

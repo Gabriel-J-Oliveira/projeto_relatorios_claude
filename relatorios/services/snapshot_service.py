@@ -12,7 +12,11 @@ from relatorios.models import (
     StatusFinanceiroItem,
     StatusRelatorio,
 )
-from relatorios.services.km_financeiro_service import valor_km_cliente_contratual
+from relatorios.services.km_financeiro_service import (
+    clientes_do_trecho,
+    ratear_km_trecho,
+    valor_km_cliente_contratual,
+)
 from relatorios.services.resumo_cliente_service import resumo_financeiro_por_cliente
 
 
@@ -180,6 +184,42 @@ def _rateio_km_payload(rateio):
     }
 
 
+def _rateio_km_automatico_payload(trecho, parcela):
+    valor_final = (
+        Decimal("0.00")
+        if _status_rejeitado(trecho)
+        else parcela["valor_calculado"]
+    )
+    diferenca = valor_final - parcela["valor_reembolso_tecnico"]
+    return {
+        "id": None,
+        "cliente_id": parcela["cliente_id"],
+        "cliente_nome": parcela["cliente"].nome,
+        "km_original": _decimal(parcela["km_cliente"]),
+        "km_final": _decimal(parcela["km_cliente"]),
+        "km_cliente": _decimal(parcela["km_cliente"]),
+        "valor_km": _decimal(parcela["valor_km"]),
+        "valor_km_cliente_contratual": _decimal(parcela["valor_km"]),
+        "valor_km_control_sul": _decimal(trecho.valor_km_control_sul),
+        "valor_km_reembolso_tecnico": _decimal(trecho.valor_km_control_sul),
+        "valor_reembolso_tecnico": _decimal(parcela["valor_reembolso_tecnico"]),
+        "excesso_reducao": _decimal(diferenca),
+        "diferenca": _decimal(diferenca),
+        "tipo_diferenca": _tipo_diferenca(diferenca),
+        "valor_calculado": _decimal(parcela["valor_calculado"]),
+        "valor_cobranca_calculado": _decimal(parcela["valor_calculado"]),
+        "valor_rateado": _decimal(valor_final),
+        "valor_final": _decimal(valor_final),
+        "valor_cobranca_cliente": _decimal(valor_final),
+        "status": "auto",
+        "status_label": "Automático",
+        "motivo_ajuste": "",
+        "alterado_por": None,
+        "created_at": None,
+        "updated_at": None,
+    }
+
+
 def _despesa_payload(despesa):
     valor_politica = despesa.valor_politica
     return {
@@ -234,6 +274,17 @@ def _despesa_payload(despesa):
 
 def _trecho_payload(trecho):
     diferenca = trecho.excesso_reducao_km
+    rateios = list(trecho.rateios.all())
+    rateios_payload = (
+        [_rateio_km_payload(rateio) for rateio in rateios]
+        if rateios
+        else [
+            _rateio_km_automatico_payload(trecho, parcela)
+            for parcela in ratear_km_trecho(
+                trecho.km, clientes_do_trecho(trecho)
+            )
+        ]
+    )
     return {
         "id": trecho.pk,
         "ordem": trecho.ordem,
@@ -280,7 +331,7 @@ def _trecho_payload(trecho):
             _cliente_payload(vinculo.cliente)
             for vinculo in trecho.clientes_vinculados.all()
         ],
-        "rateios": [_rateio_km_payload(rateio) for rateio in trecho.rateios.all()],
+        "rateios": rateios_payload,
     }
 
 

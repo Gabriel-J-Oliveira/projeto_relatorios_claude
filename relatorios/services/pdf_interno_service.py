@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from relatorios.models import StatusFinanceiroItem, StatusRelatorio, TipoEventoHistorico
 from relatorios.services.pdf_interno_layout import logo_controlsul_uri, montar_tabelas_pdf_interno
+from relatorios.services.km_financeiro_service import rateios_efetivos_trecho
 from relatorios.services.resumo_cliente_service import resumo_financeiro_por_cliente
 from relatorios.services.snapshot_service import SnapshotError, validar_snapshot_payload
 
@@ -638,7 +639,7 @@ def _trechos_vivos(relatorio):
     for trecho in relatorio.trechos.all():
         rejeitado = _item_rejeitado(trecho)
         motivo = trecho.motivo_rejeicao or trecho.motivo_recusa or "-"
-        rateios = list(trecho.rateios.all())
+        rateios = rateios_efetivos_trecho(trecho)
         solicitado = _money(trecho.valor_calculado_clientes)
         aprovado = Decimal("0.00") if rejeitado else _money(trecho.valor_final_clientes)
         status, badge = _item_status(rejeitado, solicitado, aprovado)
@@ -661,15 +662,15 @@ def _trechos_vivos(relatorio):
                 motivo=motivo,
                 rateios=[
                     _ns(
-                        cliente=rateio.cliente.nome,
-                        km=_money(rateio.km_cliente),
-                        valor_km=rateio.valor_km,
-                        valor_km_control_sul=rateio.valor_km_control_sul,
-                        valor_reembolso_tecnico=_money(rateio.valor_reembolso_tecnico),
-                        valor_original=_money(rateio.valor_calculado),
-                        valor_final=_money(rateio.valor_final),
-                        status=rateio.get_status_display(),
-                        motivo=rateio.motivo_ajuste or "",
+                        cliente=rateio["cliente"].nome,
+                        km=_money(rateio["km_cliente"]),
+                        valor_km=rateio["valor_km"],
+                        valor_km_control_sul=trecho.valor_km_control_sul,
+                        valor_reembolso_tecnico=_money(rateio["valor_reembolso_tecnico"]),
+                        valor_original=_money(rateio["valor_calculado"]),
+                        valor_final=_money(rateio["valor_final"]),
+                        status=rateio["status"],
+                        motivo=rateio["motivo_ajuste"] or "",
                     )
                     for rateio in rateios
                 ],

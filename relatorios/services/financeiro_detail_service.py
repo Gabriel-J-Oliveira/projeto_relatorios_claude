@@ -9,6 +9,7 @@ from relatorios.models import (
     TrechoKm,
 )
 from relatorios.services.financeiro_validator import validar_integridade_financeira_relatorio
+from relatorios.services.km_financeiro_service import rateios_efetivos_trecho
 from relatorios.services.resumo_cliente_service import resumo_financeiro_por_cliente
 
 
@@ -101,6 +102,26 @@ def _serializar_despesa(despesa):
 def _serializar_trecho(trecho):
     valor_reembolso_tecnico = trecho.valor_reembolso_tecnico
     valor_cobranca_cliente = trecho.valor_final_clientes
+    rateios_serializados = []
+    for parcela in rateios_efetivos_trecho(trecho):
+        rateio = parcela["rateio"]
+        rateios_serializados.append(
+            {
+                "cliente_id": parcela["cliente_id"],
+                "cliente": parcela["cliente"].nome,
+                "km_cliente": str(parcela["km_cliente"]),
+                "valor_km": str(parcela["valor_km"]),
+                "valor_calculado": _str_money(parcela["valor_calculado"]),
+                "valor_final": _str_money(parcela["valor_final"]),
+                "valor_km_control_sul": str(trecho.valor_km_control_sul),
+                "valor_reembolso_tecnico": _str_money(parcela["valor_reembolso_tecnico"]),
+                "excesso_reducao": _str_money(
+                    parcela["valor_final"] - parcela["valor_reembolso_tecnico"]
+                ),
+                "status": parcela["status"],
+                "status_label": rateio.get_status_display() if rateio else "Automático",
+            }
+        )
     return {
         "tipo": "trecho",
         "id": trecho.pk,
@@ -110,22 +131,7 @@ def _serializar_trecho(trecho):
         "valor_final": _str_money(valor_cobranca_cliente),
         "valor_reembolso_tecnico": _str_money(valor_reembolso_tecnico),
         "valor_cobranca_cliente": _str_money(valor_cobranca_cliente),
-        "rateios": [
-            {
-                "cliente_id": rateio.cliente_id,
-                "cliente": rateio.cliente.nome,
-                "km_cliente": str(rateio.km_cliente),
-                "valor_km": str(rateio.valor_km),
-                "valor_calculado": _str_money(rateio.valor_calculado),
-                "valor_final": _str_money(rateio.valor_final),
-                "valor_km_control_sul": str(rateio.valor_km_control_sul),
-                "valor_reembolso_tecnico": _str_money(rateio.valor_reembolso_tecnico),
-                "excesso_reducao": _str_money(rateio.excesso_reducao),
-                "status": rateio.status,
-                "status_label": rateio.get_status_display(),
-            }
-            for rateio in trecho.rateios.all()
-        ],
+        "rateios": rateios_serializados,
     }
 
 
