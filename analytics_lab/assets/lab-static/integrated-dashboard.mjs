@@ -22,10 +22,10 @@ export function createIntegratedDashboard({root, api, userName, onTabChange}) {
     root.innerHTML = '<section class="live-dashboard" aria-labelledby="live-title">' +
       '<header class="live-heading"><div><p class="eyebrow">CONTROLSUL · DADOS DO ERP</p><h1 id="live-title">Inteligência operacional</h1><p>Visões calculadas pelos serviços autorizados da aplicação.</p></div><span class="live-source">Sessão: '+esc(userName)+'</span></header>'+
       '<div class="live-filters" aria-label="Filtros do dashboard">'+
-        '<label>Início<input id="live-start" type="date"></label><label>Fim<input id="live-end" type="date"></label>'+ 
-        '<label>Cliente<select id="live-client"><option value="">Todos os clientes visíveis</option></select></label>'+ 
-        '<label id="live-tech-wrap">Técnico<select id="live-tech"><option value="">Todos os técnicos</option></select></label>'+ 
-        '<label>Status<select id="live-status"><option value="">Todos os status</option></select></label>'+ 
+        '<label>Início<input id="live-start" type="date"></label><label>Fim<input id="live-end" type="date"></label>'+
+        '<label>Cliente<select id="live-client"><option value="">Todos os clientes visíveis</option></select></label>'+
+        '<label id="live-tech-wrap">Técnico<select id="live-tech"><option value="">Todos os técnicos</option></select></label>'+
+        '<label>Status<select id="live-status"><option value="">Todos os status</option></select></label>'+
         '<button type="button" class="button live-apply" data-live="apply">Aplicar</button></div>'+
       '<nav class="live-tabs" role="tablist" aria-label="Visões analíticas">'+Object.entries(labels).map(([key,title],index)=>'<button type="button" role="tab" id="live-tab-'+key+'" aria-controls="live-panel" aria-selected="'+(index===0)+'" tabindex="'+(index===0?'0':'-1')+'" data-live-tab="'+key+'">'+title+'</button>').join('')+'</nav>'+
       '<div id="live-message" class="live-message" role="status" aria-live="polite" hidden></div><section id="live-panel" role="tabpanel" aria-labelledby="live-tab-overview"></section>'+
