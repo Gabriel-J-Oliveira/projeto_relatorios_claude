@@ -1,12 +1,15 @@
 """Isolated PostgreSQL settings for CI migration and contract tests."""
 
 import os
+from pathlib import Path
 
 from .base import *  # noqa: F403
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "di03-ci-only-not-for-deployment")
 DEBUG = True
 ALLOWED_HOSTS = ["testserver", "localhost", "127.0.0.1"]
+ANEXOS_ROOT = Path(os.environ.get("ANEXOS_ROOT", "/tmp/controlsul-di03-anexos"))
+ANEXOS_ROOT.mkdir(parents=True, exist_ok=True)
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",

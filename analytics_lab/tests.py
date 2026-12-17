@@ -46,7 +46,8 @@ class IntegratedLabSessionTests(TestCase):
             username="lab.integrated.tester", first_name="Lab", last_name="Tester",
             email="lab.integrated.tester@example.invalid",
         )
-        user.groups.add(Group.objects.create(name="Financeiro"))
+        finance_group, _ = Group.objects.get_or_create(name="Financeiro")
+        user.groups.add(finance_group)
         PerfilUsuario.objects.create(usuario=user, cadastro_confirmado_em=timezone.now())
         self.client.force_login(user)
         response = self.client.get("/analytics-lab/")
