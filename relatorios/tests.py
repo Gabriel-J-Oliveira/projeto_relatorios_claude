@@ -6695,7 +6695,7 @@ class RelatorioTecnicoFlowTests(TestCase):
         self.assertContains(response, 'value="50.00"')
         self.assertContains(response, 'name="trechos-0-data"')
         self.assertContains(response, 'value="Curitiba"')
-        self.assertContains(response, 'value="100.0"')
+        self.assertContains(response, 'value="100.00"')
 
     def test_formset_com_indice_fantasma_salva_linha_valida(self):
         dados = self.dados_relatorio(numero="RT-2026-009", acao="rascunho")
@@ -7601,7 +7601,8 @@ class RelatorioTecnicoFlowTests(TestCase):
         self.assertEqual(relatorio.total_aprovado_km, Decimal("140.40"))
         self.assertEqual(relatorio.total_aprovado, Decimal("801.05"))
         self.assertEqual(relatorio.valor_removido_reembolso, Decimal("0.00"))
-        self.assertEqual(relatorio.total_a_reembolsar, Decimal("801.05"))
+        self.assertEqual(relatorio.valor_adiantamento, Decimal("100.00"))
+        self.assertEqual(relatorio.total_a_reembolsar, Decimal("701.05"))
         self.assertEqual(relatorio.total_km_excesso_reducao_clientes, Decimal("52.00"))
         resumo_clientes = resumo_financeiro_por_cliente(relatorio)
         self.assertEqual(resumo_clientes["erros"], [])
@@ -7609,6 +7610,328 @@ class RelatorioTecnicoFlowTests(TestCase):
         self.assertEqual(resumo_clientes["clientes"][0].valor_km_reembolso_tecnico, Decimal("140.40"))
         self.assertEqual(resumo_clientes["clientes"][0].total_solicitado, Decimal("801.05"))
         self.assertEqual(resumo_clientes["clientes"][0].total_aprovado, Decimal("801.05"))
+
+    def _criar_trecho_compartilhado(self, km, clientes):
+        from relatorios.services.trecho_km_calculo_service import sincronizar_calculo_trecho
+
+        relatorio = self.criar_relatorio(f"RT-KM-SHARED-{TrechoKm.objects.count()}")
+        for indice, cliente in enumerate(clientes):
+            RelatorioCliente.objects.get_or_create(
+                relatorio=relatorio,
+                cliente=cliente,
+                defaults={"ordem": indice},
+            )
+        trecho = TrechoKm.objects.create(
+            relatorio=relatorio,
+            ordem=0,
+            data=date(2026, 5, 2),
+            origem="Curitiba",
+            destino="Ponta Grossa",
+            km=Decimal(km),
+            valor_km=Decimal("0.00") if len(clientes) > 1 else clientes[0].valor_km,
+        )
+        for cliente in clientes:
+            TrechoKMCliente.objects.create(trecho=trecho, cliente=cliente)
+        sincronizar_calculo_trecho(trecho)
+        return relatorio, trecho
+
+    def test_rateio_km_compartilhado_usa_apenas_clientes_do_trecho(self):
+        cliente_extra = Cliente.objects.create(nome="Outro cliente", valor_km=Decimal("1.85"))
+        relatorio, trecho = self._criar_trecho_compartilhado("100.00", [self.cliente])
+        RelatorioCliente.objects.create(
+            relatorio=relatorio, cliente=cliente_extra, ordem=1
+        )
+
+        rateio = trecho.rateios.get()
+        self.assertEqual(rateio.km_cliente, Decimal("100.00"))
+        self.assertEqual(rateio.valor_calculado, Decimal("250.00"))
+        self.assertEqual(trecho.valor_reembolso_tecnico_solicitado, Decimal("135.00"))
+
+    def test_rateio_km_tarifas_diferentes_fecha_km_e_centavos(self):
+        from relatorios.services.km_financeiro_service import ratear_km_trecho
+
+        self.cliente.valor_km = Decimal("1.85")
+        self.cliente.save(update_fields=["valor_km"])
+        cliente_b = Cliente.objects.create(nome="Cliente B", valor_km=Decimal("2.35"))
+        _relatorio, trecho = self._criar_trecho_compartilhado(
+            "100.01", [self.cliente, cliente_b]
+        )
+        parcelas = ratear_km_trecho(trecho.km, [self.cliente, cliente_b])
+
+        self.assertEqual(sum((p["km_cliente"] for p in parcelas), Decimal("0.00")), Decimal("100.01"))
+        self.assertEqual(sum((p["valor_calculado"] for p in parcelas), Decimal("0.00")), Decimal("210.02"))
+        self.assertEqual(
+            sum((p["valor_reembolso_tecnico"] for p in parcelas), Decimal("0.00")),
+            trecho.valor_reembolso_tecnico_solicitado,
+        )
+
+    def test_rateio_km_tres_clientes_tarifas_iguais_e_sobra_deterministica(self):
+        from relatorios.services.km_financeiro_service import ratear_km_trecho
+
+        clientes = [self.cliente] + [
+            Cliente.objects.create(nome=f"Cliente {indice}", valor_km=Decimal("2.50"))
+            for indice in (2, 3)
+        ]
+        parcelas = ratear_km_trecho(Decimal("10.01"), clientes)
+
+        self.assertEqual([p["km_cliente"] for p in parcelas], [Decimal("3.34"), Decimal("3.34"), Decimal("3.33")])
+        self.assertEqual(sum((p["km_cliente"] for p in parcelas), Decimal("0.00")), Decimal("10.01"))
+        self.assertEqual(sum((p["valor_calculado"] for p in parcelas), Decimal("0.00")), Decimal("25.03"))
+
+    def test_sincronizacao_idempotente_preserva_valor_final_manual_compativel(self):
+        from relatorios.models import StatusRateio
+        from relatorios.services.trecho_km_calculo_service import sincronizar_calculo_trecho
+
+        cliente_b = Cliente.objects.create(nome="Cliente B", valor_km=Decimal("2.50"))
+        _relatorio, trecho = self._criar_trecho_compartilhado("10.00", [self.cliente, cliente_b])
+        rateio = trecho.rateios.order_by("cliente_id").first()
+        rateio.valor_final = Decimal("11.00")
+        rateio.valor_rateado = Decimal("11.00")
+        rateio.status = StatusRateio.ADJUSTED
+        rateio.motivo_ajuste = "Ajuste aprovado em teste"
+        rateio.save()
+
+        before = list(trecho.rateios.order_by("cliente_id").values_list("km_cliente", "valor_calculado", "valor_final", "status"))
+        sincronizar_calculo_trecho(trecho)
+        sincronizar_calculo_trecho(trecho)
+        after = list(trecho.rateios.order_by("cliente_id").values_list("km_cliente", "valor_calculado", "valor_final", "status"))
+        self.assertEqual(before, after)
+
+    def test_sincronizacao_nao_sobrescreve_rateio_manual_incompativel(self):
+        from relatorios.models import StatusRateio
+        from relatorios.services.rateio_exceptions import RateioError
+        from relatorios.services.trecho_km_calculo_service import sincronizar_calculo_trecho
+
+        cliente_b = Cliente.objects.create(nome="Cliente B", valor_km=Decimal("2.50"))
+        _relatorio, trecho = self._criar_trecho_compartilhado("10.00", [self.cliente, cliente_b])
+        rateio = trecho.rateios.order_by("cliente_id").first()
+        rateio.km_cliente = Decimal("6.00")
+        rateio.km_final = Decimal("6.00")
+        rateio.status = StatusRateio.APPROVED
+        rateio.save(update_fields=["km_cliente", "km_final", "status", "updated_at"])
+
+        with self.assertRaisesRegex(RateioError, "revisão financeira"):
+            sincronizar_calculo_trecho(trecho)
+        rateio.refresh_from_db()
+        self.assertEqual(rateio.km_cliente, Decimal("6.00"))
+
+    def test_comando_audita_sem_escrever_e_aplica_idempotente_com_historico(self):
+        from io import StringIO
+        from relatorios.models import TipoEventoHistorico
+
+        cliente_b = Cliente.objects.create(nome="Cliente B", valor_km=Decimal("2.50"))
+        relatorio, trecho = self._criar_trecho_compartilhado("100.00", [self.cliente, cliente_b])
+        for rateio in trecho.rateios.all():
+            rateio.km_cliente = Decimal("100.00")
+            rateio.km_original = Decimal("100.00")
+            rateio.km_final = Decimal("100.00")
+            rateio.valor_calculado = Decimal("250.00")
+            rateio.valor_final = Decimal("250.00")
+            rateio.valor_rateado = Decimal("250.00")
+            rateio.save()
+        before = list(trecho.rateios.order_by("cliente_id").values_list("km_cliente", "valor_final"))
+
+        saida = StringIO()
+        call_command("auditar_rateios_km_compartilhados", "--relatorio-id", relatorio.pk, stdout=saida)
+        self.assertIn("SIMULAÇÃO SOMENTE LEITURA", saida.getvalue())
+        self.assertEqual(
+            before,
+            list(trecho.rateios.order_by("cliente_id").values_list("km_cliente", "valor_final")),
+        )
+
+        usuario_staff = get_user_model().objects.create_user(
+            username="auditor-km", password="senha", is_staff=True
+        )
+        call_command(
+            "auditar_rateios_km_compartilhados",
+            "--relatorio-id",
+            relatorio.pk,
+            "--apply",
+            "--usuario-id",
+            usuario_staff.pk,
+            stdout=StringIO(),
+        )
+        self.assertEqual(
+            sum(trecho.rateios.values_list("km_cliente", flat=True), Decimal("0.00")),
+            Decimal("100.00"),
+        )
+        self.assertEqual(
+            sum(trecho.rateios.values_list("valor_final", flat=True), Decimal("0.00")),
+            Decimal("250.00"),
+        )
+        historicos = HistoricoRelatorio.objects.filter(
+            relatorio=relatorio,
+            tipo_evento=TipoEventoHistorico.VALOR_ALTERADO,
+            dados_json__operacao="hotfix_rateio_km_compartilhado",
+        )
+        self.assertEqual(historicos.count(), 1)
+        call_command(
+            "auditar_rateios_km_compartilhados",
+            "--relatorio-id",
+            relatorio.pk,
+            "--apply",
+            "--usuario-id",
+            usuario_staff.pk,
+            stdout=StringIO(),
+        )
+        self.assertEqual(historicos.count(), 1)
+
+    def test_resumo_km_sem_rateios_persistidos_usa_regra_canonica_sem_gravar(self):
+        cliente_b = Cliente.objects.create(nome="Cliente B", valor_km=Decimal("1.75"))
+        _relatorio, trecho = self._criar_trecho_compartilhado("10.00", [self.cliente, cliente_b])
+        trecho.rateios.all().delete()
+
+        self.assertEqual(trecho.rateios.count(), 0)
+        self.assertEqual(trecho.valor_calculado_clientes, Decimal("21.25"))
+        self.assertEqual(trecho.rateios.count(), 0)
+
+    def test_rateio_legado_sem_vinculos_explicitos_no_trecho_exige_revisao(self):
+        from relatorios.services.trecho_km_calculo_service import analisar_rateio_trecho
+        from relatorios.models import RelatorioCliente
+
+        cliente_b = Cliente.objects.create(nome="Cliente B", valor_km=Decimal("2.50"))
+        relatorio = self.criar_relatorio("RT-KM-SEM-VINCULO")
+        RelatorioCliente.objects.create(relatorio=relatorio, cliente=self.cliente, ordem=0)
+        RelatorioCliente.objects.create(relatorio=relatorio, cliente=cliente_b, ordem=1)
+        trecho = TrechoKm.objects.create(
+            relatorio=relatorio,
+            ordem=1,
+            data=date(2026, 5, 2),
+            origem="A",
+            destino="B",
+            km=Decimal("100.00"),
+            valor_km=Decimal("0.00"),
+        )
+        TrechoRateioKM.objects.create(
+            trecho=trecho,
+            cliente=self.cliente,
+            km_original=Decimal("100.00"),
+            km_final=Decimal("100.00"),
+            km_cliente=Decimal("100.00"),
+            valor_km=Decimal("2.5000"),
+            valor_calculado=Decimal("250.00"),
+            valor_rateado=Decimal("250.00"),
+            valor_final=Decimal("250.00"),
+        )
+
+        auditoria = analisar_rateio_trecho(trecho)
+
+        self.assertEqual(auditoria["estado"], "revisao_financeira")
+        self.assertEqual(auditoria["esperado"], {})
+
+    def test_get_conferencia_sinaliza_rateio_antigo_sem_sincronizar_dados(self):
+        cliente_b = Cliente.objects.create(nome="Cliente B", valor_km=Decimal("2.50"))
+        relatorio, trecho = self._criar_trecho_compartilhado("100.00", [self.cliente, cliente_b])
+        for rateio in trecho.rateios.all():
+            rateio.km_cliente = Decimal("100.00")
+            rateio.km_original = Decimal("100.00")
+            rateio.km_final = Decimal("100.00")
+            rateio.valor_calculado = Decimal("250.00")
+            rateio.valor_final = Decimal("250.00")
+            rateio.valor_rateado = Decimal("250.00")
+            rateio.save()
+        before = list(
+            trecho.rateios.order_by("cliente_id").values_list(
+                "km_cliente", "valor_calculado", "valor_final", "updated_at"
+            )
+        )
+
+        response = self.client.get(
+            reverse("relatorios:relatorio_detail", kwargs={"pk": relatorio.pk})
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "rateio automático pendente de atualização explícita")
+        self.assertEqual(
+            before,
+            list(
+                trecho.rateios.order_by("cliente_id").values_list(
+                    "km_cliente", "valor_calculado", "valor_final", "updated_at"
+                )
+            ),
+        )
+
+    def test_trecho_rejeitado_mantem_parcelas_referenciais_e_aprovado_zerado(self):
+        cliente_b = Cliente.objects.create(nome="Cliente B", valor_km=Decimal("2.50"))
+        _relatorio, trecho = self._criar_trecho_compartilhado("10.00", [self.cliente, cliente_b])
+        trecho.rejeitado = True
+        trecho.save(update_fields=["rejeitado"])
+
+        from relatorios.services.trecho_km_calculo_service import (
+            sincronizar_calculo_trecho,
+            validar_calculos_trecho,
+        )
+        sincronizar_calculo_trecho(trecho)
+        self.assertEqual(sum(trecho.rateios.values_list("km_cliente", flat=True), Decimal("0.00")), Decimal("10.00"))
+        self.assertEqual(sum(trecho.rateios.values_list("valor_calculado", flat=True), Decimal("0.00")), Decimal("25.00"))
+        self.assertEqual(sum(trecho.rateios.values_list("valor_final", flat=True), Decimal("0.00")), Decimal("0.00"))
+        self.assertEqual(validar_calculos_trecho(trecho), [])
+
+    def test_caso_referencia_relatorio_244_fecha_km_cobranca_e_reembolso(self):
+        self.cliente.valor_km = Decimal("1.85")
+        self.cliente.save(update_fields=["valor_km"])
+        cliente_b = Cliente.objects.create(nome="Cliente B", valor_km=Decimal("1.85"))
+        relatorio = self.criar_relatorio("RT-CASO-244")
+        trechos = []
+        for ordem in range(2):
+            trecho = TrechoKm.objects.create(
+                relatorio=relatorio,
+                ordem=ordem,
+                data=date(2026, 5, 2),
+                origem="A" if ordem == 0 else "B",
+                destino="B" if ordem == 0 else "A",
+                km=Decimal("905.00"),
+                valor_km=Decimal("0.00"),
+            )
+            for cliente in (self.cliente, cliente_b):
+                TrechoKMCliente.objects.create(trecho=trecho, cliente=cliente)
+            from relatorios.services.trecho_km_calculo_service import sincronizar_calculo_trecho
+            sincronizar_calculo_trecho(trecho)
+            trechos.append(trecho)
+
+        self.assertEqual(
+            sum(
+                (row.km_cliente for trecho in trechos for row in trecho.rateios.all()),
+                Decimal("0.00"),
+            ),
+            Decimal("1810.00"),
+        )
+        self.assertEqual(
+            sum((trecho.valor_calculado_clientes for trecho in trechos), Decimal("0.00")),
+            Decimal("3348.50"),
+        )
+        self.assertEqual(
+            sum((trecho.valor_reembolso_tecnico_solicitado for trecho in trechos), Decimal("0.00")),
+            Decimal("2443.50"),
+        )
+        parcelas_por_trecho = [
+            sorted(
+                trecho.rateios.values_list("valor_calculado", flat=True),
+                reverse=True,
+            )
+            for trecho in trechos
+        ]
+        self.assertEqual(
+            parcelas_por_trecho,
+            [[Decimal("837.13"), Decimal("837.12")]] * 2,
+        )
+
+    def test_save_de_trecho_finalizado_preserva_valor_historico_persistido(self):
+        _relatorio, trecho = self._criar_trecho_compartilhado(
+            "100.00", [self.cliente]
+        )
+        trecho.valor_calculado = Decimal("777.77")
+        TrechoKm.objects.filter(pk=trecho.pk).update(valor_calculado=Decimal("777.77"))
+        trecho.relatorio.status = StatusRelatorio.APROVADO
+        trecho.relatorio.save(update_fields=["status"])
+        self.cliente.valor_km = Decimal("9.99")
+        self.cliente.save(update_fields=["valor_km"])
+
+        trecho.origem = "Origem histórica preservada"
+        trecho.save(update_fields=["origem"])
+
+        trecho.refresh_from_db()
+        self.assertEqual(trecho.valor_calculado, Decimal("777.77"))
 
     def test_politica_automatica_reflete_reducao_no_resumo_financeiro(self):
         PoliticaValor.objects.create(

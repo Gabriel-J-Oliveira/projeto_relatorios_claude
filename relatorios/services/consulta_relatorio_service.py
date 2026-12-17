@@ -8,7 +8,11 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
 
 from relatorios.models import StatusFinanceiroItem, StatusRelatorio, TipoEventoHistorico
-from relatorios.services.km_financeiro_service import valor_km_cliente_contratual
+from relatorios.services.km_financeiro_service import (
+    clientes_do_trecho,
+    ratear_km_trecho,
+    rateios_efetivos_trecho,
+)
 from relatorios.services.resumo_cliente_service import resumo_financeiro_por_cliente
 from relatorios.services.snapshot_service import SnapshotError, validar_snapshot_payload
 
@@ -700,25 +704,19 @@ def _trechos_internos_vivos(relatorio):
         status, badge = _badge_item(trecho, solicitado, aprovado)
         rateios = [
             _ns(
-                cliente=rateio.cliente.nome,
-                km=_money(rateio.km_cliente),
-                valor_km=rateio.valor_km,
-                valor_km_control_sul=rateio.valor_km_control_sul,
-                valor_reembolso_tecnico=_money(rateio.valor_reembolso_tecnico),
-                excesso_reducao=_money(rateio.excesso_reducao),
-                valor_original=_money(rateio.valor_calculado),
-                valor_final=_money(rateio.valor_final),
-                status=rateio.get_status_display(),
-                motivo=rateio.motivo_ajuste or "",
+                cliente=rateio["cliente"].nome,
+                km=_money(rateio["km_cliente"]),
+                valor_km=rateio["valor_km"],
+                valor_km_control_sul=trecho.valor_km_control_sul,
+                valor_reembolso_tecnico=_money(rateio["valor_reembolso_tecnico"]),
+                excesso_reducao=_money(rateio["valor_final"] - rateio["valor_reembolso_tecnico"]),
+                valor_original=_money(rateio["valor_calculado"]),
+                valor_final=_money(rateio["valor_final"]),
+                status=rateio["status"],
+                motivo=rateio["motivo_ajuste"] or "",
             )
-            for rateio in trecho.rateios.all()
+            for rateio in rateios_efetivos_trecho(trecho)
         ]
-        if not rateios:
-            vinculos = list(trecho.clientes_vinculados.select_related("cliente").all())
-            rateios = [
-                _ns(cliente=vinculo.cliente.nome, km=_money(trecho.km), valor_km=valor_km_cliente_contratual(vinculo.cliente) or Decimal("0.00"), valor_km_control_sul=trecho.valor_km_control_sul, valor_reembolso_tecnico=_money(trecho.valor_reembolso_tecnico), excesso_reducao=_money(trecho.excesso_reducao_km), valor_original=solicitado, valor_final=aprovado, status="-", motivo="")
-                for vinculo in vinculos[:1]
-            ] or [_ns(cliente=_cliente_nome(relatorio.cliente), km=_money(trecho.km), valor_km=valor_km_cliente_contratual(relatorio.cliente) or Decimal("0.00"), valor_km_control_sul=trecho.valor_km_control_sul, valor_reembolso_tecnico=_money(trecho.valor_reembolso_tecnico), excesso_reducao=_money(trecho.excesso_reducao_km), valor_original=solicitado, valor_final=aprovado, status="-", motivo="")]
         linhas.append(
             _ns(
                 id=trecho.pk,
@@ -789,45 +787,47 @@ def _montar_consulta_viva(relatorio):
             )
 
     for trecho in relatorio.trechos.all():
-        rateios = list(trecho.rateios.all())
+        rateios = rateios_efetivos_trecho(trecho)
         descricao = f"{trecho.origem} -> {trecho.destino}"
         if rateios:
             for calculo in rateios:
                 status, badge = _badge_item(
                     trecho,
-                    calculo.valor_calculado,
-                    calculo.valor_final,
+                    calculo["valor_calculado"],
+                    calculo["valor_final"],
                 )
                 itens.append(
                     ItemConsultaRelatorioDTO(
                         tipo="KM",
-                        cliente=_cliente_nome(calculo.cliente),
+                        cliente=calculo["cliente"].nome,
                         descricao=descricao,
-                        valor_solicitado=_money(calculo.valor_calculado),
-                        valor_aprovado=_money(calculo.valor_final),
+                        valor_solicitado=_money(calculo["valor_calculado"]),
+                        valor_aprovado=_money(calculo["valor_final"]),
                         status=status,
                         badge=badge,
                         data=trecho.data,
                     )
                 )
         else:
-            status, badge = _badge_item(
-                trecho,
-                trecho.valor_calculado_clientes,
-                trecho.valor_final_clientes,
-            )
-            itens.append(
-                ItemConsultaRelatorioDTO(
-                    tipo="KM",
-                    cliente=_cliente_nome(relatorio.cliente),
-                    descricao=descricao,
-                    valor_solicitado=_money(trecho.valor_calculado_clientes),
-                    valor_aprovado=_money(trecho.valor_final_clientes),
-                    status=status,
-                    badge=badge,
-                    data=trecho.data,
+            for parcela in ratear_km_trecho(trecho.km, clientes_do_trecho(trecho)):
+                aprovado = (
+                    Decimal("0.00")
+                    if _item_rejeitado(trecho)
+                    else parcela["valor_calculado"]
                 )
-            )
+                status, badge = _badge_item(trecho, parcela["valor_calculado"], aprovado)
+                itens.append(
+                    ItemConsultaRelatorioDTO(
+                        tipo="KM",
+                        cliente=parcela["cliente"].nome,
+                        descricao=descricao,
+                        valor_solicitado=parcela["valor_calculado"],
+                        valor_aprovado=aprovado,
+                        status=status,
+                        badge=badge,
+                        data=trecho.data,
+                    )
+                )
 
     for linha in relatorio.rateio_km_excedente_clientes():
         itens.append(

@@ -1,6 +1,12 @@
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 
+from relatorios.services.km_financeiro_service import (
+    clientes_do_trecho,
+    ratear_km_trecho,
+    rateios_efetivos_trecho,
+)
+
 
 CENTAVO = Decimal("0.01")
 
@@ -49,10 +55,8 @@ def _clientes_despesa(despesa, clientes_relatorio_ids):
 
 
 def _clientes_trecho(trecho, clientes_relatorio_ids):
-    ids = list(
-        dict.fromkeys(trecho.clientes_vinculados.values_list("cliente_id", flat=True))
-    )
-    return ids or clientes_relatorio_ids
+    ids = [cliente.pk for cliente in clientes_do_trecho(trecho)]
+    return ids
 
 
 def _marcar_status(resumo):
@@ -133,34 +137,40 @@ def resumo_financeiro_por_cliente(relatorio):
 
     for trecho in relatorio.trechos.all():
         cliente_ids = _clientes_trecho(trecho, clientes_relatorio_ids)
-        calculos = {calculo.cliente_id: calculo for calculo in trecho.rateios.all()}
+        calculos = {
+            linha["cliente_id"]: linha
+            for linha in rateios_efetivos_trecho(trecho)
+        }
+        parcelas = {
+            parcela["cliente_id"]: parcela
+            for parcela in ratear_km_trecho(
+                trecho.km,
+                [resumos[cliente_id].cliente for cliente_id in cliente_ids if cliente_id in resumos],
+            )
+        }
         rejeitado = trecho.rejeitado or trecho.status_financeiro == "rejeitado"
-        reembolso_por_cliente = _dividir_decimal(
-            trecho.valor_reembolso_tecnico_solicitado,
-            cliente_ids,
-        )
-        km_por_cliente = _dividir_decimal(trecho.km, cliente_ids)
         for cliente_id in cliente_ids:
             resumo = resumos.get(cliente_id)
             if not resumo:
                 continue
             calculo = calculos.get(cliente_id)
-            if calculo:
-                resumo.km_total += calculo.km_cliente
-                resumo.valor_km_solicitado += _money(calculo.valor_calculado)
-                resumo.valor_km_reembolso_tecnico += _money(calculo.valor_reembolso_tecnico)
-                if not rejeitado:
-                    resumo.total_aprovado += _money(calculo.valor_reembolso_tecnico)
-            else:
-                valor_km_cliente = getattr(resumo.cliente, "valor_km", None) or Decimal("0.00")
-                km_cliente = km_por_cliente.get(cliente_id, Decimal("0.00"))
-                valor_cobranca_cliente = _money(km_cliente * valor_km_cliente)
-                valor_reembolso_cliente = reembolso_por_cliente.get(cliente_id, Decimal("0.00"))
-                resumo.km_total += km_cliente
-                resumo.valor_km_solicitado += valor_cobranca_cliente
-                resumo.valor_km_reembolso_tecnico += valor_reembolso_cliente
-                if not rejeitado:
-                    resumo.total_aprovado += valor_reembolso_cliente
+            parcela = calculo or parcelas.get(cliente_id, {})
+            km_cliente = parcela.get("km_cliente", Decimal("0.00"))
+            valor_cobranca_cliente = parcela.get("valor_calculado", Decimal("0.00"))
+            valor_reembolso_cliente = parcela.get(
+                "valor_reembolso_tecnico", Decimal("0.00")
+            )
+            resumo.km_total += km_cliente
+            resumo.valor_km_solicitado += valor_cobranca_cliente
+            resumo.valor_km_reembolso_tecnico += valor_reembolso_cliente
+            if calculo and calculo["rateio"] and calculo["status"] != "auto":
+                resumo.tem_divergencia = resumo.tem_divergencia or (
+                    calculo["rateio"].km_cliente != km_cliente
+                    or calculo["rateio"].valor_km != parcela.get("valor_km")
+                    or calculo["rateio"].valor_calculado != valor_cobranca_cliente
+                )
+            if not rejeitado:
+                resumo.total_aprovado += valor_reembolso_cliente
             if rejeitado:
                 resumo.itens_rejeitados += 1
 

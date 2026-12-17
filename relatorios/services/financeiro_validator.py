@@ -3,7 +3,9 @@ import logging
 
 from relatorios.models import Cliente, ItemDespesa, StatusFinanceiroItem, TipoReembolso
 from relatorios.services.km_financeiro_service import (
+    clientes_do_trecho,
     cliente_e_empresa_interna_grupo,
+    ratear_km_trecho,
     valor_km_cliente_contratual,
 )
 
@@ -208,12 +210,9 @@ def validar_integridade_despesa(despesa, clientes_relatorio_ids=None):
 def validar_integridade_trecho(trecho, clientes_relatorio_ids=None):
     erros = []
     clientes_relatorio_ids = clientes_relatorio_ids or _clientes_relatorio_ids(trecho.relatorio)
-    clientes_item_ids = _clientes_item_ids(trecho)
-    if not clientes_item_ids and len(clientes_relatorio_ids) == 1:
-        clientes_item_ids = set(clientes_relatorio_ids)
+    clientes_do_item = clientes_do_trecho(trecho)
+    clientes_item_ids = {cliente.pk for cliente in clientes_do_item}
     calculos = _rateios_por_cliente(trecho)
-    if not clientes_item_ids and calculos:
-        clientes_item_ids = set(calculos)
 
     if not clientes_item_ids:
         erros.append(f"Trecho KM {trecho.pk}: selecione ao menos um cliente.")
@@ -232,14 +231,23 @@ def validar_integridade_trecho(trecho, clientes_relatorio_ids=None):
     if _km(trecho.km) is None or _km(trecho.km) <= 0:
         erros.append(f"Trecho KM {trecho.pk}: quilometragem inválida.")
 
+    parcelas_esperadas = {
+        parcela["cliente_id"]: parcela
+        for parcela in ratear_km_trecho(trecho.km, clientes_do_item)
+    }
+    soma_km_atribuido = Decimal("0.00")
+    soma_reembolso_atribuido = Decimal("0.00")
     for calculo in calculos.values():
         km_cliente = _km(calculo.km_cliente)
         valor_km = _valor_km(calculo.valor_km) or valor_km_cliente_contratual(calculo.cliente)
         valor_calculado = _money(calculo.valor_calculado)
         valor_final = _money(calculo.valor_final)
+        parcela = parcelas_esperadas.get(calculo.cliente_id)
 
         if km_cliente is None or km_cliente <= 0:
             erros.append(f"Trecho KM {trecho.pk}: KM inválido para {calculo.cliente.nome}.")
+        else:
+            soma_km_atribuido += km_cliente
         if valor_km is None or valor_km <= 0:
             erros.append(
                 f"Trecho KM {trecho.pk}: valor/KM inválido para {calculo.cliente.nome}."
@@ -252,12 +260,31 @@ def validar_integridade_trecho(trecho, clientes_relatorio_ids=None):
             erros.append(
                 f"Trecho KM {trecho.pk}: valor final inválido para {calculo.cliente.nome}."
             )
-        if km_cliente is not None and valor_km is not None and valor_calculado is not None:
-            esperado = _money(km_cliente * valor_km)
-            if valor_calculado != esperado:
-                erros.append(
-                    f"Trecho KM {trecho.pk}: cálculo automático inconsistente para {calculo.cliente.nome}."
+        if parcela:
+            soma_reembolso_atribuido += parcela["valor_reembolso_tecnico"]
+            if (
+                km_cliente != parcela["km_cliente"]
+                or valor_km != parcela["valor_km"]
+                or valor_calculado != parcela["valor_calculado"]
+                or (
+                    calculo.status == "auto"
+                    and valor_final
+                    != (
+                        Decimal("0.00")
+                        if not _ativo(trecho)
+                        else parcela["valor_calculado"]
+                    )
                 )
+            ):
+                erros.append(
+                    f"Trecho KM {trecho.pk}: rateio de referência incompatível com a parcela "
+                    f"de KM/tarifa de {calculo.cliente.nome}; revisão financeira necessária."
+                )
+
+    if calculos and soma_km_atribuido != _km(trecho.km):
+        erros.append(f"Trecho KM {trecho.pk}: parcelas de KM não fecham com a distância do trecho.")
+    if calculos and soma_reembolso_atribuido != _money(trecho.valor_reembolso_tecnico_solicitado):
+        erros.append(f"Trecho KM {trecho.pk}: reembolso rateado não fecha com o reembolso integral do trecho.")
 
     valores_finais = [_money(r.valor_final) for r in calculos.values()]
     soma_final = sum(

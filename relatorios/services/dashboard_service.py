@@ -27,6 +27,7 @@ from relatorios.services.autorizacao_service import (
     usuario_pode_ver_dashboard_global,
 )
 from relatorios.services.permissoes_service import motor_central_ativo_para
+from relatorios.services.km_financeiro_service import rateios_efetivos_trecho
 
 logger = logging.getLogger(__name__)
 
@@ -251,8 +252,8 @@ def get_gastos_por_cliente(relatorios):
         for trecho in relatorio.trechos.all():
             if trecho.rejeitado or trecho.status_financeiro == "rejeitado":
                 continue
-            for rateio in trecho.rateios.all():
-                totais[rateio.cliente.nome] += _money(rateio.valor_final)
+            for parcela in rateios_efetivos_trecho(trecho):
+                totais[parcela["cliente"].nome] += _money(parcela["valor_final"])
         for linha in relatorio.rateio_km_excedente_clientes():
             totais[linha["cliente"].nome] += _money(linha["valor_calculado"])
 

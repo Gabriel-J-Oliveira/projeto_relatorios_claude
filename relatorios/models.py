@@ -1400,7 +1400,7 @@ class RelatorioTecnico(models.Model):
         total = Decimal("0.00")
         for trecho in self.trechos.all():
             calculos = list(trecho.rateios.all())
-            if calculos:
+            if calculos and self.status in {StatusRelatorio.APROVADO, StatusRelatorio.REJEITADO}:
                 total += sum(
                     (calculo.valor_calculado for calculo in calculos),
                     Decimal("0.00"),
@@ -1438,22 +1438,16 @@ class RelatorioTecnico(models.Model):
         clientes = list(self.clientes_exibicao())
         if km_total <= 0 or not clientes:
             return []
+        from relatorios.services.km_financeiro_service import ratear_km_trecho
 
-        base = (km_total / Decimal(len(clientes))).quantize(Decimal("0.01"))
         linhas = []
-        acumulado = Decimal("0.00")
-        for idx, cliente in enumerate(clientes):
-            km_cliente = base
-            if idx == len(clientes) - 1:
-                km_cliente = (km_total - acumulado).quantize(Decimal("0.01"))
-            acumulado += km_cliente
-            from relatorios.services.km_financeiro_service import valor_km_cliente_contratual
-
-            valor_km = valor_km_cliente_contratual(cliente) or Decimal("0.00")
-            valor_reembolso = valor_km_control_sul()
-            valor_calculado = _valor_monetario(km_cliente * valor_km)
-            valor_reembolso_tecnico = _valor_monetario(km_cliente * valor_reembolso)
-            excesso_reducao = _valor_monetario(valor_calculado - valor_reembolso_tecnico)
+        valor_reembolso = valor_km_control_sul()
+        for parcela in ratear_km_trecho(km_total, clientes):
+            valor_calculado = parcela["valor_calculado"]
+            valor_reembolso_tecnico = parcela["valor_reembolso_tecnico"]
+            excesso_reducao = _valor_monetario(
+                valor_calculado - valor_reembolso_tecnico
+            )
             tipo_diferenca = "NEUTRO"
             if excesso_reducao > 0:
                 tipo_diferenca = "EXCESSO"
@@ -1461,10 +1455,10 @@ class RelatorioTecnico(models.Model):
                 tipo_diferenca = "REDUCAO"
             linhas.append(
                 {
-                    "cliente": cliente,
-                    "km": km_cliente,
-                    "valor_km": valor_km,
-                    "valor_km_cliente_contratual": valor_km,
+                    "cliente": parcela["cliente"],
+                    "km": parcela["km_cliente"],
+                    "valor_km": parcela["valor_km"],
+                    "valor_km_cliente_contratual": parcela["valor_km"],
                     "valor_calculado": valor_calculado,
                     "valor_cobranca_cliente": valor_calculado,
                     "valor_km_control_sul": valor_reembolso,
@@ -2660,7 +2654,9 @@ class TrechoKm(models.Model):
     def valor_final(self):
         if self.rejeitado or self.status_financeiro == StatusFinanceiroItem.REJEITADO:
             return Decimal("0.00")
-        return _valor_monetario(self.km * self.valor_km_final)
+        if self.valor_km_aprovado is not None:
+            return _valor_monetario(self.km * self.valor_km_aprovado)
+        return _valor_monetario(self.valor_calculado_clientes)
 
     @property
     def valor_km_control_sul(self):
@@ -2683,21 +2679,30 @@ class TrechoKm(models.Model):
     @property
     def valor_calculado_clientes(self):
         calculos = list(self.rateios.all())
+        if self.relatorio.status not in {StatusRelatorio.APROVADO, StatusRelatorio.REJEITADO}:
+            clientes = self._clientes_para_cobranca_km()
+            if not clientes:
+                return Decimal("0.00")
+            from relatorios.services.km_financeiro_service import ratear_km_trecho
+
+            return _valor_monetario(
+                sum(
+                    (linha["valor_calculado"] for linha in ratear_km_trecho(self.km, clientes)),
+                    Decimal("0.00"),
+                )
+            )
         if not calculos:
             clientes = self._clientes_para_cobranca_km()
             if not clientes:
-                return _valor_monetario(self.valor_calculado or Decimal("0.00"))
-            from relatorios.services.km_financeiro_service import valor_km_cliente_contratual
+                return Decimal("0.00")
+            from relatorios.services.km_financeiro_service import ratear_km_trecho
 
-            total = sum(
-                (
-                    self.km
-                    * (valor_km_cliente_contratual(cliente) or Decimal("0.00"))
-                    for cliente in clientes
-                ),
-                Decimal("0.00"),
+            return _valor_monetario(
+                sum(
+                    (linha["valor_calculado"] for linha in ratear_km_trecho(self.km, clientes)),
+                    Decimal("0.00"),
+                )
             )
-            return _valor_monetario(total)
         total = sum(
             (calculo.valor_calculado for calculo in calculos),
             Decimal("0.00"),
@@ -2713,6 +2718,15 @@ class TrechoKm(models.Model):
             if self.valor_km_aprovado is not None:
                 return self.valor_final
             return self.valor_calculado_clientes
+        if self.relatorio.status not in {StatusRelatorio.APROVADO, StatusRelatorio.REJEITADO}:
+            from relatorios.services.km_financeiro_service import rateios_efetivos_trecho
+
+            return _valor_monetario(
+                sum(
+                    (linha["valor_final"] for linha in rateios_efetivos_trecho(self)),
+                    Decimal("0.00"),
+                )
+            )
         total = sum(
             (calculo.valor_final for calculo in calculos),
             Decimal("0.00"),
@@ -2720,22 +2734,9 @@ class TrechoKm(models.Model):
         return _valor_monetario(total)
 
     def _clientes_para_cobranca_km(self):
-        clientes = [
-            vinculo.cliente
-            for vinculo in self.clientes_vinculados.select_related("cliente")
-        ]
-        if clientes:
-            return clientes
-        if self.relatorio_id:
-            clientes = [
-                vinculo.cliente
-                for vinculo in self.relatorio.clientes_vinculados.select_related("cliente")
-            ]
-            if clientes:
-                return clientes
-            if self.relatorio.cliente_id:
-                return [self.relatorio.cliente]
-        return []
+        from relatorios.services.km_financeiro_service import clientes_do_trecho
+
+        return clientes_do_trecho(self)
 
     @property
     def tem_multiplos_clientes(self):
@@ -2778,8 +2779,25 @@ class TrechoKm(models.Model):
         if not self.valor_km:
             self.valor_km = valor_km_control_sul()
         self.atualizar_dados_geograficos()
-        self.valor_calculado = (self.km * self.valor_km).quantize(Decimal("0.01"))
-        super().save(*args, **kwargs)
+        resultado = super().save(*args, **kwargs)
+        if self.relatorio.status in {StatusRelatorio.APROVADO, StatusRelatorio.REJEITADO}:
+            return resultado
+        from relatorios.services.km_financeiro_service import (
+            clientes_do_trecho,
+            ratear_km_trecho,
+        )
+
+        referencia = sum(
+            (
+                parcela["valor_calculado"]
+                for parcela in ratear_km_trecho(self.km, clientes_do_trecho(self))
+            ),
+            Decimal("0.00"),
+        )
+        if self.valor_calculado != referencia:
+            type(self).objects.filter(pk=self.pk).update(valor_calculado=referencia)
+            self.valor_calculado = referencia
+        return resultado
 
     def clean(self):
         erros = {}
@@ -3034,7 +3052,18 @@ class TrechoRateioKM(models.Model):
 
     @property
     def valor_reembolso_tecnico(self):
-        return _valor_monetario((self.km_cliente or Decimal("0.00")) * self.valor_km_control_sul)
+        from relatorios.services.km_financeiro_service import ratear_km_trecho
+
+        clientes = self.trecho._clientes_para_cobranca_km()
+        parcela = next(
+            (
+                linha
+                for linha in ratear_km_trecho(self.trecho.km, clientes)
+                if linha["cliente_id"] == self.cliente_id
+            ),
+            None,
+        )
+        return parcela["valor_reembolso_tecnico"] if parcela else Decimal("0.00")
 
     @property
     def excesso_reducao(self):

@@ -3,14 +3,18 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from django.db import transaction
 
 from relatorios.models import (
-    Cliente,
+    RelatorioTecnico,
     StatusRateio,
     StatusRelatorio,
     TipoEventoHistorico,
+    TrechoKm,
     TrechoRateioKM,
 )
 from relatorios.services.historico_service import registrar_evento
-from relatorios.services.km_financeiro_service import calcular_km_financeiro
+from relatorios.services.km_financeiro_service import (
+    clientes_do_trecho,
+    ratear_km_trecho,
+)
 from relatorios.services.rateio_exceptions import RateioError
 
 
@@ -50,111 +54,165 @@ def _valor_km(valor):
     return _decimal(valor, DECIMAL_VALOR_KM, "Valor/KM inválido.")
 
 
-def _valor_km_cliente(cliente, trecho):
-    calculo = calcular_km_financeiro(trecho.km, cliente)
-    if calculo["valor_km_cliente"] is None:
-        return Decimal("0.0000")
-    return calculo["valor_km_cliente"]
-
-
-def _clientes_ids_item(trecho):
-    ids = list(dict.fromkeys(trecho.clientes_vinculados.values_list("cliente_id", flat=True)))
-    if ids:
-        return ids
-    ids = list(
-        dict.fromkeys(
-            trecho.relatorio.clientes_vinculados.values_list("cliente_id", flat=True)
-        )
-    )
-    if len(ids) == 1:
-        return ids
-    if len(ids) > 1:
-        return []
-    return [trecho.relatorio.cliente_id] if trecho.relatorio.cliente_id else []
-
-
 def _status_manual(status):
     return status in {StatusRateio.ADJUSTED, StatusRateio.APPROVED}
+
+
+def analisar_rateio_trecho(trecho):
+    """Audita o rateio sem persistir alterações nem normalizar dados legados."""
+    esperado = {
+        linha["cliente_id"]: linha
+        for linha in ratear_km_trecho(trecho.km, clientes_do_trecho(trecho))
+    }
+    existentes = {
+        calculo.cliente_id: calculo
+        for calculo in trecho.rateios.select_related("cliente").all()
+    }
+    divergencias = []
+    # Sem vínculos de cliente no trecho, rateios legados não podem ser
+    # atribuídos com segurança a partir da carteira inteira do relatório.
+    manual = bool(
+        (existentes and not esperado)
+        or (not existentes and esperado and trecho.valor_km_aprovado is not None)
+    )
+    for cliente_id in set(esperado) | set(existentes):
+        linha = esperado.get(cliente_id)
+        calculo = existentes.get(cliente_id)
+        if linha is None or calculo is None:
+            divergencias.append(cliente_id)
+            manual = manual or bool(calculo and _status_manual(calculo.status))
+            continue
+        referencia_diverge = (
+            calculo.km_cliente != linha["km_cliente"]
+            or calculo.valor_km != linha["valor_km"]
+            or calculo.valor_calculado != linha["valor_calculado"]
+        )
+        valor_manual_invalido = (
+            _status_manual(calculo.status)
+            and trecho.rejeitado
+            and calculo.valor_final != Decimal("0.00")
+        )
+        final_esperado = (
+            Decimal("0.00")
+            if trecho.rejeitado
+            else linha["valor_calculado"]
+        )
+        final_auto_diverge = (
+            calculo.status == StatusRateio.AUTO
+            and calculo.valor_final != final_esperado
+        )
+        if referencia_diverge or valor_manual_invalido or final_auto_diverge:
+            divergencias.append(cliente_id)
+            manual = manual or _status_manual(calculo.status)
+    estado = "revisao_financeira" if manual else (
+        "desatualizado" if divergencias else "atualizado"
+    )
+    return {
+        "estado": estado,
+        "cliente_ids": sorted(set(divergencias)),
+        "esperado": esperado,
+        "existente": existentes,
+    }
 
 
 class TrechoKMCalculoService:
     @staticmethod
     def sincronizar(trecho):
-        _bloquear_finalizado(trecho.relatorio)
-        cliente_ids = _clientes_ids_item(trecho)
-        if not cliente_ids:
-            return []
+        with transaction.atomic():
+            relatorio_id = TrechoKm.objects.values_list("relatorio_id", flat=True).get(pk=trecho.pk)
+            relatorio = RelatorioTecnico.objects.select_for_update().get(pk=relatorio_id)
+            _bloquear_finalizado(relatorio)
+            trecho = TrechoKm.objects.select_for_update().get(pk=trecho.pk)
+            trecho.relatorio = relatorio
+            clientes = clientes_do_trecho(trecho)
+            if not clientes:
+                if trecho.rateios.exists():
+                    raise RateioError(
+                        "O trecho tem rateios, mas não possui clientes vinculados válidos para recalculá-los."
+                    )
+                return []
 
-        rejeitado = trecho.rejeitado or trecho.status_financeiro == "rejeitado"
-        existentes = {
-            calculo.cliente_id: calculo
-            for calculo in trecho.rateios.select_related("cliente")
-        }
-        clientes_por_id = Cliente.objects.in_bulk(cliente_ids)
-        trecho.rateios.exclude(cliente_id__in=cliente_ids).delete()
-        total_clientes = len(cliente_ids)
+            rejeitado = trecho.rejeitado or trecho.status_financeiro == "rejeitado"
+            esperado = {linha["cliente_id"]: linha for linha in ratear_km_trecho(trecho.km, clientes)}
+            cliente_ids = set(esperado)
+            existentes = {
+                calculo.cliente_id: calculo
+                for calculo in trecho.rateios.select_for_update().select_related("cliente")
+            }
 
-        for cliente_id in cliente_ids:
-            calculo = existentes.get(cliente_id)
-            if rejeitado:
-                cliente = calculo.cliente if calculo else clientes_por_id[cliente_id]
-                calculo_financeiro = calcular_km_financeiro(trecho.km, cliente)
-                valor_km = calculo_financeiro["valor_km_cliente"] or Decimal("0.0000")
-                valor_calculado = calculo_financeiro["valor_cobranca_calculado"] or Decimal("0.00")
-                TrechoRateioKM.objects.update_or_create(
-                    trecho=trecho,
-                    cliente_id=cliente_id,
-                    defaults={
-                        "km_original": trecho.km,
-                        "km_final": trecho.km,
-                        "valor_rateado": Decimal("0.00"),
-                        "km_cliente": trecho.km,
-                        "valor_km": valor_km,
-                        "valor_calculado": valor_calculado,
-                        "valor_final": Decimal("0.00"),
-                        "status": StatusRateio.AUTO,
-                    },
+            fora_do_trecho = set(existentes) - cliente_ids
+            incompatíveis = []
+            for cliente_id, calculo in existentes.items():
+                if not _status_manual(calculo.status):
+                    continue
+                esperado_cliente = esperado.get(cliente_id)
+                if esperado_cliente is None or (
+                    calculo.km_cliente != esperado_cliente["km_cliente"]
+                    or calculo.valor_km != esperado_cliente["valor_km"]
+                    or calculo.valor_calculado != esperado_cliente["valor_calculado"]
+                ):
+                    incompatíveis.append(calculo.cliente.nome)
+                elif rejeitado and calculo.valor_final != Decimal("0.00"):
+                    incompatíveis.append(calculo.cliente.nome)
+            manuais_fora = [
+                calculo.cliente.nome
+                for cliente_id, calculo in existentes.items()
+                if cliente_id in fora_do_trecho and _status_manual(calculo.status)
+            ]
+            incompatíveis.extend(manuais_fora)
+            if incompatíveis:
+                nomes = ", ".join(sorted(set(incompatíveis)))
+                raise RateioError(
+                    "Rateio KM manual/aprovado incompatível com a divisão atual "
+                    f"({nomes}); encaminhe para revisão financeira antes de sincronizar."
                 )
-                continue
-            if calculo and _status_manual(calculo.status):
-                updates = []
-                if calculo.km_cliente == Decimal("0.0") and calculo.km_final:
-                    calculo.km_cliente = calculo.km_final
-                    updates.append("km_cliente")
-                if calculo.valor_final == Decimal("0.00") and calculo.valor_rateado:
-                    calculo.valor_final = calculo.valor_rateado
-                    updates.append("valor_final")
-                if calculo.valor_calculado == Decimal("0.00") and calculo.valor_rateado:
-                    calculo.valor_calculado = calculo.valor_rateado
-                    updates.append("valor_calculado")
-                if calculo.valor_km == Decimal("0.0000"):
-                    calculo.valor_km = _valor_km_cliente(calculo.cliente, trecho)
-                    updates.append("valor_km")
-                if updates:
-                    calculo.save(update_fields=updates + ["updated_at"])
-                continue
 
-            cliente = clientes_por_id[cliente_id]
-            calculo_financeiro = calcular_km_financeiro(trecho.km, cliente)
-            valor_km = calculo_financeiro["valor_km_cliente"] or Decimal("0.0000")
-            km_cliente = Decimal("0.0") if rejeitado else _km(trecho.km)
-            valor_calculado = Decimal("0.00") if rejeitado else (calculo_financeiro["valor_cobranca_calculado"] or Decimal("0.00"))
+            if manuais_fora:
+                raise RateioError("Há rateio manual para cliente não vinculado ao trecho.")
+            if fora_do_trecho:
+                trecho.rateios.filter(cliente_id__in=fora_do_trecho).delete()
 
-            TrechoRateioKM.objects.update_or_create(
-                trecho=trecho,
-                cliente_id=cliente_id,
-                defaults={
-                    "km_original": km_cliente,
-                    "km_final": km_cliente,
-                    "valor_rateado": valor_calculado,
-                    "km_cliente": km_cliente,
-                    "valor_km": valor_km,
-                    "valor_calculado": valor_calculado,
-                    "valor_final": valor_calculado,
+            for cliente_id, linha in esperado.items():
+                calculo = existentes.get(cliente_id)
+                if calculo and _status_manual(calculo.status):
+                    continue
+                valor_final = Decimal("0.00") if rejeitado else linha["valor_calculado"]
+                defaults = {
+                    "km_original": linha["km_cliente"],
+                    "km_final": linha["km_cliente"],
+                    "valor_rateado": valor_final,
+                    "km_cliente": linha["km_cliente"],
+                    "valor_km": linha["valor_km"],
+                    "valor_calculado": linha["valor_calculado"],
+                    "valor_final": valor_final,
                     "status": StatusRateio.AUTO,
-                },
+                }
+                if calculo is None:
+                    TrechoRateioKM.objects.create(
+                        trecho=trecho, cliente_id=cliente_id, **defaults
+                    )
+                    continue
+                alterados = [
+                    campo
+                    for campo, valor in defaults.items()
+                    if getattr(calculo, campo) != valor
+                ]
+                if alterados:
+                    for campo in alterados:
+                        setattr(calculo, campo, defaults[campo])
+                    calculo.save(update_fields=alterados + ["updated_at"])
+
+            valor_referencia = sum(
+                (linha["valor_calculado"] for linha in esperado.values()),
+                Decimal("0.00"),
             )
-        return list(trecho.rateios.select_related("cliente"))
+            if trecho.valor_calculado != valor_referencia:
+                TrechoKm.objects.filter(pk=trecho.pk).update(
+                    valor_calculado=valor_referencia
+                )
+                trecho.valor_calculado = valor_referencia
+
+            return list(trecho.rateios.select_related("cliente"))
 
     @staticmethod
     def salvar(trecho, dados_calculo, usuario, motivo="", aprovar=False):
@@ -238,19 +296,42 @@ class TrechoKMCalculoService:
     @staticmethod
     def validar_trecho(trecho):
         erros = []
-        try:
-            TrechoKMCalculoService.sincronizar(trecho)
-        except RateioError as exc:
-            return [f"Trecho {trecho.pk}: {exc}"]
-
-        for calculo in trecho.rateios.select_related("cliente"):
+        rejeitado = trecho.rejeitado or trecho.status_financeiro == "rejeitado"
+        clientes = clientes_do_trecho(trecho)
+        esperadas = {
+            parcela["cliente_id"]: parcela
+            for parcela in ratear_km_trecho(trecho.km, clientes)
+        }
+        calculos = list(trecho.rateios.select_related("cliente"))
+        if set(esperadas) != {calculo.cliente_id for calculo in calculos}:
+            erros.append(f"Trecho {trecho.pk}: rateios não correspondem aos clientes vinculados.")
+        soma_km = Decimal("0.00")
+        soma_reembolso = Decimal("0.00")
+        for calculo in calculos:
             if calculo.valor_final < 0 or calculo.valor_calculado < 0:
                 erros.append(f"Trecho {trecho.pk}: cálculo de KM negativo.")
-            esperado = _money(calculo.km_cliente * calculo.valor_km)
-            if calculo.valor_calculado != esperado:
-                erros.append(
-                    f"Trecho {trecho.pk}: cálculo automático inconsistente para {calculo.cliente.nome}."
+            parcela = esperadas.get(calculo.cliente_id)
+            if not parcela:
+                continue
+            soma_km += calculo.km_cliente
+            soma_reembolso += parcela["valor_reembolso_tecnico"]
+            if (
+                calculo.km_cliente != parcela["km_cliente"]
+                or calculo.valor_km != parcela["valor_km"]
+                or calculo.valor_calculado != parcela["valor_calculado"]
+                or (
+                    calculo.status == StatusRateio.AUTO
+                    and calculo.valor_final
+                    != (Decimal("0.00") if rejeitado else parcela["valor_calculado"])
                 )
+            ):
+                erros.append(
+                    f"Trecho {trecho.pk}: rateio de referência incompatível para {calculo.cliente.nome}; revisão financeira necessária."
+                )
+        if calculos and soma_km != _km(trecho.km):
+            erros.append(f"Trecho {trecho.pk}: parcelas de KM não fecham com a distância.")
+        if calculos and soma_reembolso != _money(trecho.valor_reembolso_tecnico_solicitado):
+            erros.append(f"Trecho {trecho.pk}: reembolso rateado não fecha com o total do trecho.")
         if trecho.valor_final > 0 and not trecho.rateios.exists():
             erros.append(f"Trecho {trecho.pk} não possui cálculo por cliente.")
         return erros
@@ -271,21 +352,43 @@ def validar_calculos_trecho(trecho):
 
 
 def serializar_calculo_trecho(calculo):
+    efetivo = next(
+        (
+            linha
+            for linha in rateios_efetivos_trecho(calculo.trecho)
+            if linha["cliente_id"] == calculo.cliente_id
+        ),
+        None,
+    )
+    referencia = efetivo or {
+        "km_cliente": calculo.km_cliente,
+        "valor_km": calculo.valor_km,
+        "valor_calculado": calculo.valor_calculado,
+        "valor_final": calculo.valor_final,
+        "valor_reembolso_tecnico": calculo.valor_reembolso_tecnico,
+        "status": calculo.status,
+    }
     return {
         "cliente_id": calculo.cliente_id,
         "cliente": calculo.cliente.nome,
-        "km_cliente": str(calculo.km_cliente),
-        "valor_km": str(calculo.valor_km),
-        "valor_km_cliente_contratual": str(calculo.valor_km),
-        "valor_calculado": str(calculo.valor_calculado),
-        "valor_cobranca_calculado": str(calculo.valor_calculado),
-        "valor_final": str(calculo.valor_final),
-        "valor_cobranca_cliente": str(calculo.valor_final),
+        "km_cliente": str(referencia["km_cliente"]),
+        "valor_km": str(referencia["valor_km"]),
+        "valor_km_cliente_contratual": str(referencia["valor_km"]),
+        "valor_calculado": str(referencia["valor_calculado"]),
+        "valor_cobranca_calculado": str(referencia["valor_calculado"]),
+        "valor_final": str(referencia["valor_final"]),
+        "valor_cobranca_cliente": str(referencia["valor_final"]),
         "valor_km_control_sul": str(calculo.valor_km_control_sul),
         "valor_km_reembolso_tecnico": str(calculo.valor_km_control_sul),
-        "valor_reembolso_tecnico": str(calculo.valor_reembolso_tecnico),
-        "excesso_reducao": str(calculo.excesso_reducao),
-        "diferenca": str(calculo.excesso_reducao),
-        "status": calculo.status,
+        "valor_reembolso_tecnico": str(
+            referencia.get("valor_reembolso_tecnico", calculo.valor_reembolso_tecnico)
+        ),
+        "excesso_reducao": str(
+            referencia["valor_final"] - referencia.get("valor_reembolso_tecnico", calculo.valor_reembolso_tecnico)
+        ),
+        "diferenca": str(
+            referencia["valor_final"] - referencia.get("valor_reembolso_tecnico", calculo.valor_reembolso_tecnico)
+        ),
+        "status": referencia["status"],
         "status_label": calculo.get_status_display(),
     }
