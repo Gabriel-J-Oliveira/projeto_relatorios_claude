@@ -53,10 +53,9 @@ agregações oficiais precomputadas; não oferece agrupamento livre nem drill-do
   estado vazio dos gráficos e ausência de erros JS/HTTP.
 - Responsividade em 1440 px e 390 px; sem overflow horizontal do documento. A
   navegação mobile é uma faixa rolável para alcançar todos os módulos.
-- Os testes JavaScript do Lab passaram (31/31). Os testes Django do shell/API
-  passaram no PostgreSQL isolado. Testes CSRF são executados separadamente com
-  `FORCE_SCRIPT_NAME` neutralizado no contexto do test client; a configuração
-  publicada mantém o prefixo `/rv-v2/`.
+- Os testes JavaScript do Lab passaram (31/31). `analytics_lab.tests` e
+  `relatorios.test_csrf_login` passaram (16/16) em uma base PostgreSQL
+  temporária separada; as configurações publicadas mantêm o prefixo `/rv-v2/`.
 
 ## Migrações
 
