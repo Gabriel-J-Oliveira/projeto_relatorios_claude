@@ -27,11 +27,19 @@ class IntegratedLabTests(SimpleTestCase):
         has_permission.side_effect = lambda user, code: code.endswith("visualizar")
         user = SimpleNamespace()
         keys = {route["key"] for route in routes_for(user)}
+        self.assertIn("dashboard", keys)
         self.assertIn("reports", keys)
         self.assertIn("legacy", keys)
-        self.assertNotIn("dashboard", keys)
         self.assertNotIn("maintenance", keys)
         self.assertIn("help", keys)
+
+    def test_external_routes_include_the_configured_application_prefix(self):
+        with override_settings(FORCE_SCRIPT_NAME="/rv-v2"), patch(
+            "analytics_lab.integrated.usuario_tem_permissao", return_value=True
+        ):
+            routes = {route["key"]: route["href"] for route in routes_for(SimpleNamespace())}
+        self.assertEqual(routes["dashboard"], "/rv-v2/analytics-lab/#overview")
+        self.assertEqual(routes["reports"], "/rv-v2/relatorios/")
 
 
 @override_settings(
@@ -41,7 +49,7 @@ class IntegratedLabTests(SimpleTestCase):
     LDAP_BLOCK_USERS_WITHOUT_ERP_GROUP=False,
 )
 class IntegratedLabSessionTests(TestCase):
-    def test_authenticated_shell_uses_session_identity_and_lab_assets(self):
+    def login_test_user(self):
         user = get_user_model().objects.create_user(
             username="lab.integrated.tester", first_name="Lab", last_name="Tester",
             email="lab.integrated.tester@example.invalid",
@@ -50,9 +58,47 @@ class IntegratedLabSessionTests(TestCase):
         user.groups.add(finance_group)
         PerfilUsuario.objects.create(usuario=user, cadastro_confirmado_em=timezone.now())
         self.client.force_login(user)
+        return user
+
+    def test_authenticated_shell_uses_session_identity_and_lab_assets(self):
+        self.login_test_user()
         response = self.client.get("/analytics-lab/")
         self.assertEqual(response.status_code, 200, response.get("Location"))
         self.assertContains(response, "Lab Tester")
         self.assertContains(response, "Sessão ERP")
         self.assertContains(response, "/static/lab-static/lab.mjs")
         self.assertNotContains(response, "Dados simulados")
+        self.assertContains(response, 'id="integrated-dashboard-root"')
+
+    def test_integrated_shell_respects_url_prefix_for_assets_and_api(self):
+        self.login_test_user()
+        with override_settings(FORCE_SCRIPT_NAME="/rv-v2", STATIC_URL="/rv-v2/static/"):
+            response = self.client.get("/analytics-lab/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "/rv-v2/static/lab-static/lab.mjs")
+        self.assertContains(response, '"apiBase": "/rv-v2/analytics-lab/api/dashboard/"')
+
+    @patch("analytics_lab.integrated.get_dashboard_context")
+    def test_live_dashboard_uses_erp_service_and_private_response(self, get_context):
+        self.login_test_user()
+        get_context.return_value = {
+            "dashboard_data": {
+                "escopo": "individual", "filtros": {"data_inicio": "2026-01-01", "data_fim": "2026-12-17", "cliente": "", "tecnico": "", "status": ""},
+                "kpis": {"total_relatorios": 3}, "charts": {}, "financeiro_disponivel": False,
+            },
+            "clientes_filtro": [], "tecnicos_filtro": [], "status_filtro": [("conferencia", "Em conferência")],
+            "pode_filtrar_tecnico": False,
+        }
+        response = self.client.get("/analytics-lab/api/dashboard/?status=conferencia")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["escopo"], "individual")
+        self.assertFalse(response.json()["financeiro_disponivel"])
+        self.assertEqual(response.json()["filter_options"]["statuses"], [{"value": "conferencia", "label": "Em conferência"}])
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        get_context.assert_called_once()
+        self.assertEqual(get_context.call_args.args[1]["status"], "conferencia")
+
+    def test_live_dashboard_api_requires_erp_session(self):
+        response = self.client.get("/analytics-lab/api/dashboard/")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login/", response.url)

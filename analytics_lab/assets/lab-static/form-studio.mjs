@@ -33,8 +33,8 @@ const studioDrafts={};
 const serverDraftIds={};
 const serverReferences={};
 let attachmentLimits={perFileBytes:10*1024**2,totalBytes:1024**3};
-const corporateApiRoot='/relatorios/corporativas/api/';
-function csrfToken(){return document.cookie.split(';').map(part=>part.trim()).find(part=>part.startsWith('csrftoken='))?.slice(10)||''}
+const corporateApiRoot=(window.LAB_BOOTSTRAP?.urlPrefix||'')+'/relatorios/corporativas/api/';
+function csrfToken(){const name=(window.LAB_BOOTSTRAP?.csrfCookieName||'csrftoken')+'=';return document.cookie.split(';').map(part=>part.trim()).find(part=>part.startsWith(name))?.slice(name.length)||''}
 async function corporateApi(path='',options={}){
   const headers=new Headers(options.headers||{});
   if(options.body&&!headers.has('Content-Type')&&!(options.body instanceof FormData))headers.set('Content-Type','application/json');

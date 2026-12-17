@@ -12,9 +12,11 @@ import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=1';
 import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
+import {createIntegratedDashboard} from './integrated-dashboard.mjs?v=1';
 
 const $=id=>document.getElementById(id);
 const integrated=window.LAB_BOOTSTRAP?.integrated===true;
+let integratedDashboard=null;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon=name=>'<i data-lucide="'+name+'" aria-hidden="true"></i>';
 const icons=()=>window.lucide?.createIcons();
@@ -56,6 +58,7 @@ function sidebarMarkup(){
     return integratedItems.map(([title,items])=>{
       const links=items.map(([key,label,glyph])=>{
         const route=routeMap.get(key);if(!route)return '';
+        if(key==='dashboard')return `<button type="button" class="nav-btn active" data-action="live-nav:overview">${icon(glyph)}${esc(label)}</button>`;
         return `<a class="nav-btn" href="${esc(route.href)}">${icon(glyph)}${esc(label)}</a>`;
       }).join('');
       return links+(title?`<span class="nav-label">${title}</span>`:'');
@@ -265,7 +268,9 @@ function changeAppearance(key,value,origin,kind){
     prefs={...prefs,...pendingAppearance};
     pendingAppearance={};
     applyPrefs();
-    if(recolor&&state.workspace==='dashboard')repaintAppearanceCharts();
+  if(recolor&&state.workspace==='dashboard'){
+    if(integrated)integratedDashboard?.repaint();else repaintAppearanceCharts();
+  }
   },{origin,kind,motion:motion(),onFinished:({transitioned})=>{
     if(!reveal)return;
     if(state.workspace==='reports')reportsWorkspace.reveal('appearance');
@@ -2349,6 +2354,7 @@ document.addEventListener('click',e=>{
     state.explorer.metrics=selectedMetrics(state.explorer).filter(metric=>metric!==el.dataset.metric);analysisSetup();drawAnalysis();icons();return;
   }
   if(op==='nav'){e.preventDefault();return navigate(arg)}
+  if(op==='live-nav'&&integrated)return integratedDashboard?.selectTab(arg);
   if(op==='workspace'){
     if(arg===state.workspace)return;
     if(arg!=='dashboard'&&Object.hasOwn(workspaces,arg))return selectWorkspace(arg);
@@ -2564,17 +2570,14 @@ $('apply-period').addEventListener('click',()=>{
 matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{
   if(!motion())syncConnectedSurface($('connected-navigation'));
   positionSidebarSelection(false);
-  if(state.workspace==='dashboard')repaintAppearanceCharts();
+  if(state.workspace==='dashboard'){if(integrated)integratedDashboard?.repaint();else repaintAppearanceCharts()}
 });
 async function init(){
   try{
     gsap.registerPlugin(Flip);
+    if(integrated){initIntegrated();icons();return}
     const r=await fetch(geoAsset('catalog.json'));if(!r.ok)throw new Error('catálogo');
     geo=await r.json();
-    if(integrated){
-      for(const g of geo)cityByState[g[0]]=g[5];
-      initIntegrated();icons();return;
-    }
     ({rows,labels}=generate(geo));rows.push(...local.get(draftKey,[]));
     for(const g of geo)cityByState[g[0]]=g[5];
     datasetFilters=Object.fromEntries(Object.keys(dimensions).filter(k=>k!=='date').map(k=>[k,[...new Set(rows.map(r=>r[k]))].sort((a,b)=>label(a).localeCompare(label(b)))]));
@@ -2608,27 +2611,36 @@ async function init(){
 function initIntegrated(){
   const routes=new Map((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,route]));
   const route=key=>routes.get(key)?.href||'';
-  const link=(key,label,style='button')=>routes.has(key)?`<a class="${style}" href="${esc(route(key))}">${esc(label)}</a>`:'';
-  const name=esc(window.LAB_BOOTSTRAP.user?.name||'Usuário autenticado');
-  $('dashboard-workspace').hidden=true;
+  const name=window.LAB_BOOTSTRAP.user?.name||'Usuário autenticado';
+  $('dashboard-workspace').hidden=false;
   $('reports-workspace').hidden=true;
-  $('office').hidden=false;
+  $('office').hidden=true;
   $('report-create-workspace').hidden=true;
   $('report-create-v2-workspace').hidden=true;
   $('financial-review-workspace').hidden=true;
   $('financial-consultation-workspace').hidden=true;
-  $('crumb-area').textContent='Workspace conectado';
-  $('crumb').textContent='Aplicação Django';
+  $('crumb-area').textContent='Relatórios de viagem';
+  $('crumb').textContent='Visão geral';
   $('dataset').textContent='';
-  $('office').hidden=false;
-  $('office').innerHTML=`<header class="office-head"><div><small>CONTROLSUL · AMBIENTE AUTENTICADO</small><h1>Olá, ${name}</h1><p>Os módulos abaixo abrem as telas oficiais com a sua sessão e as permissões efetivas.</p></div></header><div class="office-split"><section class="office-paper"><h2>Operação</h2><div class="office-actions">${link('dashboard','Dashboard','button primary')}${link('reports','Relatórios')}${link('travel_create','Novo relatório de viagem')}</div></section><section class="office-paper"><h2>Solicitações corporativas</h2><p>Rascunhos, itens, anexos e envio utilizam os endpoints Django autenticados. Nenhum dado de demonstração é carregado neste modo.</p><div class="office-actions">${link('corporate_list','Consultar solicitações')}${link('casual_create','Nova despesa avulsa','button primary')}${link('partners_create','Clientes e Parceiros')}</div></section></div><section class="office-paper"><h2>Módulos ERP</h2><div class="office-actions">${[...routes.values()].filter(item=>!['dashboard','reports','travel_create','corporate_list','casual_create','partners_create'].includes(item.key)).map(item=>`<a class="button" href="${esc(item.href)}">${esc(item.label)}</a>`).join('')}</div></section>`;
+  $('office').hidden=true;
+  $('dashboard-workspace').innerHTML='<section id="integrated-dashboard-root" class="integrated-dashboard-root" aria-live="polite"></section>';
+  $('navigation').innerHTML=sidebarMarkup();
+  const badge=$('lab-badge');if(badge)badge.innerHTML='<span></span> Dados do ERP';
+  const dashboardRoot=$('integrated-dashboard-root');
+  integratedDashboard=createIntegratedDashboard({root:dashboardRoot,api:window.LAB_BOOTSTRAP.apiBase||'/analytics-lab/api/dashboard/',userName:window.LAB_BOOTSTRAP.user?.name||'Usuário autenticado',onTabChange:key=>{
+    const label=({overview:'Visão geral',expenses:'Financeiro',clients:'Clientes',technicians:'Técnicos',explorer:'Explorador'})[key]||'Visão geral';
+    $('crumb').textContent=label;
+    document.querySelectorAll('#navigation .nav-btn').forEach(item=>item.classList.toggle('active',item.dataset.action==='live-nav:overview'));
+    const url=new URL(location.href);url.hash=key==='overview'?'overview':key;history.replaceState(null,'',url);
+  }});
+  integratedDashboard.mount(location.hash.slice(1));
   $('main-scroll').style.overflow='auto';
   const destination=location.hash.slice(1);
   if(destination==='reports/corporate'){
     showCorporateRequests();
   }else if(/^reports\/create\/(casual-(food|hotel|parking|uber|km)|partners)$/.test(destination)){
     showOffice('studio',destination.split('/').pop());
-  }else if(destination==='overview'||destination==='dashboard'){if(route('dashboard'))location.replace(route('dashboard'))}
+  }else if(['overview','dashboard','expenses','clients','technicians','explorer',''].includes(destination)){}
   else if(destination==='reports'){if(route('reports'))location.replace(route('reports'))}
   else if(destination==='reports/create'||destination==='reports/create-v2'){if(route('travel_create'))location.replace(route('travel_create'))}
 }

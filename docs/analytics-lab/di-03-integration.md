@@ -9,7 +9,8 @@ A branch parte de `codex/di-02` e incorpora `origin/main` no commit `1d414f6` vi
 - **Sessão e identidade:** a página usa o login/sessão Django existente, injeta nome e rotas autorizadas e emite CSRF para chamadas same-origin.
 - **Permissões:** links são projetados com `usuario_tem_permissao`; a view também exige `exigir_acesso_erp`. A API corporativa conserva autorização por objeto e permite ao criador com capacidade específica listar/retomar seu próprio rascunho, salvo negação explícita de leitura global.
 - **Despesas avulsas e Clientes/Parceiros:** o Form Studio preserva a interface homologada e chama `/relatorios/corporativas/api/` para catálogo, rascunho, itens, anexos e envio. No modo integrado, falha de API não abre armazenamento local nem conteúdo demonstrativo. Novos preenchimentos começam vazios. Limites de anexos vêm da configuração Django.
-- **Dashboard, relatórios de viagem, histórico, adiantamentos, cadastros, usuários, permissões, manutenção e ajuda:** navegam para as views oficiais existentes, em mesma origem e sessão, com a autorização correspondente. Não foram duplicadas no shell do Analytics Lab.
+- **Dashboard:** integração ao serviço oficial de métricas concluída na DI-03B; ver matriz e limitações em [DI-03B](di-03b-integration-status.md).
+- **Relatórios de viagem, histórico, adiantamentos, cadastros, usuários, permissões, manutenção e ajuda:** continuam navegando para as views oficiais. Isso não é integração das novas UIs ao shell do Lab.
 - **Documentos:** geração continua nas ações oficiais. O Lab integrado não implementa cópia ou renderer próprio de PDFs.
 
 ## Rotas e contratos utilizados

@@ -5,9 +5,10 @@ from django.conf.urls.static import static
 from django.contrib.auth import views as auth_views
 from django.views.generic import RedirectView
 from relatorios.views_csrf import LoginViewSeguro
-from analytics_lab.integrated import integrated_lab
+from analytics_lab.integrated import integrated_dashboard_data, integrated_lab
 
 urlpatterns = [
+    path("analytics-lab/api/dashboard/", integrated_dashboard_data, name="analytics_lab_dashboard_data"),
     path("analytics-lab/", integrated_lab, name="analytics_lab_integrated"),
     path("admin/", admin.site.urls),
     path(
