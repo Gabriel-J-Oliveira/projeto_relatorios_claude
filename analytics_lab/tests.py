@@ -10,7 +10,8 @@ from django.urls import resolve
 from django.utils import timezone
 
 from .integrated import routes_for
-from relatorios.models import PerfilUsuario
+from relatorios.models import Cliente, PerfilUsuario, PermissaoUsuarioOverride, RelatorioTecnico, Tecnico
+from relatorios.services.permissoes_service import CodigoPermissao
 
 
 class IntegratedLabTests(SimpleTestCase):
@@ -100,23 +101,75 @@ class IntegratedLabSessionTests(TestCase):
         get_context.assert_called_once()
         self.assertEqual(get_context.call_args.args[1]["status"], "conferencia")
 
-    @patch("analytics_lab.integrated.dashboard_rows")
-    @patch("analytics_lab.integrated.usuario_pode_acessar_financeiro", return_value=False)
-    def test_item_data_requires_financial_permission(self, permission, rows):
+    @patch("analytics_lab.integrated.dashboard_rows", return_value=[])
+    def test_operational_data_uses_nonfinancial_contract(self, rows):
         self.login_test_user()
-        response = self.client.get("/analytics-lab/api/dashboard/?detail=items")
-        self.assertEqual(response.status_code, 403)
-        rows.assert_not_called()
+        response = self.client.get("/analytics-lab/api/dashboard/?detail=operational")
+        self.assertEqual(response.status_code, 200)
+        rows.assert_called_once_with(response.wsgi_request.user, financial=False)
 
     @patch("analytics_lab.integrated.dashboard_rows", return_value=[])
-    @patch("analytics_lab.integrated.usuario_pode_acessar_financeiro", return_value=True)
-    def test_empty_dashboard_has_no_generated_fallback(self, permission, rows):
+    def test_empty_dashboard_has_no_generated_fallback(self, rows):
         self.login_test_user()
-        response = self.client.get("/analytics-lab/api/dashboard/?detail=items")
+        response = self.client.get("/analytics-lab/api/dashboard/?detail=financial")
         self.assertEqual(response.json(), {"rows": []})
+        rows.assert_called_once_with(response.wsgi_request.user, financial=True)
         self.assertIn("no-store", response["Cache-Control"])
 
     def test_live_dashboard_api_requires_erp_session(self):
         response = self.client.get("/analytics-lab/api/dashboard/")
         self.assertEqual(response.status_code, 302)
         self.assertIn("/login/", response.url)
+
+
+@override_settings(
+    ERP_FULL_ACCESS_USERS=["dashboard-admin"],
+    PERMISSOES_CENTRAL_ENABLED=True,
+    ALLOWED_HOSTS=["testserver"],
+)
+class DashboardProfileTests(TestCase):
+    endpoint = "/analytics-lab/api/dashboard/?detail="
+
+    def test_profiles_and_negative_overrides_use_official_object_scope(self):
+        def account(name, group):
+            user = get_user_model().objects.create_user(username=name)
+            user.groups.add(Group.objects.get_or_create(name=group)[0])
+            PerfilUsuario.objects.get_or_create(usuario=user, defaults={"cadastro_confirmado_em": timezone.now()})
+            return user
+
+        admin = account("dashboard-admin", "Administrador ERP")
+        finance = account("dashboard-finance", "Financeiro")
+        operator = account("dashboard-operator", "Tecnico")
+        reader = account("dashboard-reader", "Tecnico")
+        PermissaoUsuarioOverride.objects.create(usuario=reader, codigo=CodigoPermissao.ERP_SOMENTE_LEITURA_GLOBAL, estado="permitir")
+        PermissaoUsuarioOverride.objects.create(usuario=reader, codigo=CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS, estado="permitir")
+        PermissaoUsuarioOverride.objects.create(usuario=reader, codigo=CodigoPermissao.FINANCEIRO_ACESSAR, estado="negar")
+        day = timezone.localdate()
+        client = Cliente.objects.create(nome="Cliente teste")
+        tech = Tecnico.objects.create(nome="Técnico de campo", email="campo@example.invalid")
+        first, second = RelatorioTecnico.objects.bulk_create([
+            RelatorioTecnico(criado_por=owner, cliente=client, tecnico_responsavel=tech,
+                             data_inicio=day, data_fim=day, km_excedente_interno=1)
+            for owner in (operator, finance)
+        ])
+        for user, visible, paid in (
+            (admin, {first.pk, second.pk}, {first.pk, second.pk}),
+            (finance, {first.pk, second.pk}, {first.pk, second.pk}),
+            (operator, {first.pk}, {first.pk}),
+            (reader, {first.pk, second.pk}, set()),
+        ):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                self.assertEqual(self.client.get("/analytics-lab/").status_code, 200)
+                operational = self.client.get(self.endpoint+"operational")
+                self.assertEqual(operational.status_code, 200)
+                self.assertEqual({r["trip"] for r in operational.json()["rows"]}, visible)
+                for row in operational.json()["rows"]:
+                    self.assertFalse({"cents", "advanceCents", "approvedCents", "clientAllocations"} & row.keys())
+                financial = self.client.get(self.endpoint+"financial")
+                self.assertEqual(financial.status_code, 200)
+                self.assertEqual({r["trip"] for r in financial.json()["rows"]}, paid)
+        PermissaoUsuarioOverride.objects.create(usuario=operator, codigo=CodigoPermissao.RELATORIOS_VISUALIZAR, estado="negar")
+        self.client.force_login(operator)
+        self.assertEqual(self.client.get(self.endpoint+"operational").json()["rows"], [])
+        self.assertEqual(self.client.get(self.endpoint+"financial").json()["rows"], [])

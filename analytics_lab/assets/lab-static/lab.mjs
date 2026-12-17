@@ -1,4 +1,4 @@
-import {START,END,days,iso,generate,dimensions,metrics,format,number,filtered,comparison,value,groups,alignedTrend,periodOf,categories,statuses,reportTypes,rangeLabels,setReportTotals,financialReconciliation} from './data.mjs';
+import {START,END,days,iso,generate,dimensions,metrics,format,number,filtered,comparison,value,groups,alignedTrend,periodOf,categories,statuses,reportTypes,rangeLabels,setReportTotals,financialReconciliation} from './data.mjs?v=2';
 import {chart,dispose,spark,trend,financialTrend,grouped,divergentBars,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs?v=12';
   import {enterView,stopViewMotion,transitionAppearance,withChartMotion} from './lab-motion.mjs?v=4';
 import {financialTotals,financialAllocationRows,financeInvestigationLevel,financialTimeline,reconcileFinance} from './finance.mjs?v=03';
@@ -12,6 +12,8 @@ import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=1';
 import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
+let financeReady=!integrated;
+const financeNotice='Dados financeiros indisponíveis para o escopo exibido.';
 
 const $=id=>document.getElementById(id);
 const integrated=window.LAB_BOOTSTRAP?.integrated===true;
@@ -350,7 +352,7 @@ function positionFilters(){
 function showFilterDialog(){
   filterArrival?.progress(1);
   const dialog=$('filter-dialog');
-  dialog.innerHTML='<div class="panel-head"><h2 id="filter-dialog-title">Adicionar filtro global</h2>'+btn('close:filter-dialog','x','Fechar')+'</div><div class="design-grid">'+extras.map(k=>'<button class="button filter-choice" aria-pressed="false" data-action="filter:'+k+'">'+icon('plus')+'<span>'+filterLabels[k]+'<small>'+filterLevel(k)+'</small></span></button>').join('')+'</div>';
+  dialog.innerHTML='<div class="panel-head"><h2 id="filter-dialog-title">Adicionar filtro global</h2>'+btn('close:filter-dialog','x','Fechar')+'</div><div class="design-grid">'+extras.filter(k=>financeReady||k!=='reportCents').map(k=>'<button class="button filter-choice" aria-pressed="false" data-action="filter:'+k+'">'+icon('plus')+'<span>'+filterLabels[k]+'<small>'+filterLevel(k)+'</small></span></button>').join('')+'</div>';
   syncFilterChoices();
   dialog.showModal();positionFilters();
 }
@@ -407,7 +409,7 @@ function aggregate(){
   previous=conflict||state.sim==='empty'||!previousDates?[]:filtered(rows,scope,...previousDates,state.ranges);
 }
 function update({refresh=false}={}){
-  if(!rows.length||state.workspace!=='dashboard')return;
+  if(state.workspace!=='dashboard')return;
   clearTimeout(schedule);const job=++calculation;
   const content=$('content');
   content.classList.toggle('busy',state.sim==='slow');
@@ -472,6 +474,13 @@ function renderKpis(replay=false){
     $('kpi-title-'+key).textContent=overview&&key==='total'?'Despesas · Total solicitado':overview&&key==='average'&&cats.length===1?
       'Valor médio por despesa de '+cats[0].toLocaleLowerCase('pt-BR'):names(key);
     const info=$('detail-'+key);info.hidden=!overview;
+    if(!financeReady&&['total','average'].includes(key)){
+      nav.disabled=explore.disabled=true;
+      $('value-'+key).textContent='Indisponível';
+      info.textContent=financeNotice;$('note-'+key).textContent='';
+      return;
+    }
+    nav.disabled=explore.disabled=false;
     if(overview){
       if(key==='total')info.innerHTML='<span>Aprovado <b>'+format('approved',value(current,'approved'))+'</b></span><span>Removido <b>'+format('removed',value(current,'removed'))+'</b></span>';
       if(key==='average')info.textContent=number.format(current.length)+' despesas consideradas';
@@ -615,7 +624,7 @@ function geoControls(){
   controlsNode.querySelectorAll('select').forEach(x=>x.tomselect?.destroy());
   controlsNode.innerHTML=field('Estado','geo-state',{'':'Brasil',...Object.fromEntries(geo.map(n=>[n[0],n[2]]))},s)+
     field('Município','geo-city',{'':'Todos os municípios',...Object.fromEntries((cityByState[s]||[]).map(c=>[c[0],c[1]]))},city)+
-    field('Métrica','geo-metric',choices(geoMetrics),metric)+field('Exibição','geo-mode',{fill:'Intensidade',circles:'Círculos'},mode);
+    field('Métrica','geo-metric',choices(financeReady?geoMetrics:geoMetrics.filter(k=>['km','reports','visits','clients','techs'].includes(k))),metric)+field('Exibição','geo-mode',{fill:'Intensidade',circles:'Círculos'},mode);
   makeTom($('geo-city'),{allowEmptyOption:true,maxOptions:100});if(!s)$('geo-city').tomselect.disable();
   controls({'geo-state':'state','geo-city':'city','geo-metric':'metric','geo-mode':'mode'},(k,v)=>{
     state.geo[k]=v;
@@ -682,7 +691,7 @@ async function refreshMap(animateMap=false){
   const techs=city?groups(geoRows,'tech','visits').slice(0,4):[];
   const reference=(dim,k)=>new Map(groups(previous.filter(r=>(!s||r.state===s)&&(!city||r.city===city)),dim,k).map(g=>[g.name,g.value]));
   $('geo-aside').innerHTML='<h3>'+esc(city?label(city):s?label(s):'Brasil')+'</h3>'+
-    '<div class="mini-grid">'+['visits','clients','techs','total','tripAvg','km'].map(k=>'<div class="mini"><span>'+esc(names(k))+'</span><strong>'+esc(format(k,value(geoRows,k)))+'</strong></div>').join('')+'</div>'+
+    '<div class="mini-grid">'+(financeReady?['visits','clients','techs','total','tripAvg','km']:['visits','clients','techs','km']).map(k=>'<div class="mini"><span>'+esc(names(k))+'</span><strong>'+esc(format(k,value(geoRows,k)))+'</strong></div>').join('')+'</div>'+
     (city?'<div class="municipal-ranks"><div><h3>Clientes visitados</h3>'+ranking(clients,'visits','geo-clients',true,reference('client','visits'))+'</div><div><h3>Técnicos em campo</h3>'+ranking(techs,'visits','geo-techs',true,reference('tech','visits'))+'</div></div>':
       '<div class="analysis-bar"><h3>Principais '+(s?'municípios':'estados')+'</h3></div>'+ranking(ranked,metric,'geo-rank-pick',true,reference(s?'city':'state',metric)))+
     '<div class="geo-apply-block"><p class="meta">'+(applied?'Aplicado ao dashboard · '+esc(label(applied.city||applied.state)):'Exploração local · filtros globais preservados')+'</p>'+
@@ -745,6 +754,7 @@ const rowColumns={id:'Despesa',report:'Relatório',trip:'Viagem',visit:'Visita',
 const sortRows=(r,k,dir)=>[...r].sort((a,b)=>(typeof a[k]==='number'?a[k]-b[k]:String(a[k]).localeCompare(b[k]))*dir);
 let recordState=null;
 function openRecords(data,title,metric='total',kind='id',context=null){
+  if(!financeReady)return;
   if(metric==='hotel'||metric==='food')data=data.filter(r=>r.category===(metric==='hotel'?'Hospedagem':'Alimentação'));
   recordState={data,title,metric,kind,context,filters:{},search:'',page:0,sort:'date',dir:-1};
   const dialog=$('records');renderRecords(true);
@@ -1009,7 +1019,7 @@ function renderOverview(){
   const evolutionData=filtered(current,catFilters);
   subtitle('evolution',(evolution.metric==='total'?'Valor solicitado':names(evolution.metric))+
     (evolution.category?' · '+evolution.category:'')+' por '+grains[evolution.grain].toLowerCase()+' · '+dateRef);
-  drawTrend('evolution',evolutionData,evolution.metric,evolution.grain,evolution.compare,evolution.style,catFilters);
+  if(financeReady)drawTrend('evolution',evolutionData,evolution.metric,evolution.grain,evolution.compare,evolution.style,catFilters);
 
   function donut(id,metric,dimension,order){
     const title=$(id+'-panel').querySelector('h2').textContent;
@@ -1028,12 +1038,12 @@ function renderOverview(){
     action(id+'-pick',el=>pick(g[+el.dataset.index]));
     action('records:'+id,()=>openContext(current,title,metric,metric==='reports'?'report':'id'));
   }
-  donut('composition','total','category',categories);
+  if(financeReady)donut('composition','total','category',categories);
   donut('report-status','reports','status',statuses);
   const categoryData=groups(current,'category',category.metric);
   subtitle('category-avg',names(category.metric)+' em cada categoria selecionada');
   const refs=(dim,key)=>new Map(groups(previous,dim,key).map(g=>[g.name,g.value]));
-  grouped('category-avg',categoryData,category.metric,'ranking',label,g=>pickGroup(g,'category','Métrica por categoria'),{reference:refs('category',category.metric)});
+  if(financeReady)grouped('category-avg',categoryData,category.metric,'ranking',label,g=>pickGroup(g,'category','Métrica por categoria'),{reference:refs('category',category.metric)});
   action('records:category-avg',()=>openContext(current,'Valor por categoria',category.metric));
 
   function drawRank(id,dim,key,data){
@@ -1043,8 +1053,13 @@ function renderOverview(){
   }
   $('report-avg-grain').disabled=cost.dimension!=='date';
   subtitle('report-avg','Solicitado ÷ relatórios distintos · '+(cost.dimension==='date'?grains[cost.grain]:dimensions[cost.dimension]));
-  if(cost.dimension==='date')drawTrend('report-avg',current,'reportAvg',cost.grain,'none','line');
-  else drawRank('report-avg',cost.dimension,'reportAvg',current);
+  if(financeReady){
+    if(cost.dimension==='date')drawTrend('report-avg',current,'reportAvg',cost.grain,'none','line');
+    else drawRank('report-avg',cost.dimension,'reportAvg',current);
+  }else for(const id of ['evolution','composition','category-avg','report-avg']){
+    $(id).textContent=financeNotice;
+    $(id+'-panel').querySelectorAll('button,select').forEach(el=>{el.disabled=true});
+  }
 
   subtitle('report-volume','Relatórios distintos por '+grains[volume.grain].toLowerCase()+(volume.segment?' · '+dimensions[volume.segment]:''));
   if(!volume.segment)drawTrend('report-volume',current,'reports',volume.grain,volume.compare,'bar');
@@ -1065,13 +1080,19 @@ function renderOverview(){
   if(km.dimension==='date')drawTrend('km-trend',kmRows,km.metric,km.grain,km.compare,'line');
   else drawRank('km-trend','tech',km.metric,kmRows);
 
-  const recent=groups(current,'report','total').sort((a,b)=>b.rows[0].date.localeCompare(a.rows[0].date)||b.name-a.name).slice(0,8);
+  const recent=groups(current,'report','reports').sort((a,b)=>b.rows[0].date.localeCompare(a.rows[0].date)||b.name-a.name).slice(0,8);
   $('recent').innerHTML='<div class="table-wrap"><table class="data-table recent-table"><thead><tr><th>Relatório</th><th>Cliente / empresa</th><th>Técnico</th><th>Status</th><th><span class="visually-hidden">Ver relatório</span></th></tr></thead><tbody>'+
     recent.map((g,i)=>{const r=g.rows[0];return '<tr><td><b>'+reportNo(g.name)+'</b></td><td>'+esc(r.client||r.company)+'</td><td>'+esc(r.tech)+'</td><td><span class="report-status status-'+statuses.indexOf(r.status)+'">'+esc(r.status)+'</span></td><td>'+
       '<button class="icon-button" data-action="recent-pick" data-index="'+i+'" title="Visualizar '+reportNo(g.name)+'" aria-label="Visualizar '+reportNo(g.name)+'">'+icon('eye')+'</button></td></tr>'}).join('')+'</tbody></table></div>'+
     (recent.length?'':'<div class="chart-empty">Nenhum relatório nesta seleção.</div>');
-  action('recent-pick',el=>{const g=recent[+el.dataset.index];openContext(g.rows,'Relatório '+reportNo(g.name),'total','id')});
-  action('recent-records',()=>openContext(current,'Relatórios recentes · Listagem da seleção','reports','report'));
+  action('recent-pick',el=>{const g=recent[+el.dataset.index];
+    if(integrated&&!financeReady)return location.assign(window.LAB_BOOTSTRAP.urlPrefix+'/relatorios/'+g.rows[0].trip+'/');
+    openContext(g.rows,'Relatório '+reportNo(g.name),'total','id');
+  });
+  action('recent-records',()=>{
+    if(integrated&&!financeReady)return location.assign(window.LAB_BOOTSTRAP.urlPrefix+'/relatorios/');
+    openContext(current,'Relatórios recentes · Listagem da seleção','reports','report');
+  });
 }
 function mountPage(page){
   const content=$('content');
@@ -1079,7 +1100,9 @@ function mountPage(page){
   content.before($('spotlight'));
   content.querySelectorAll('select').forEach(x=>x.tomselect?.destroy());
   dispose(content);state.expanded.clear();
-  if(page==='overview'){
+  if(!financeReady&&page!=='overview'){
+    content.innerHTML=panel('finance-unavailable','Dados financeiros','', '<p class="chart-empty">'+financeNotice+'</p>');
+  }else if(page==='overview'){
     content.innerHTML=overviewMarkup();configureOverview();
   }else if(page==='expenses'){
     content.innerHTML=financeMarkup();
@@ -1758,6 +1781,7 @@ function renderPage(force=false){
   if(state.page==='overview'){
     renderOverview();refreshMap();return;
   }
+  if(!financeReady)return;
   if(state.page==='expenses'){
     drawFinance();return;
   }
@@ -2102,7 +2126,7 @@ function navigate(page){
   $('main-scroll').scrollTo({top:0,behavior:motion()?'smooth':'instant'});
   const [title,,sub]=nav[page];$('title').textContent=title;$('crumb').textContent=title;$('subtitle').textContent=sub;
   renderConnectedNavigation(changed);
-  $('open-studio').hidden=!['overview','expenses','clients','explorer'].includes(page);
+  $('open-studio').hidden=!financeReady;
   if(history.replaceState)history.replaceState(null,'','#'+page);
   update();
 }
@@ -2422,7 +2446,7 @@ document.addEventListener('click',e=>{
       return openContext(matching,'Despesas · '+categoryName+' · '+(el.dataset.period==='previous'?'comparação':'período atual'),'total');
     }
     case 'spot-close': return closeSpot();
-    case 'chart-studio': $('design').close();return studio.open();
+    case 'chart-studio': $('design').close();if(financeReady)return studio.open();return;
     case 'geo-reset': state.geo.state='';state.geo.city='';geoControls();return refreshMap(true);
     case 'geo-clear-city': state.geo.city='';geoControls();return refreshMap(true);
     case 'geo-apply': return applyGeo();
@@ -2551,7 +2575,7 @@ $('finance-detail').addEventListener('close',()=>{
   financeDialogAnchor=null;
 });
 $('more').addEventListener('click',showFilterDialog);
-$('open-studio').addEventListener('click',()=>studio.open());
+$('open-studio').addEventListener('click',()=>{if(financeReady)studio.open()});
 $('quick').addEventListener('change',e=>{choosePeriod(e.target.value);update()});
 $('compare').addEventListener('change',e=>{state.compare=e.target.value;update()});
 $('apply-period').addEventListener('click',()=>{
@@ -2567,26 +2591,27 @@ matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{
 async function init(){
   try{
     gsap.registerPlugin(Flip);
-    const source=integrated?fetch(window.LAB_BOOTSTRAP.apiBase+'?detail=items'):null;
+    const loadRows=async detail=>{
+      const response=await fetch(window.LAB_BOOTSTRAP.apiBase+'?detail='+detail);
+      if(!response.ok)throw new Error('Dashboard HTTP '+response.status);
+      return (await response.json()).rows;
+    };
+    const source=integrated?loadRows('operational').catch(()=>null):null;
+    const financeSource=integrated?loadRows('financial').catch(()=>null):null;
     const r=await fetch(geoAsset('catalog.json'));if(!r.ok)throw new Error('catálogo');
     geo=await r.json();
     if(integrated){
-      const response=await source;
-      if(!response.ok)throw new Error('Acesso ao dashboard: '+response.status);
-      rows=(await response.json()).rows;
+      const operational=await source;
+      rows=operational||[];
+      state.geo.metric='km';
+      if(!operational){$('error').hidden=false;$('error').textContent='Indicadores operacionais indisponíveis.';}
       labels={};
       const codes=new Map();
       for(const [code,uf,name,,,cities] of geo){
         labels[code]=name;codes.set(uf,code);
         for(const [id,city] of cities)labels[id]=city+' · '+uf;
       }
-      const byReport=new Map();
-      for(const row of rows){
-        row.state=codes.get(row.uf)||'Não localizado';
-        if(!byReport.has(row.report))byReport.set(row.report,[]);
-        byReport.get(row.report).push(row);
-      }
-      for(const group of byReport.values())setReportTotals(group);
+      for(const row of rows)row.state=codes.get(row.uf)||'Não localizado';
       document.querySelector('.footer').textContent='RV-v2 · Homologação · Dados protegidos';
       $('lab-badge').innerHTML='<span></span> Homologação';
       $('dataset').textContent=window.LAB_BOOTSTRAP.user.name;
@@ -2596,7 +2621,7 @@ async function init(){
     for(const g of geo)cityByState[g[0]]=g[5];
     datasetFilters=Object.fromEntries(Object.keys(dimensions).filter(k=>k!=='date').map(k=>[k,[...new Set(rows.map(r=>r[k]))].sort((a,b)=>label(a).localeCompare(label(b)))]));
     if(integrated){
-      datasetFilters.client=[...new Set(rows.flatMap(r=>r.clientAllocations.map(a=>a.client)))].sort();
+      datasetFilters.client=[...new Set(rows.flatMap(r=>r.clientNames||[]))].sort();
       datasetFilters.tech=[...new Set(rows.flatMap(r=>[r.tech,...r.team]))].sort();
     }
     $('base-filters').innerHTML=baseDimensions.map(filterField).join('');
@@ -2609,6 +2634,18 @@ async function init(){
       if(destination==='reports/corporate'&&route)showCorporateRequests();
       else if(route&&destination.startsWith('reports/create/'))selectWorkspace('studio',destination.split('/').pop());
       else navigate(Object.hasOwn(nav,destination)?destination:'overview');
+      financeSource.then(financial=>{
+        if(!financial?.length||!rows.length)return;
+        const byId=new Map(financial.map(row=>[row.id,row]));
+        if(!rows.every(row=>row.reportOnly||byId.has(row.id)))return;
+        financeReady=true;
+        rows=rows.map(row=>({...row,...byId.get(row.id),...(row.reportOnly?{cents:0,approvedCents:0,removedCents:0}:{})}));
+        const grouped=new Map();
+        for(const row of rows){if(!grouped.has(row.report))grouped.set(row.report,[]);grouped.get(row.report).push(row);}
+        for(const group of grouped.values())setReportTotals(group);
+        state.geo.metric='total';
+        if(state.workspace==='dashboard'){$('open-studio').hidden=false;update({refresh:true});}
+      });
     }
     else if(destination==='reports/create-v2')showLivingReport();
     else if(destination==='reports/create')showReportCreate();

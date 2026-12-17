@@ -148,7 +148,7 @@ export function filtered(rows,filters,start,end,ranges={}){
   const entries=Object.entries(filters).filter(([,values])=>values.length).map(([key,values])=>[key,new Set(values)]);
   const limits=Object.entries(ranges).filter(([key])=>Object.hasOwn(rangeLabels,key));
   const matches=(r,key,set)=>set.has(r[key])||(globalThis.LAB_BOOTSTRAP?.integrated&&(
-    (key==='client'&&r.clientAllocations?.some(a=>set.has(a.client)))||
+    (key==='client'&&(r.clientNames?.some(name=>set.has(name))||r.clientAllocations?.some(a=>set.has(a.client))))||
     (key==='tech'&&r.team?.some(name=>set.has(name)))));
   return rows.filter(r=>(!start||r.date>=start)&&(!end||r.date<=end)&&entries.every(([key,set])=>matches(r,key,set))&&
     limits.every(([k,[min,max]])=>(min==null||r[k]>=min)&&(max==null||r[k]<=max)));
