@@ -27,7 +27,11 @@ export async function travelFormData(draft, requestId, action, loadAttachment, o
       const base=prefix+'-'+index+'-';
       const {cliente_ids=[],tecnico_ids=[],...fields}=row;
       if(prefix==='cidades'&&!row.cidade&&!row.id){set(base+'DELETE','on');continue;}
-      for(const [key,val] of Object.entries(fields))set(base+key,typeof val==='object'?JSON.stringify(val):val);
+      for(const [key,val] of Object.entries(fields)){
+        const decimal=['valor','km','km_informado','km_calculado_api'].includes(key);
+        const normalized=decimal&&typeof val==='string'&&val.includes(',')?val.replaceAll('.','').replace(',','.'):val;
+        set(base+key,typeof normalized==='object'?JSON.stringify(normalized):normalized);
+      }
       set(base+'clientes',cliente_ids.join(','));
       set(base+'tecnicos',tecnico_ids.join(','));
       const uiIndex=entries.indexOf(row);
