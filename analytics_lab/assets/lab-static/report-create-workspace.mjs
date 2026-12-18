@@ -1,4 +1,4 @@
-import {travelFormData} from './travel-form.mjs';
+import {travelFormData} from './travel-form.mjs?v=2';
 import {installReportLiquidEffects,setMunicipalitySearchCatalog} from './report-liquid-controls.mjs?v=4';
 
 const GROUP_COMPANIES=[['blazius_e_lorenzetti','BLAZIUS E LORENZETTI'],['controlsul','CONTROLSUL'],['fiscalmax','FISCALMAX'],['casa_chico_de_pneus','CASA CHICO DE PNEUS']];
@@ -8,7 +8,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
   const KEY='report-creation-draft-v1';
   const today=new Date().toISOString().slice(0,10);
   const storedDraft=remote?null:storage.get(KEY,null);
-  let catalog=null,requestId=null,saving=false;
+  let catalog=null,requestId=null,saving=false,editId=null,original=null,revision='';
   const prefix=globalThis.LAB_BOOTSTRAP?.urlPrefix||'';
   const entityOptions=kind=>kind==='client'?catalog?.clients:catalog?.technicians;
   const choice=item=>item.nome+' · #'+item.id;
@@ -40,7 +40,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
   const money=value=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(value)||0);
   const dateLabel=value=>value?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeZone:'UTC'}).format(new Date(value+'T00:00:00Z')):'A definir';
   const entityRef=(kind,label)=>{const value=String(label||'').trim();if(remote)return entityOptions(kind)?.find(item=>choice(item)===value)?.id||'';return value?'lab:'+kind+':'+normalize(value).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''):''};
-  const entityLabel=(kind,ref)=>{const value=String(ref||'');if(!value.startsWith('lab:'+kind+':'))return value;const labels=kind==='client'?clients():kind==='technician'?techs():[];return labels.find(label=>entityRef(kind,label)===value)||''};
+  const entityLabel=(kind,ref)=>{const value=String(ref||'');if(remote){const entry=entityOptions(kind)?.find(item=>String(item.id)===value);return entry?choice(entry):'';}if(!value.startsWith('lab:'+kind+':'))return value;const labels=kind==='client'?clients():kind==='technician'?techs():[];return labels.find(label=>entityRef(kind,label)===value)||''};
   const typeCodes={'Administrativo':'administrativo','Institucional':'institucional','Operacional':'operacional','Treinamento':'treinamento'};
   const typeLabels=Object.fromEntries(Object.entries(typeCodes).map(([label,code])=>[code,label]));
   const refundCodes={'Reembolsável':'reembolsavel','Não reembolsável':'nao_reembolsavel'};
@@ -55,13 +55,13 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
       const reasons=Object.fromEntries(Object.entries(report.motivos_clientes||{}).map(([ref,value])=>[entityLabel('client',ref),value]).filter(([label])=>label));
       const cities=(report.cidades||[]).map(city=>{const place=findMunicipality(city.cidade,city.uf);return {municipalityRef:place?placeReference(place.city,place.uf):'',city:city.cidade||'',state:city.uf||'',locality:place?.locality||'',address:city.endereco||'',observation:city.observacao||''}});
       const expenses=(report.despesas||[]).map((item,index)=>({
-        id:ui.expenses?.[index]?.key||'expense-restored-'+index,date:item.data||'',type:item.tipo||'',description:item.descricao||'',value:item.valor||'',payer:item.quem_pagou||'tecnico',
+        id:ui.expenses?.[index]?.key||'expense-restored-'+index,dbId:item.id,date:item.data||'',type:item.tipo||'',description:item.descricao||'',value:item.valor||'',payer:item.quem_pagou||'tecnico',
         clients:(item.cliente_ids||[]).map(ref=>entityLabel('client',ref)).filter(Boolean),techs:(item.tecnico_ids||[]).map(ref=>entityLabel('technician',ref)).filter(Boolean),
         documentType:item.tipo_documento_comprovante||'',documentNumber:item.numero_documento_comprovante||'',observation:item.observacoes||'',hotelStart:item.data_inicio_hospedagem||'',hotelEnd:item.data_fim_hospedagem||'',
         attachments:ui.expenses?.[index]?.attachments||[],collapsed:!!ui.expenses?.[index]?.collapsed,
       }));
       const kmSegments=(report.trechos||[]).map((item,index)=>({
-        id:ui.kmSegments?.[index]?.key||'km-restored-'+index,date:item.data||'',origin:item.origem||'',destination:item.destino||'',
+        id:ui.kmSegments?.[index]?.key||'km-restored-'+index,dbId:item.id,date:item.data||'',origin:item.origem||'',destination:item.destino||'',
         originConfirmed:!!ui.kmSegments?.[index]?.originConfirmed,destinationConfirmed:!!ui.kmSegments?.[index]?.destinationConfirmed,
         originPoint:item.origem_lat&&item.origem_lon?{lat:item.origem_lat,lon:item.origem_lon,display_name:item.origem_endereco_completo||item.origem}:null,
         destinationPoint:item.destino_lat&&item.destino_lon?{lat:item.destino_lat,lon:item.destino_lon,display_name:item.destino_endereco_completo||item.destino}:null,
@@ -109,16 +109,16 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
       empresa_grupo:value.refund==='Não reembolsável'?legacyGroupCode(value.companyGroup):'',data_inicio:value.start,data_fim:value.end,valor_adiantamento:value.advance||'0',
       clientes_relatorio:value.refund==='Reembolsável'?value.clients.map(label=>entityRef('client',label)).filter(Boolean):[],
       motivos_clientes:value.refund==='Reembolsável'?Object.fromEntries(value.clients.map(label=>[entityRef('client',label),value.reasons[label]||''])):{},
-      cidades:value.cities.map(city=>({municipio:city.municipalityRef||'',cidade:city.city||'',uf:city.state||'',tipo_localidade:city.locality||'',endereco:city.address||'',ordem:value.cities.indexOf(city),observacao:city.observation||''})),
+      cidades:value.cities.map(city=>({id:city.dbId,municipio:city.municipalityRef||'',cidade:city.city||'',uf:city.state||'',tipo_localidade:city.locality||'',endereco:city.address||'',ordem:value.cities.indexOf(city),observacao:city.observation||''})),
       observacoes:value.observation||'',km_excedente_interno:value.internalKm[0]?.distance||'0',observacao_km_excedente:value.internalKm[0]?.observation||'',
       despesas:value.expenses.map((item,index)=>({
-        data:item.date,tipo:item.type,descricao:item.description,valor:item.value,quem_pagou:item.payer||'tecnico',data_inicio_hospedagem:item.hotelStart||'',data_fim_hospedagem:item.hotelEnd||'',
+        id:item.dbId,data:item.date,tipo:item.type,descricao:item.description,valor:item.value,quem_pagou:item.payer||'tecnico',data_inicio_hospedagem:item.hotelStart||'',data_fim_hospedagem:item.hotelEnd||'',
         tipo_documento_comprovante:item.documentType||'',numero_documento_comprovante:item.documentNumber||'',observacoes:item.observation||'',
         cliente_ids:(item.clients||[]).map(label=>entityRef('client',label)).filter(Boolean),tecnico_ids:(item.techs||[]).map(label=>entityRef('technician',label)).filter(Boolean),ordem:index,
       })),
       trechos:value.kmSegments.map((segment,index)=>{
         const origin=confirmedPoint(segment,'origin'),destination=confirmedPoint(segment,'destination');
-        return {data:segment.date,origem:segment.origin,origem_endereco_completo:origin?.display_name||'',origem_lat:origin?.lat||'',origem_lon:origin?.lon||'',
+        return {id:segment.dbId,data:segment.date,origem:segment.origin,origem_endereco_completo:origin?.display_name||'',origem_lat:origin?.lat||'',origem_lon:origin?.lon||'',
           destino:segment.destination,destino_endereco_completo:destination?.display_name||'',destino_lat:destination?.lat||'',destino_lon:destination?.lon||'',
           km:segment.distance,km_calculado_api:segment.calculatedDistance||'',km_informado:segment.source==='manual'?segment.distance:'',diferenca_km_percentual:'',
           fonte_calculo_rota:segment.source==='calculated'?'api':'manual',rota_geojson:segment.routeGeoJSON||{},valor_km:'',observacao:segment.observation||'',
@@ -136,8 +136,9 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     if(saving)return;
     saving=true;
     try{
-      const body=await travelFormData(serializeDraft(),requestId,action,loadBlob);
-      const saved=await remote.save(body);
+      const body=await travelFormData(serializeDraft(),requestId,action,loadBlob,original);
+      body.set('revision',revision);
+      const saved=await remote.save(body,editId);
       draft=null;root.hidden=true;onBack?.(saved);
     }catch(error){showToast(error.message);}
     finally{saving=false;}
@@ -905,8 +906,29 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     addExpense(false);
   },true);document.addEventListener('click',event=>{if(!event.target.closest('.create-expense-split'))closeExpenseAddMenu()});render();installReportLiquidEffects(root);}
   return {
-    async show(){if(remote){try{catalog=await remote.catalog();}catch(error){root.hidden=false;root.textContent=error.message;return;}catalog.municipalities=catalog.municipalities.map(item=>({code:item.id,city:item.nome,uf:item.uf,locality:item.tipo_localidade_padrao,label:item.nome+' - '+item.uf}));setMunicipalitySearchCatalog(municipalities());draft=emptyDraft();requestId=crypto.randomUUID();}
-      init();activeStep='general';root.hidden=false;render();history.replaceState(null,'','#reports/create');root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});},
+    async show(id=null){
+      if(remote){
+        try{
+          editId=id;original=null;revision='';
+          catalog=await remote.catalog(id);
+          catalog.municipalities=catalog.municipalities.map(item=>({code:item.id,city:item.nome,uf:item.uf,locality:item.tipo_localidade_padrao,label:item.nome+' - '+item.uf}));
+          setMunicipalitySearchCatalog(municipalities());
+          if(id){
+            const loaded=await remote.load(id);original=loaded.data;revision=loaded.revision;
+            draft=hydrateDraft(original);draft.cities.forEach((city,index)=>{city.dbId=original.report.cidades[index]?.id;});
+            draft.kmSegments.forEach(segment=>{segment.originConfirmed=Boolean(segment.origin);segment.destinationConfirmed=Boolean(segment.destination);});
+          }else draft=emptyDraft();
+          requestId=crypto.randomUUID();
+        }catch(error){
+          root.hidden=false;root.replaceChildren();
+          const back=document.createElement('button');back.type='button';back.className='button';back.textContent='Voltar aos relatórios';back.onclick=()=>onBack?.();
+          const message=document.createElement('p');message.setAttribute('role','alert');message.textContent=error.message;
+          root.append(message,back);return;
+        }
+      }
+      init();activeStep='general';root.hidden=false;render();history.replaceState(null,'',id?'#reports/edit/'+id:'#reports/create');
+      root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});
+    },
     hide(){clearTimeout(saveTimer);if(initialized){saveDraft();root.hidden=true;}},
     reset(){draft=emptyDraft();saveDraft();render();},
   };

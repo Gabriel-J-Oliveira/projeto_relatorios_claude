@@ -7,8 +7,8 @@ import {alpha,statusPalette} from './chart-styles.mjs?v=12';
 import {createStudio} from './chart-studio.mjs?v=13';
 import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance,sidebarDefaults,globalPalettes,globalPaletteKey,sidebarFinishes,sidebarMarkerSpeed,readPagePreferences} from './identity.mjs?v=13';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
-import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=4';
-  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=12';
+import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=5';
+  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=13';
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=1';
 import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
@@ -121,14 +121,14 @@ async function travelRequest(path='',options={}){
 }
 const reportsWorkspace=createReportsWorkspace({root:$('reports-workspace'),dialog:$('reports-dialog'),popover:$('reports-popover'),
   scroller:$('main-scroll'),getRecords:reportRecords,storage:local,esc,icon,icons,motion,onCreate:()=>showCreationMenu(),onCorporate:showCorporateRequests,
-  remote:integrated?{list:params=>travelRequest('?'+new URLSearchParams(params)),action:(id,action)=>travelRequest(id+'/'+action+'/',{method:'POST'})}:null,
+  remote:integrated?{list:params=>travelRequest('?'+new URLSearchParams(params)),action:(id,action)=>travelRequest(id+'/'+action+'/',{method:'POST'}),edit:id=>showReportCreate(id)}:null,
   onReview:(record,trigger)=>showFinancialReview(record,trigger),onConsult:(record,trigger)=>showFinancialConsultation(record,trigger)});
 const financialReview=createFinancialReview({root:$('financial-review-workspace'),getRecords:reportRecords,storage:local,icon,icons,
   motion,onBack:()=>selectWorkspace('reports'),onStatusChange:(id,status)=>reportsWorkspace.setStatus(id,status)});
 const financialConsultation=createFinancialConsultation({root:$('financial-consultation-workspace'),getRecords:reportRecords,icon,icons,getMesh,getGeo:()=>geo,
   motion,onBack:()=>selectWorkspace('reports')});
 const reportCreationWorkspace=createReportCreationWorkspace({root:$('report-create-workspace'),storage:local,getRecords:reportRecords,
-  remote:integrated?{catalog:()=>travelRequest('catalog/'),save:body=>travelRequest('create/',{method:'POST',body,headers:{'X-Relatorio-Async-Submit':'1'}})}:null,
+  remote:integrated?{catalog:id=>travelRequest('catalog/'+(id?'?report='+id:'')),load:id=>travelRequest(id+'/edit/'),save:(body,id)=>travelRequest(id?id+'/save/':'create/',{method:'POST',body,headers:{'X-Relatorio-Async-Submit':'1'}})}:null,
   getPlaces:()=>[...new Map(rows.map(row=>{const cityLabel=label(row.city),parts=cityLabel.split(' · '),state=geo.find(item=>item[0]===row.state);return [parts[0],{city:parts[0],uf:state?.[1]||''}]})).values()].sort((a,b)=>a.city.localeCompare(b.city,'pt-BR')),
   getMunicipalities:()=>geo.flatMap(state=>state[5].map(([code,city])=>({code,city,uf:state[1],locality:city===municipalityCapitals[state[1]]?'capital':'interior',label:city+' - '+state[1]}))).sort((a,b)=>a.city.localeCompare(b.city,'pt-BR')||a.uf.localeCompare(b.uf)),
   esc,icon,icons,motion,onBack:()=>selectWorkspace('reports')});
@@ -2059,7 +2059,7 @@ function showCreationMenu(openSubmenu=false){
   };
   dialog.show();icons();
 }
-function showReportCreate(){
+function showReportCreate(id=null){
   document.documentElement.classList.add('report-create-active');
   state.workspace='reports';
   $('dashboard-workspace').hidden=true;
@@ -2080,7 +2080,7 @@ function showReportCreate(){
   stopViewMotion();
   $('crumb').textContent='Novo relatório';
   $('main-scroll').scrollTo({top:0,behavior:'instant'});
-  reportCreationWorkspace.show();
+  reportCreationWorkspace.show(id);
 }
 function showCorporateRequests(){
   document.documentElement.classList.remove('report-create-active');
@@ -2642,6 +2642,7 @@ async function init(){
       const route=window.LAB_BOOTSTRAP.routes.find(r=>r.href.endsWith('#'+destination));
       if(destination==='reports'&&allowed.reports)selectWorkspace('reports');
       else if(destination==='reports/create'&&allowed.travel_create)showReportCreate();
+      else if(/^reports\/edit\/\d+$/.test(destination))showReportCreate(Number(destination.split('/').at(-1)));
       else if(destination==='reports/corporate'&&route)showCorporateRequests();
       else if(route&&destination.startsWith('reports/create/'))selectWorkspace('studio',destination.split('/').pop());
       else navigate(Object.hasOwn(nav,destination)?destination:'overview');

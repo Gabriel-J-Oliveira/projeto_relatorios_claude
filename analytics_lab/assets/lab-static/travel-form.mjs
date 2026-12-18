@@ -1,5 +1,5 @@
 // Translate the V1 model to the official multipart formset contract.
-export async function travelFormData(draft, requestId, action, loadAttachment){
+export async function travelFormData(draft, requestId, action, loadAttachment, original){
   const {report,ui}=draft;
   const data=new FormData();
   const set=(key,value)=>data.set(key,value??'');
@@ -16,17 +16,21 @@ export async function travelFormData(draft, requestId, action, loadAttachment){
     set('uf_atendimento',primary.uf);
     set('tipo_localidade',primary.tipo_localidade);
   }
-  for(const [prefix,rows] of Object.entries({cidades,despesas,trechos})){
+  for(const [prefix,entries] of Object.entries({cidades,despesas,trechos})){
+    const previous=original?.report[prefix]?.filter(row=>row.id)||[];
+    const byId=new Map(entries.filter(row=>row.id).map(row=>[row.id,row]));
+    const rows=previous.map(row=>byId.get(row.id)||{id:row.id,DELETE:'on'}).concat(entries.filter(row=>!row.id));
     set(prefix+'-TOTAL_FORMS',rows.length);
-    set(prefix+'-INITIAL_FORMS',0);
+    set(prefix+'-INITIAL_FORMS',previous.length);
     for(const [index,row] of rows.entries()){
       const base=prefix+'-'+index+'-';
       const {cliente_ids=[],tecnico_ids=[],...fields}=row;
-      if(prefix==='cidades'&&!row.cidade){set(base+'DELETE','on');continue;}
+      if(prefix==='cidades'&&!row.cidade&&!row.id){set(base+'DELETE','on');continue;}
       for(const [key,val] of Object.entries(fields))set(base+key,typeof val==='object'?JSON.stringify(val):val);
       set(base+'clientes',cliente_ids.join(','));
       set(base+'tecnicos',tecnico_ids.join(','));
-      if(prefix==='despesas')for(const file of ui.expenses[index]?.attachments||[]){
+      const uiIndex=entries.indexOf(row);
+      if(prefix==='despesas')for(const file of ui.expenses[uiIndex]?.attachments||[]){
         const blob=!file.invalid&&await loadAttachment(file.key);
         if(!blob)throw new Error('Comprovante indisponível: '+file.name);
         data.append(base+'comprovante',blob,file.name);

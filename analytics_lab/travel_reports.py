@@ -170,12 +170,23 @@ def travel_action(request, pk, action):
 @login_required
 @exigir_acesso_erp
 def travel_catalog(request):
-    if not usuario_pode_criar_relatorio(request.user):
+    pk = request.GET.get("report")
+    if pk and not pk.isdecimal():
+        return JsonResponse({"error": "Identificador inválido."}, status=400)
+    permitted = (usuario_pode_editar_relatorio(request.user, get_object_or_404(reports_for(request.user), pk=pk))
+                 if pk else usuario_pode_criar_relatorio(request.user))
+    if not permitted:
         raise PermissionDenied
+    client_ids = []
+    technician_ids = []
+    if pk:
+        rv = get_object_or_404(reports_for(request.user), pk=pk)
+        client_ids = [client.pk for client in rv.clientes_exibicao()]
+        technician_ids = [tech.pk for tech in rv.tecnicos_exibicao()]
     return JsonResponse({
         "kmRate": str(valor_km_reembolso_tecnico()),
-        "clients": list(Cliente.objects.filter(ativo=True).order_by("nome").values("id", "nome")),
-        "technicians": list(Tecnico.objects.filter(ativo=True).order_by("nome").values("id", "nome")),
+        "clients": list(Cliente.objects.filter(Q(ativo=True) | Q(pk__in=client_ids)).order_by("nome").values("id", "nome")),
+        "technicians": list(Tecnico.objects.filter(Q(ativo=True) | Q(pk__in=technician_ids)).order_by("nome").values("id", "nome")),
         "municipalities": list(Municipio.objects.filter(ativo=True).values(
             "id", "nome", "uf", "tipo_localidade_padrao")),
     })
@@ -185,10 +196,10 @@ def travel_catalog(request):
 @require_POST
 @login_required
 @exigir_acesso_erp
-def travel_create(request):
+def travel_create(request, pk=None):
     from relatorios.views import relatorio_form_view
 
-    if not usuario_pode_criar_relatorio(request.user):
+    if pk is None and not usuario_pode_criar_relatorio(request.user):
         raise PermissionDenied
     try:
         key = "rv-v2-receipt-" + uuid.UUID(request.POST.get("request_id", "")).hex
@@ -200,7 +211,16 @@ def travel_create(request):
         receipt = RelatorioAutoSave.objects.filter(usuario=request.user, chave=key).first()
         if receipt:
             return JsonResponse(receipt.payload)
-        response = relatorio_form_view(request)
+        if pk is not None:
+            current = get_object_or_404(queryset_relatorios_visiveis(
+                request.user, RelatorioTecnico.objects.select_for_update()), pk=pk)
+            if not usuario_pode_editar_relatorio(request.user, current):
+                raise PermissionDenied
+            if request.POST.get("revision") != current.atualizado_em.isoformat():
+                return JsonResponse({"error": "Este relatório mudou. Reabra antes de salvar."}, status=409)
+            if not edit_supported(current):
+                return JsonResponse({"error": "Este relatório contém dados ainda não editáveis no RV-v2."}, status=409)
+        response = relatorio_form_view(request, pk=pk)
         if response.status_code == 302:
             match = re.search(r"/relatorios/(\d+)/$", response.url)
             if match:
@@ -211,3 +231,52 @@ def travel_create(request):
         if response.headers.get("Content-Type", "").startswith("application/json"):
             return response
         return JsonResponse({"error": "O ERP não confirmou a gravação."}, status=422)
+
+
+def edit_supported(rv):
+    return not (
+        rv.anexos.exists()
+        or rv.despesas.exclude(comprovante="").exclude(comprovante__isnull=True).exists()
+        or rv.trechos.exclude(comprovante="").exclude(comprovante__isnull=True).exists()
+        or rv.cidade_internacional_atendimento_id
+        or rv.cidades_atendimento.filter(cidade_internacional__isnull=False).exists()
+        or (not rv.cidades_atendimento.exists() and not rv.municipio_atendimento_id and bool(rv.cidade_atendimento))
+    )
+
+
+@never_cache
+@require_GET
+@login_required
+@exigir_acesso_erp
+def travel_edit_data(request, pk):
+    from relatorios.services.clientes_relatorio_service import obter_motivos_clientes_relatorio
+
+    rv = get_object_or_404(reports_for(request.user), pk=pk)
+    if not usuario_pode_editar_relatorio(request.user, rv):
+        raise PermissionDenied
+    def item(obj, fields):
+        return {key: getattr(obj, key) for key in fields.split()}
+
+    expenses = list(rv.despesas.order_by("pk"))
+    legs = list(rv.trechos.order_by("pk"))
+    cities = list(rv.cidades_atendimento.order_by("pk"))
+    # Preserve evidence and unsupported fields rather than silently rewriting them.
+    if not edit_supported(rv):
+        return JsonResponse({"error": "A edição de RVs com comprovantes existentes ou cidades internacionais ainda não está disponível neste formulário."}, status=409)
+    city_rows = [{**item(c, "cidade uf tipo_localidade endereco ordem observacao"), "municipio": c.municipio_id, "id": c.pk} for c in cities]
+    return JsonResponse({
+        "revision": rv.atualizado_em.isoformat(), "data": {"schemaVersion": 2, "report": {
+            **item(rv, "tipo_relatorio tipo_reembolso empresa_grupo data_inicio data_fim valor_adiantamento observacoes km_excedente_interno observacao_km_excedente"),
+            "tecnico_responsavel": rv.tecnico_responsavel_id, "tecnico_reembolso": rv.tecnico_reembolso_id,
+            "tecnicos_equipe": list(rv.tecnicos_adicionais.values_list("pk", flat=True)),
+            "clientes_relatorio": [c.pk for c in rv.clientes_exibicao()],
+            "motivos_clientes": obter_motivos_clientes_relatorio(rv),
+            "cidades": city_rows or ([{"cidade": rv.cidade_atendimento, "uf": rv.uf_atendimento,
+                                     "municipio": rv.municipio_atendimento_id}] if rv.municipio_atendimento_id else []),
+            "despesas": [{**item(d, "data tipo descricao valor quem_pagou data_inicio_hospedagem data_fim_hospedagem tipo_documento_comprovante numero_documento_comprovante observacoes"),
+                          "id": d.pk, "cliente_ids": list(d.clientes_vinculados.values_list("cliente_id", flat=True)),
+                          "tecnico_ids": list(d.tecnicos_vinculados.values_list("tecnico_id", flat=True))} for d in expenses],
+            "trechos": [{**item(t, "data origem origem_endereco_completo origem_lat origem_lon destino destino_endereco_completo destino_lat destino_lon km km_calculado_api km_informado fonte_calculo_rota rota_geojson observacao"),
+                         "id": t.pk, "cliente_ids": list(t.clientes_vinculados.values_list("cliente_id", flat=True))} for t in legs],
+        }},
+    })

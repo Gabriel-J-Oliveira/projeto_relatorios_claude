@@ -224,7 +224,7 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
       (!remote&&[statuses[1],statuses[2]].includes(record.status)?button('open-report','arrow-up-right','Abrir conferência financeira '+recordName(record),{attr:encoded}):
         !remote&&['Aprovado','Rejeitado'].includes(record.status)?button('open-report','arrow-up-right','Consultar relatório final '+recordName(record),{attr:encoded}):'')+
       (duplicable(record)?button('duplicate','copy','Duplicar '+recordName(record),{attr:encoded}):'')+
-      (!remote&&editable(record)?button('edit','pencil','Editar '+recordName(record),{attr:encoded}):'')+
+      (editable(record)?button('edit','pencil','Editar '+recordName(record),{attr:encoded}):'')+
       ((record.actions?.delete??(record.status===statuses[0]))?button('delete','trash-2','Excluir rascunho '+recordName(record),{attr:encoded}):'')+
       '</div></td></tr>';
   }
@@ -448,7 +448,12 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
       }
       case 'new':return onCreate?onCreate(trigger):edit(null,trigger);
       case 'corporate':return onCorporate?.();
-      case 'edit':if(!remote&&record&&editable(record))edit(record,trigger);return;
+      case 'edit':
+        if(record&&editable(record)){
+          if(remote){closeDialog();return remote.edit(record.id);}
+          edit(record,trigger);
+        }
+        return;
       case 'duplicate': {
         if(!record||!duplicable(record))return;
         if(remote){
