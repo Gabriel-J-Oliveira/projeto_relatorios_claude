@@ -860,7 +860,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     if(field==='city'){
       city.internationalId='';
       if(remote&&/^international:\d+$/.test(target.value)){
-        city.internationalId=target.value.split(':')[1];city.city=target.selectedOptions[0]?.textContent||'';
+        city.internationalId=target.value.split(':')[1];city.city=target.tomselect?.options[target.value]?.text||target.selectedOptions[0]?.textContent||'';
         city.state='';city.locality='internacional';city.municipalityRef='';
       }else{
         const query=normalize(target.value).trim(),place=municipalities().find(item=>typeof item!=='string'&&normalize(municipalityLabel(item))===query);

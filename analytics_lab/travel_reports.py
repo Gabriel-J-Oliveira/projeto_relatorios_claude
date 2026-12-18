@@ -255,6 +255,19 @@ def travel_create(request, pk=None):
                 request.POST = request.POST.copy()
                 request.POST["clientes_relatorio"] = str(company.pk)
                 request.POST[f"motivo_cliente_{company.pk}"] = request.POST.get("motivo", "")
+        international = {
+            field: int(value) for field, value in request.POST.items()
+            if re.fullmatch(r"cidades-\d+-cidade_internacional", field) and value.isdecimal() and len(value) < 12
+        }
+        if international:
+            request.POST = request.POST.copy()
+            places = CidadeInternacional.objects.filter(ativo=True).in_bulk(international.values())
+            for field, city_id in international.items():
+                city = places.get(city_id)
+                if city:
+                    prefix = field.removesuffix("cidade_internacional")
+                    request.POST[prefix+"pais_iso"] = city.pais_id
+                    request.POST[prefix+"divisao_internacional"] = str(city.divisao_id or "")
         response = relatorio_form_view(request, pk=pk)
         if response.status_code == 302:
             match = re.search(r"/relatorios/(\d+)/$", response.url)
