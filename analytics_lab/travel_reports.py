@@ -1,4 +1,5 @@
 """Operational read model and RV actions for the integrated workspace."""
+import json
 import re
 import uuid
 from datetime import date
@@ -12,9 +13,9 @@ from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
-from relatorios.models import Cliente, Municipio, RelatorioAutoSave, RelatorioTecnico, StatusRelatorio, Tecnico
+from relatorios.models import CidadeInternacional, Cliente, Municipio, RelatorioAutoSave, RelatorioTecnico, StatusRelatorio, Tecnico
 from relatorios.services.autorizacao_service import (
     exigir_acesso_erp,
     queryset_relatorios_visiveis,
@@ -78,7 +79,7 @@ def serialize_report(rv, user):
         "refund": rv.get_tipo_reembolso_display(), "status": rv.get_status_display(),
         "km": float(rv.total_km_percorrido),
         "actions": {
-            "edit": usuario_pode_editar_relatorio(user, rv),
+            "edit": usuario_pode_editar_relatorio(user, rv) and edit_supported(rv),
             "duplicate": rv.status != StatusRelatorio.AJUSTE and usuario_pode_duplicar_relatorio(user, rv),
             "delete": usuario_pode_excluir_rascunho(user, rv),
         },
@@ -227,6 +228,7 @@ def travel_create(request, pk=None):
                 report = get_object_or_404(reports_for(request.user), pk=int(match[1]))
                 payload = {"id": report.pk, "identifier": report.identificador, "status": report.get_status_display()}
                 RelatorioAutoSave.objects.create(usuario=request.user, chave=key, relatorio=report, payload=payload)
+                RelatorioAutoSave.objects.filter(usuario=request.user, chave=autosave_key(pk)).delete()
                 return JsonResponse(payload, status=201)
         if response.headers.get("Content-Type", "").startswith("application/json"):
             return response
@@ -238,10 +240,64 @@ def edit_supported(rv):
         rv.anexos.exists()
         or rv.despesas.exclude(comprovante="").exclude(comprovante__isnull=True).exists()
         or rv.trechos.exclude(comprovante="").exclude(comprovante__isnull=True).exists()
-        or rv.cidade_internacional_atendimento_id
-        or rv.cidades_atendimento.filter(cidade_internacional__isnull=False).exists()
-        or (not rv.cidades_atendimento.exists() and not rv.municipio_atendimento_id and bool(rv.cidade_atendimento))
+        or (not rv.cidades_atendimento.exists() and not (rv.municipio_atendimento_id or rv.cidade_internacional_atendimento_id) and bool(rv.cidade_atendimento))
     )
+
+
+def autosave_key(pk):
+    return f"rv-v2-draft-{pk or 'new'}"
+
+
+@never_cache
+@require_GET
+@login_required
+@exigir_acesso_erp
+def travel_localities(request):
+    from relatorios.models import normalizar_texto_busca
+
+    query = normalizar_texto_busca(request.GET.get("q", "").strip()[:100])
+    if len(query) < 3:
+        return JsonResponse({"cities": []})
+    cities = CidadeInternacional.objects.filter(
+        ativo=True, pais__ativo=True, nome_normalizado__icontains=query,
+    ).select_related("pais", "divisao").order_by("nome", "pk")[:30]
+    return JsonResponse({"cities": [{"id": c.pk, "name": c.nome, "label": str(c)} for c in cities]})
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+@login_required
+@exigir_acesso_erp
+def travel_autosave(request, pk=None):
+    key = autosave_key(pk)
+    with transaction.atomic():
+        get_user_model().objects.select_for_update().get(pk=request.user.pk)
+        rv = get_object_or_404(reports_for(request.user), pk=pk) if pk else None
+        if rv:
+            if not usuario_pode_editar_relatorio(request.user, rv) or not edit_supported(rv):
+                raise PermissionDenied
+        elif not usuario_pode_criar_relatorio(request.user):
+            raise PermissionDenied
+        current = RelatorioAutoSave.objects.filter(usuario=request.user, chave=key).first()
+        revision = current.atualizado_em.isoformat() if current else ""
+        source_revision = rv.atualizado_em.isoformat() if rv else ""
+        if request.method == "GET":
+            payload = current.payload if current and current.payload.get("source") == source_revision else None
+            return JsonResponse({"revision": revision, "draft": payload})
+        if len(request.body) > 500_000:
+            return JsonResponse({"error": "Rascunho acima do limite de autosave."}, status=413)
+        try:
+            payload = json.loads(request.body)
+            if not isinstance(payload, dict) or not isinstance(payload.get("draft"), dict):
+                raise ValueError
+        except ValueError:
+            return JsonResponse({"error": "Rascunho inválido."}, status=400)
+        if payload.get("revision") != revision or payload.get("source") != source_revision:
+            return JsonResponse({"error": "O rascunho mudou em outra sessão. Reabra antes de salvar."}, status=409)
+        current, _ = RelatorioAutoSave.objects.update_or_create(usuario=request.user, chave=key, defaults={
+            "relatorio": rv, "payload": {"draft": payload["draft"], "source": source_revision},
+        })
+        return JsonResponse({"revision": current.atualizado_em.isoformat()})
 
 
 @never_cache
@@ -262,8 +318,14 @@ def travel_edit_data(request, pk):
     cities = list(rv.cidades_atendimento.order_by("pk"))
     # Preserve evidence and unsupported fields rather than silently rewriting them.
     if not edit_supported(rv):
-        return JsonResponse({"error": "A edição de RVs com comprovantes existentes ou cidades internacionais ainda não está disponível neste formulário."}, status=409)
-    city_rows = [{**item(c, "cidade uf tipo_localidade endereco ordem observacao"), "municipio": c.municipio_id, "id": c.pk} for c in cities]
+        return JsonResponse({"error": "Este RV tem comprovantes existentes ou uma localidade legada ainda não editável neste formulário."}, status=409)
+    city_rows = [{**item(c, "cidade uf tipo_localidade endereco ordem observacao"),
+                  "municipio": c.municipio_id, "cidade_internacional": c.cidade_internacional_id,
+                  "id": c.pk, "label": str(c)} for c in cities]
+    if not city_rows and (rv.municipio_atendimento_id or rv.cidade_internacional_atendimento_id):
+        city_rows = [{"cidade": rv.cidade_atendimento, "uf": rv.uf_atendimento,
+                      "municipio": rv.municipio_atendimento_id,
+                      "cidade_internacional": rv.cidade_internacional_atendimento_id}]
     return JsonResponse({
         "revision": rv.atualizado_em.isoformat(), "data": {"schemaVersion": 2, "report": {
             **item(rv, "tipo_relatorio tipo_reembolso empresa_grupo data_inicio data_fim valor_adiantamento observacoes km_excedente_interno observacao_km_excedente"),
@@ -271,8 +333,7 @@ def travel_edit_data(request, pk):
             "tecnicos_equipe": list(rv.tecnicos_adicionais.values_list("pk", flat=True)),
             "clientes_relatorio": [c.pk for c in rv.clientes_exibicao()],
             "motivos_clientes": obter_motivos_clientes_relatorio(rv),
-            "cidades": city_rows or ([{"cidade": rv.cidade_atendimento, "uf": rv.uf_atendimento,
-                                     "municipio": rv.municipio_atendimento_id}] if rv.municipio_atendimento_id else []),
+            "cidades": city_rows,
             "despesas": [{**item(d, "data tipo descricao valor quem_pagou data_inicio_hospedagem data_fim_hospedagem tipo_documento_comprovante numero_documento_comprovante observacoes"),
                           "id": d.pk, "cliente_ids": list(d.clientes_vinculados.values_list("cliente_id", flat=True)),
                           "tecnico_ids": list(d.tecnicos_vinculados.values_list("tecnico_id", flat=True))} for d in expenses],

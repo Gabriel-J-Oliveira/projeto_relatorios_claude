@@ -11,7 +11,8 @@ export async function travelFormData(draft, requestId, action, loadAttachment, o
   for(const [id,reason] of Object.entries(motivos_clientes))set('motivo_cliente_'+id,reason);
   const primary=cidades.find(city=>city.cidade);
   if(primary){
-    set('municipio_atendimento',primary.municipio);
+    set('municipio_atendimento',primary.cidade_internacional?'':primary.municipio);
+    set('cidade_internacional_atendimento',primary.cidade_internacional);
     set('cidade_atendimento',primary.cidade);
     set('uf_atendimento',primary.uf);
     set('tipo_localidade',primary.tipo_localidade);

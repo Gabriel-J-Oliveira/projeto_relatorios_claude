@@ -1,8 +1,10 @@
 const SELECTOR = 'select:not([multiple]):not([data-native-select])';
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 let municipalityCatalog = [];
+let internationalSearch = null;
 
-export function setMunicipalitySearchCatalog(places) {
+export function setMunicipalitySearchCatalog(places, search=null) {
+  internationalSearch=search;
   municipalityCatalog = (places || []).map(place => {
     const label = typeof place === 'string' ? place : place.label || `${place.city} - ${place.uf}`;
     const locality = typeof place === 'string' ? '' : place.locality === 'capital' ? 'Capital' : place.locality === 'interior' ? 'Interior' : '';
@@ -59,7 +61,11 @@ export function installReportLiquidEffects(root, {scopeSelector = null} = {}) {
         load(query, callback) {
           const term = query.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').trim();
           if (term.length < 3) return callback();
-          callback(municipalityCatalog.filter(place => place.normalized.includes(term)).slice(0, 100));
+          const local=municipalityCatalog.filter(place => place.normalized.includes(term)).slice(0, 70);
+          if(!internationalSearch)return callback(local);
+          internationalSearch(query).then(cities=>callback(local.concat(cities.map(city=>({
+            value:'international:'+city.id,text:city.label,locality:'Internacional',
+          }))))).catch(()=>callback(local));
         },
         render: {
           option(item, escape) { return '<div class="municipality-option"><span>' + escape(item.text) + '</span>' + (item.locality ? '<small>' + escape(item.locality) + '</small>' : '') + '</div>'; },

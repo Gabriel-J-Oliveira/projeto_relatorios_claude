@@ -8,7 +8,7 @@ import {createStudio} from './chart-studio.mjs?v=13';
 import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance,sidebarDefaults,globalPalettes,globalPaletteKey,sidebarFinishes,sidebarMarkerSpeed,readPagePreferences} from './identity.mjs?v=13';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
 import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=5';
-  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=13';
+  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=15';
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=1';
 import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
@@ -128,7 +128,10 @@ const financialReview=createFinancialReview({root:$('financial-review-workspace'
 const financialConsultation=createFinancialConsultation({root:$('financial-consultation-workspace'),getRecords:reportRecords,icon,icons,getMesh,getGeo:()=>geo,
   motion,onBack:()=>selectWorkspace('reports')});
 const reportCreationWorkspace=createReportCreationWorkspace({root:$('report-create-workspace'),storage:local,getRecords:reportRecords,
-  remote:integrated?{catalog:id=>travelRequest('catalog/'+(id?'?report='+id:'')),load:id=>travelRequest(id+'/edit/'),save:(body,id)=>travelRequest(id?id+'/save/':'create/',{method:'POST',body,headers:{'X-Relatorio-Async-Submit':'1'}})}:null,
+  remote:integrated?{catalog:id=>travelRequest('catalog/'+(id?'?report='+id:'')),load:id=>travelRequest(id+'/edit/'),
+    localities:async query=>(await travelRequest('localities/?'+new URLSearchParams({q:query}))).cities,
+    autosave:(id,payload)=>travelRequest((id?id+'/':'')+'autosave/',payload?{method:'POST',body:JSON.stringify(payload),headers:{'Content-Type':'application/json'}}:{}),
+    save:(body,id)=>travelRequest(id?id+'/save/':'create/',{method:'POST',body,headers:{'X-Relatorio-Async-Submit':'1'}})}:null,
   getPlaces:()=>[...new Map(rows.map(row=>{const cityLabel=label(row.city),parts=cityLabel.split(' · '),state=geo.find(item=>item[0]===row.state);return [parts[0],{city:parts[0],uf:state?.[1]||''}]})).values()].sort((a,b)=>a.city.localeCompare(b.city,'pt-BR')),
   getMunicipalities:()=>geo.flatMap(state=>state[5].map(([code,city])=>({code,city,uf:state[1],locality:city===municipalityCapitals[state[1]]?'capital':'interior',label:city+' - '+state[1]}))).sort((a,b)=>a.city.localeCompare(b.city,'pt-BR')||a.uf.localeCompare(b.uf)),
   esc,icon,icons,motion,onBack:()=>selectWorkspace('reports')});

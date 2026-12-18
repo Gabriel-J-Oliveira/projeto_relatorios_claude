@@ -6,12 +6,15 @@ from django.contrib.auth import views as auth_views
 from django.views.generic import RedirectView
 from relatorios.views_csrf import LoginViewSeguro
 from analytics_lab.integrated import integrated_dashboard_data, integrated_lab
-from analytics_lab.travel_reports import travel_action, travel_catalog, travel_create, travel_edit_data, travel_list
+from analytics_lab.travel_reports import travel_action, travel_autosave, travel_catalog, travel_create, travel_edit_data, travel_list, travel_localities
 
 urlpatterns = [
     path("analytics-lab/api/travel/", travel_list, name="lab_travel_list"),
     path("analytics-lab/api/travel/catalog/", travel_catalog, name="lab_travel_catalog"),
+    path("analytics-lab/api/travel/localities/", travel_localities, name="lab_travel_localities"),
     path("analytics-lab/api/travel/create/", travel_create, name="lab_travel_create"),
+    path("analytics-lab/api/travel/autosave/", travel_autosave, name="lab_travel_new_autosave"),
+    path("analytics-lab/api/travel/<int:pk>/autosave/", travel_autosave, name="lab_travel_edit_autosave"),
     path("analytics-lab/api/travel/<int:pk>/edit/", travel_edit_data, name="lab_travel_edit_data"),
     path("analytics-lab/api/travel/<int:pk>/save/", travel_create, name="lab_travel_save"),
     path("analytics-lab/api/travel/<int:pk>/<str:action>/", travel_action, name="lab_travel_action"),

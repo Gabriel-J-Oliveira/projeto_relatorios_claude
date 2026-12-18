@@ -1,5 +1,5 @@
 import {travelFormData} from './travel-form.mjs?v=2';
-import {installReportLiquidEffects,setMunicipalitySearchCatalog} from './report-liquid-controls.mjs?v=4';
+import {installReportLiquidEffects,setMunicipalitySearchCatalog} from './report-liquid-controls.mjs?v=5';
 
 const GROUP_COMPANIES=[['blazius_e_lorenzetti','BLAZIUS E LORENZETTI'],['controlsul','CONTROLSUL'],['fiscalmax','FISCALMAX'],['casa_chico_de_pneus','CASA CHICO DE PNEUS']];
 const STEPS=[['Dados Gerais','clipboard-list'],['Despesas','receipt-text'],['Quilometragem','route'],['Resumo','list-check']];
@@ -8,7 +8,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
   const KEY='report-creation-draft-v1';
   const today=new Date().toISOString().slice(0,10);
   const storedDraft=remote?null:storage.get(KEY,null);
-  let catalog=null,requestId=null,saving=false,editId=null,original=null,revision='';
+  let catalog=null,requestId=null,saving=false,editId=null,original=null,revision='',autosaveRevision='',pendingAuto=null;
   const prefix=globalThis.LAB_BOOTSTRAP?.urlPrefix||'';
   const entityOptions=kind=>kind==='client'?catalog?.clients:catalog?.technicians;
   const choice=item=>item.nome+' · #'+item.id;
@@ -53,7 +53,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
       const clientsSelected=(report.clientes_relatorio||[]).map(ref=>entityLabel('client',ref)).filter(Boolean);
       const technicians=(report.tecnicos_equipe||[]).map(ref=>entityLabel('technician',ref)).filter(Boolean);
       const reasons=Object.fromEntries(Object.entries(report.motivos_clientes||{}).map(([ref,value])=>[entityLabel('client',ref),value]).filter(([label])=>label));
-      const cities=(report.cidades||[]).map(city=>{const place=findMunicipality(city.cidade,city.uf);return {municipalityRef:place?placeReference(place.city,place.uf):'',city:city.cidade||'',state:city.uf||'',locality:place?.locality||'',address:city.endereco||'',observation:city.observacao||''}});
+      const cities=(report.cidades||[]).map(city=>{const place=findMunicipality(city.cidade,city.uf);return {internationalId:city.cidade_internacional||'',municipalityRef:place?placeReference(place.city,place.uf):'',city:(city.cidade_internacional?city.label:'')||city.cidade||'',state:city.uf||'',locality:city.cidade_internacional?'internacional':place?.locality||'',address:city.endereco||'',observation:city.observacao||''}});
       const expenses=(report.despesas||[]).map((item,index)=>({
         id:ui.expenses?.[index]?.key||'expense-restored-'+index,dbId:item.id,date:item.data||'',type:item.tipo||'',description:item.descricao||'',value:item.valor||'',payer:item.quem_pagou||'tecnico',
         clients:(item.cliente_ids||[]).map(ref=>entityLabel('client',ref)).filter(Boolean),techs:(item.tecnico_ids||[]).map(ref=>entityLabel('technician',ref)).filter(Boolean),
@@ -96,7 +96,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     const matches=municipalities().filter(place=>{if(typeof place==='string')return normalize(place)===query;const name=normalize(place.city||''),label=normalize(municipalityLabel(place));return (name===query||label===query)&&(!uf||String(place.uf||'').toUpperCase()===uf)});
     return matches.length===1?matches[0]:matches.find(place=>normalize(municipalityLabel(place))===query)||null;
   }
-  function cityHeaderLabel(city){const place=findMunicipality(city.city,city.state);return place?municipalityLabel(place)+' · '+localityLabel(place.locality):city.city?city.city+(city.state?' - '+city.state:'')+' · selecione um município':'Selecione um município';}
+  function cityHeaderLabel(city){if(city.internationalId)return 'Internacional';const place=findMunicipality(city.city,city.state);return place?municipalityLabel(place)+' · '+localityLabel(place.locality):city.city?city.city+(city.state?' - '+city.state:'')+' · selecione um município':'Selecione um município';}
   function updateCityHeader(index){const city=data().cities[index],row=qs('.create-city[data-city-index="'+index+'"]');if(!city||!row)return;const title=qs('.create-city-title strong',row),meta=qs('.create-city-title small',row);if(title)title.textContent=city.city||'Nova cidade';if(meta)meta.textContent=cityHeaderLabel(city)}
   function updateCityCount(){const count=data().cities.filter(city=>city.city.trim()).length,node=qs('[data-section-heading="create-section-cities"] .create-section-meta');if(node)node.textContent=String(count).padStart(2,'0')+' '+(count===1?'LOCALIDADE':'LOCALIDADES')}
   function revealListRow(row,onComplete){if(!row){onComplete?.();return}if(!motionOK()||!window.gsap){onComplete?.();return}window.gsap.fromTo(row,{opacity:0,y:14},{opacity:1,y:0,duration:.4,ease:'power2.out',overwrite:true,clearProps:'opacity,transform',onComplete})}
@@ -109,7 +109,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
       empresa_grupo:value.refund==='Não reembolsável'?legacyGroupCode(value.companyGroup):'',data_inicio:value.start,data_fim:value.end,valor_adiantamento:value.advance||'0',
       clientes_relatorio:value.refund==='Reembolsável'?value.clients.map(label=>entityRef('client',label)).filter(Boolean):[],
       motivos_clientes:value.refund==='Reembolsável'?Object.fromEntries(value.clients.map(label=>[entityRef('client',label),value.reasons[label]||''])):{},
-      cidades:value.cities.map(city=>({id:city.dbId,municipio:city.municipalityRef||'',cidade:city.city||'',uf:city.state||'',tipo_localidade:city.locality||'',endereco:city.address||'',ordem:value.cities.indexOf(city),observacao:city.observation||''})),
+      cidades:value.cities.map(city=>({id:city.dbId,municipio:city.municipalityRef||'',cidade_internacional:city.internationalId||'',cidade:city.city||'',uf:city.state||'',tipo_localidade:city.locality||'',endereco:city.address||'',ordem:value.cities.indexOf(city),observacao:city.observation||''})),
       observacoes:value.observation||'',km_excedente_interno:value.internalKm[0]?.distance||'0',observacao_km_excedente:value.internalKm[0]?.observation||'',
       despesas:value.expenses.map((item,index)=>({
         id:item.dbId,data:item.date,tipo:item.type,descricao:item.description,valor:item.value,quem_pagou:item.payer||'tecnico',data_inicio_hospedagem:item.hotelStart||'',data_fim_hospedagem:item.hotelEnd||'',
@@ -135,7 +135,9 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
   async function saveToServer(action){
     if(saving)return;
     saving=true;
+    clearTimeout(saveTimer);
     try{
+      await pendingAuto;
       const body=await travelFormData(serializeDraft(),requestId,action,loadBlob,original);
       body.set('revision',revision);
       const saved=await remote.save(body,editId);
@@ -697,7 +699,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
   function cityMarkup(city,index){
     const hasValue=!!city.city.trim(),open=index===0||index===data().cities.length-1||hasValue;
     const selected=findMunicipality(city.city,city.state),display=selected?municipalityLabel(selected):city.city;
-    const selectedOption=display?'<option value="'+esc(display)+'" selected>'+esc(display)+'</option>':'';
+    const selectedOption=display?'<option value="'+esc(city.internationalId?'international:'+city.internationalId:display)+'" selected>'+esc(display)+'</option>':'';
     const municipality='<label class="create-expense-field create-general-field create-city-name"><span class="create-expense-control-shell"><span class="create-expense-label">Município / UF</span><select data-city-field="city" data-municipality-search data-index="'+index+'" aria-label="Pesquisar município e UF" placeholder="Digite município ou UF"><option value=""></option>'+selectedOption+'</select></span></label>';
     const field=(label,control,extra='')=>generalField(label,control,extra);
     return '<article class="create-city '+(open?'is-open':'')+'" data-city-index="'+index+'"><div class="create-city-heading"><button type="button" class="create-city-toggle" data-create="city-toggle" aria-expanded="'+open+'"><span class="create-city-index">'+String(index+1).padStart(2,'0')+'</span><span class="create-city-title"><strong>'+(esc(city.city)||'Nova cidade')+'</strong><small>'+esc(cityHeaderLabel(city))+'</small></span><span class="create-city-chevron">'+icon('chevron-down')+'</span></button>'+(index>0?'<button type="button" data-create="city-remove" aria-label="Remover cidade '+(index+1)+'" class="create-city-remove" data-index="'+index+'">'+icon('trash-2')+'</button>':'')+'</div><div class="create-city-body" '+(!open?'hidden':'')+'><div class="create-city-fields">'+municipality+field('Endereço ou referência <small>opcional</small>','<input data-city-field="address" data-index="'+index+'" value="'+esc(city.address)+'" placeholder="Rua, unidade ou marco de referência">','create-address')+field('Observação da cidade <small>opcional</small>','<input data-city-field="observation" data-index="'+index+'" value="'+esc(city.observation)+'" placeholder="Informação complementar">','create-city-note')+'</div></div></article>';
@@ -848,8 +850,39 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     if(name==='responsible'){d.team=d.team.filter(tech=>tech!==value);const team=chosenTechs();d.beneficiary=team.length===1?team[0]:'';render();return}
     if(name==='type'||name==='companyGroup')return;
   }
-  function updateCity(target){const index=Number(target.dataset.index),field=target.dataset.cityField,city=data().cities[index];if(field==='city'){const query=normalize(target.value).trim(),place=municipalities().find(item=>typeof item!=='string'&&normalize(municipalityLabel(item))===query);if(place){city.city=place.city;city.state=place.uf;city.locality=place.locality||'interior';city.municipalityRef=placeReference(place.city,place.uf);if(target.value!==municipalityLabel(place))target.value=municipalityLabel(place)}else{city.city=target.value;city.state='';city.locality='';city.municipalityRef=''}}else city[field]=target.value;updateCityHeader(index);updateCityCount();}
-  function scheduleSave(){if(remote){const status=qs('#create-save-state span');if(status)status.textContent='Alterações não salvas';return;}clearTimeout(saveTimer);const status=qs('#create-save-state');status.classList.add('is-saving');status.querySelector('span').textContent='Salvando rascunho local…';saveTimer=setTimeout(()=>{saveDraft();status.classList.remove('is-saving');status.querySelector('span').textContent='Rascunho local · salvo neste navegador';if(qs('#create-toast')?.hidden)showToast('Rascunho salvo neste navegador.');},280);}
+  function updateCity(target){
+    const index=Number(target.dataset.index),field=target.dataset.cityField,city=data().cities[index];
+    if(field==='city'){
+      city.internationalId='';
+      if(remote&&/^international:\d+$/.test(target.value)){
+        city.internationalId=target.value.split(':')[1];city.city=target.selectedOptions[0]?.textContent||'';
+        city.state='';city.locality='internacional';city.municipalityRef='';
+      }else{
+        const query=normalize(target.value).trim(),place=municipalities().find(item=>typeof item!=='string'&&normalize(municipalityLabel(item))===query);
+        if(place){city.city=place.city;city.state=place.uf;city.locality=place.locality||'interior';city.municipalityRef=placeReference(place.city,place.uf);if(target.value!==municipalityLabel(place))target.value=municipalityLabel(place)}
+        else{city.city=target.value;city.state='';city.locality='';city.municipalityRef='';}
+      }
+    }else city[field]=target.value;
+    updateCityHeader(index);updateCityCount();
+  }
+  function scheduleSave(){
+    clearTimeout(saveTimer);
+    if(remote){
+      const status=qs('#create-save-state span');if(status)status.textContent='Alterações não salvas';
+      const snapshot=serializeDraft(),id=editId,session=requestId,source=revision;
+      saveTimer=setTimeout(()=>{
+        pendingAuto=Promise.resolve(pendingAuto).then(async()=>{
+          if(session!==requestId||root.hidden)return;
+          try{
+            const result=await remote.autosave(id,{draft:snapshot,revision:autosaveRevision,source});
+            if(session===requestId){autosaveRevision=result.revision;const label=qs('#create-save-state span');if(label)label.textContent='Preenchimento recuperável no servidor';}
+          }catch(error){if(session===requestId){const label=qs('#create-save-state span');if(label)label.textContent=error.message;}}
+        });
+      },700);
+      return;
+    }
+    const status=qs('#create-save-state');status.classList.add('is-saving');status.querySelector('span').textContent='Salvando rascunho local…';saveTimer=setTimeout(()=>{saveDraft();status.classList.remove('is-saving');status.querySelector('span').textContent='Rascunho local · salvo neste navegador';if(qs('#create-toast')?.hidden)showToast('Rascunho salvo neste navegador.');},280);
+  }
   function refreshStatus(){const d=data(),errors=issues(),p=progress(),completion=p.required.filter(key=>p.done[key]).length,ratio=Math.round(completion/p.required.length*100);qs('.create-progress-head strong').textContent=completion+' de '+p.required.length+' itens';qs('.create-progress-rail span').style.width=ratio+'%';qs('.create-progress-foot span').textContent=ratio+'% preparado';qs('#create-validation-summary').innerHTML=errors.length?icon('circle-help')+'<span>'+errors.length+' '+(errors.length===1?'informação':'informações')+' pendente'+(errors.length===1?'':'s')+' · pode salvar o rascunho assim mesmo</span>':icon('circle-check')+'<span>Dados gerais preparados</span>';qs('#create-date-error').hidden=!(d.start&&d.end&&(d.end<d.start||d.start>today||d.end>today));qs('#create-date-error').textContent=d.end<d.start?'A data final deve ser igual ou posterior à inicial.':'Datas futuras não são permitidas.';const duration=tripDuration(d.start,d.end),durationNode=qs('#create-trip-duration');if(durationNode)durationNode.textContent=duration==null?'Duração':duration+' '+(duration===1?'dia':'dias');const stepStatus=qs('.create-step[aria-current="step"] .create-step-text small');if(stepStatus)stepStatus.textContent=errors.length?'Em preenchimento':'Dados principais prontos';refreshAsideSummary();refreshReasonSummary();icons?.();}
   function showToast(message){const toast=qs('#create-toast');toast.textContent=message;toast.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.hidden=true,2200)}
   function openImport(trigger){dialogReturn=trigger;const dialog=qs('.create-import-dialog');dialog.showModal();dialog.querySelector('input[type=radio]')?.focus();}
@@ -892,7 +925,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     if(action==='city-remove'){event.stopPropagation();const index=Number(button.dataset.index),row=button.closest('.create-city');if(index===0||!row)return;collapseListRow(row,()=>{data().cities.splice(index,1);scheduleSave();render()});return}
     if(action.startsWith('remove-')){const kind=action.slice(7),key=kind==='tech'?'team':'clients';if(kind==='client'){const row=button.closest('[data-reason-card]'),next=row?.nextElementSibling?.querySelector('[data-reason]')||row?.previousElementSibling?.querySelector('[data-reason]');data().clients=data().clients.filter(value=>value!==button.dataset.value);delete data().reasons[button.dataset.value];refreshClientSelection();scheduleSave();(next?.isConnected?next:qs('[data-create="picker-open"][data-kind="client"]'))?.focus();return}data()[key]=data()[key].filter(value=>value!==button.dataset.value);const team=chosenTechs();data().beneficiary=team.length===1?team[0]:'';scheduleSave();render();return}
   }
-  function init(){if(initialized)return;initialized=true;setMunicipalitySearchCatalog(municipalities());root.addEventListener('click',activate);root.addEventListener('keydown',event=>{
+  function init(){if(initialized)return;initialized=true;setMunicipalitySearchCatalog(municipalities(),remote?.localities);root.addEventListener('click',activate);root.addEventListener('keydown',event=>{
     const mapRoute=event.target.closest('[data-km="map-select-segment"]');if(mapRoute&&(event.key==='Enter'||event.key===' ')){event.preventDefault();mapRoute.click();return}
     if(event.key==='Escape'){if(qs('.create-import-dialog')?.open)closeImport();closeExpenseAddMenu()}
     if(!event.ctrlKey||event.altKey||event.key!=='Enter')return;
@@ -912,12 +945,18 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
           editId=id;original=null;revision='';
           catalog=await remote.catalog(id);
           catalog.municipalities=catalog.municipalities.map(item=>({code:item.id,city:item.nome,uf:item.uf,locality:item.tipo_localidade_padrao,label:item.nome+' - '+item.uf}));
-          setMunicipalitySearchCatalog(municipalities());
+          setMunicipalitySearchCatalog(municipalities(),remote.localities);
           if(id){
             const loaded=await remote.load(id);original=loaded.data;revision=loaded.revision;
             draft=hydrateDraft(original);draft.cities.forEach((city,index)=>{city.dbId=original.report.cidades[index]?.id;});
             draft.kmSegments.forEach(segment=>{segment.originConfirmed=Boolean(segment.origin);segment.destinationConfirmed=Boolean(segment.destination);});
           }else draft=emptyDraft();
+          const recovered=await remote.autosave(id);autosaveRevision=recovered.revision;
+          if(recovered.draft?.draft){
+            const payload=recovered.draft.draft;
+            draft=hydrateDraft(payload);
+            draft.cities.forEach((city,index)=>{city.dbId=payload.report.cidades[index]?.id;});
+          }
           requestId=crypto.randomUUID();
         }catch(error){
           root.hidden=false;root.replaceChildren();
