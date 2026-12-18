@@ -445,7 +445,7 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
       case 'preview':if(record)preview(record,trigger);return;
       case 'open-report':
         if(!record)return;
-        if(remote)return remote.open(record.id);
+        if(remote)return remote.open(record);
         if(['Aprovado','Rejeitado'].includes(record.status)){onConsult?.(record,trigger);return}
         if([statuses[1],statuses[2]].includes(record.status)){onReview?.(record,trigger);return}
         return;

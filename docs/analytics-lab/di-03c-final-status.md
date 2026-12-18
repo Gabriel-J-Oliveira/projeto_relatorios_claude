@@ -9,14 +9,14 @@ Base: `codex/di-03b`, a partir de `0dcfffe`. A main remota estava em
 | Dashboard | Mantidos os componentes e contratos anteriores. Nao foram concluidos o refresh apos operacoes e a auditoria completa de filtros, metricas e disponibilidade. |
 | RV operacional | Mantidos listagem, V1, autosave, duplicacao, exclusao, localidades e envio ja existentes. Edicao de RV com comprovantes persistidos continua limitada no V1. |
 | Consulta RV | Novo acesso direto pelo shell, separado da previa. Exibe contexto, valores autorizados, comprovantes e links oficiais de PDF/ZIP. O resumo de finalizados usa o servico da consulta oficial, que prioriza snapshot. Nao substitui a consulta final homologada com itinerario, rateios e historico completos. |
-| Conferencia | Nao integrada nesta rodada. As rotas oficiais foram preservadas para nao perder operacoes existentes. |
+| Conferência | Estação homologada ligada a leitura autorizada, valores de despesas, rateios, remoção/restauração e workflow oficial. Mapa real e validação de todas as mutações ainda pendentes. |
 | Historico legado | Listagem, pesquisa, paginacao e detalhe operacional no shell, com o mesmo escopo do Django. Dados monetarios do legado ainda nao foram adaptados. |
 | Despesas avulsas e Clientes e Parceiros | Integracao anterior preservada; nenhuma regra nova introduzida. |
 | Técnicos e Clientes | Publicados: filtros, consulta e gravação pelo Django. Cadastro AD protegido. |
 | Adiantamentos | Publicados: filtros, total e formulário oficial. |
 | Usuários e Permissões | Diretório, estados efetivos, alterações individuais, histórico e replicação com prévia assinada pelo serviço oficial. |
 | Ajuda | Busca, categorias e leitura conforme perfil; edição editorial ainda usa o fluxo oficial. |
-| Manutenção | Permanece no fluxo oficial. |
+| Manutenção | Logs, políticas e fila de e-mail no shell. Consultas e gravações usam os serviços oficiais; entrega externa de e-mail bloqueada. |
 | Base | Nomes reais atualizados transacionalmente para 674 clientes e 126 técnicos por ID mais data de criação. Contas e testes preservados. Quatro RVs de origem não foram importados, incluindo colisão do ID 306; dois RVs compartilhados têm revisão mais recente na origem. Nenhum contato, credencial ou sessão foi copiado. |
 
 Validacao: suite `analytics_lab.tests` no PostgreSQL temporario em Linux.

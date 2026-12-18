@@ -11,7 +11,7 @@ from django.urls import resolve
 from django.utils import timezone
 
 from .integrated import routes_for, rv_v2_page_aliases
-from relatorios.models import Adiantamento, Cliente, PerfilUsuario, PermissaoUsuarioOverride, RelatorioTecnico, Tecnico
+from relatorios.models import Adiantamento, Cliente, PerfilUsuario, PermissaoUsuarioOverride, RelatorioTecnico, StatusRelatorio, Tecnico
 from relatorios.services.permissoes_service import CodigoPermissao
 
 
@@ -122,6 +122,31 @@ class IntegratedLabSessionTests(TestCase):
         article = self.client.get(f"/analytics-lab/api/help/{items[0]['slug']}/")
         self.assertEqual(article.status_code, 200, article.content)
         self.assertTrue(article.json()["html"])
+        with override_settings(PERMISSOES_CENTRAL_ENABLED=True):
+            for path in ("logs/", "policies/", "policies/?form=1", "emails/"):
+                response = self.client.get("/analytics-lab/api/maintenance/" + path)
+                self.assertEqual(response.status_code, 200, (path, response.content))
+
+    def test_review_uses_official_payload(self):
+        user = self.login_test_user()
+        customer = Cliente.objects.create(nome="Conferência teste")
+        tech = Tecnico.objects.create(nome="Conferência teste", email="review@example.invalid")
+        day = timezone.localdate()
+        report = RelatorioTecnico.objects.bulk_create([RelatorioTecnico(
+            criado_por=user, cliente=customer, tecnico_responsavel=tech,
+            data_inicio=day, data_fim=day, status=StatusRelatorio.CONFERENCIA,
+        )])[0]
+        url = f"/analytics-lab/api/review/{report.pk}/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn("resumo_global", response.json()["finance"])
+        self.assertEqual(response.json()["record"]["id"], report.pk)
+        self.assertEqual(self.client.post(url, {"action": "invalid"}).status_code, 403)
+        report.status = StatusRelatorio.REJEITADO
+        report.save(update_fields=["status"])
+        final = self.client.get(f"/analytics-lab/api/travel/{report.pk}/detail/")
+        self.assertEqual(final.status_code, 200, final.content)
+        self.assertIn("ledger", final.json()["final"])
 
     def test_directory_persists_django_forms_and_filters(self):
         self.login_test_user()

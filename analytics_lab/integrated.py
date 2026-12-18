@@ -35,7 +35,7 @@ ROUTES = [
     ("technicians", "Técnicos", "/analytics-lab/#technicians", CodigoPermissao.CADASTROS_TECNICOS_GERENCIAR),
     ("customers", "Clientes", "/analytics-lab/#customers", CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR),
     ("help", "Ajuda", "/analytics-lab/#help", None),
-    ("maintenance", "Manutenção", "/manutencao/", CodigoPermissao.MANUTENCAO_ACESSAR),
+    ("maintenance", "Manutenção", "/analytics-lab/#maintenance", CodigoPermissao.MANUTENCAO_ACESSAR),
     ("users", "Usuários", "/analytics-lab/#users", CodigoPermissao.USUARIOS_GERENCIAR),
     ("access", "Permissões", "/analytics-lab/#access", CodigoPermissao.PERMISSOES_GERENCIAR),
 ]

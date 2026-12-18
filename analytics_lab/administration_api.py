@@ -1,5 +1,6 @@
 """Authenticated adapters for the RV-v2 administrative workspaces."""
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
@@ -114,3 +115,89 @@ def help_center(request, slug=None):
         "items": [article(item) for item in context.get("articles", context.get("results", []))],
         "canEdit": context["can_edit_help"],
     })
+
+
+@never_cache
+@login_required
+@exigir_acesso_erp
+@require_http_methods(["GET", "POST"])
+def maintenance(request, tab, pk=None):
+    views._exigir_manutencao(request)
+    filters = request.GET
+    if tab == "policies":
+        views._exigir_manutencao_politicas(request)
+        policy = get_object_or_404(views.PoliticaValor.objects.prefetch_related("empresas_grupo"), pk=pk) if pk else None
+        if request.method == "POST":
+            if policy and request.POST.get("action") == "end":
+                views.encerrar_politica(policy)
+                return JsonResponse({"ok": True})
+            form = views.PoliticaValorManutencaoForm(request.POST, instance=policy)
+            if not form.is_valid():
+                return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
+            return JsonResponse({"id": views.salvar_politica_manutencao(form).pk})
+        if pk or filters.get("form"):
+            duplicate = policy and filters.get("duplicate") == "1"
+            form = views.PoliticaValorManutencaoForm(
+                instance=None if duplicate else policy,
+                initial=views.dados_iniciais_duplicacao(policy) if duplicate else None,
+            )
+            return JsonResponse({"fields": [
+                {"name": bound.name, "label": bound.label, "value": bound.value(),
+                 "required": bound.field.required, "type": getattr(bound.field.widget, "input_type", ""),
+                 "choices": [{"value": v, "label": str(label)} for v, label in getattr(bound.field, "choices", [])]}
+                for bound in form
+            ]})
+        page = Paginator(views.filtrar_politicas(filters), 50).get_page(filters.get("page"))
+        return JsonResponse({"items": [
+            {"id": row.politica.pk, "name": row.politica.descricao, "status": row.status.label,
+             "detail": row.escopo_label, "value": row.valor_label, "location": row.localidade_label}
+            for row in views.preparar_linhas_politicas(page.object_list)
+        ], "page": page.number, "pages": page.paginator.num_pages})
+    if tab == "emails":
+        views._exigir_manutencao_emails(request)
+        if settings.EMAIL_BACKEND != "django.core.mail.backends.locmem.EmailBackend":
+            raise PermissionDenied
+        if request.method == "POST":
+            return _maintenance_email(request)
+        return JsonResponse({"items": [
+            {"id": email.pk, "name": email.assunto, "status": email.get_status_display(),
+             "detail": ", ".join(email.destinatarios or []), "date": email.criado_em,
+             "retry": email.status in {views.StatusEmailLog.PENDENTE, views.StatusEmailLog.FALHA}}
+            for email in views.filtrar_emails(filters)[:100]
+        ]})
+    if tab == "logs" and request.method == "GET":
+        logs = views.buscar_logs(data_inicio=filters.get("from"), data_fim=filters.get("until"),
+                                 nivel=filters.get("status"), termo=filters.get("q"))
+        return JsonResponse({"items": [
+            {"name": row["mensagem"], "status": row["nivel"], "detail": row["logger"], "date": row["data_hora"]}
+            for row in logs["linhas"]
+        ], "policies": views.usuario_pode_gerenciar_politicas_manutencao(request.user),
+           "emails": views.usuario_pode_gerenciar_emails_manutencao(request.user)})
+    return JsonResponse({"error": "Operação inválida."}, status=400)
+
+
+def _maintenance_email(request):
+    from django.core.exceptions import ValidationError
+    from django.core.validators import validate_email
+    from relatorios.services.manutencao_service import reenviar_email_log
+
+    if request.POST.get("action") == "test":
+        address = request.POST.get("recipient", "")
+        try:
+            validate_email(address)
+            views.enviar_email_teste(address, usuario=request.user)
+        except (ValidationError, ValueError):
+            return JsonResponse({"error": "Destinatário inválido."}, status=400)
+        return JsonResponse({"ok": True})
+    ids = request.POST.getlist("ids")
+    if not 1 <= len(ids) <= 20 or not all(value.isdecimal() and len(value) <= 18 for value in ids):
+        return JsonResponse({"error": "Selecione de 1 a 20 mensagens."}, status=400)
+    emails = views.EmailLog.objects.filter(pk__in=ids, status__in=(views.StatusEmailLog.PENDENTE, views.StatusEmailLog.FALHA))
+    sent, failed = 0, 0
+    for email in emails:
+        try:
+            reenviar_email_log(email, usuario=request.user)
+            sent += 1
+        except (ValueError, OSError):
+            failed += 1
+    return JsonResponse({"sent": sent, "failed": failed})

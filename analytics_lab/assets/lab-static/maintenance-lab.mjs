@@ -1,4 +1,5 @@
 export function maintenance({root,read,save,btn,field,heading,modal,mount,esc,records}){
+  if(window.LAB_BOOTSTRAP?.integrated)return integratedMaintenance({root,btn,field,heading,modal,mount,esc});
   const today=()=>new Date().toLocaleDateString('sv-SE');
   const types=['Geral','Refeição','Passagem','Hospedagem','KM diário / Uber / Táxi','Valor KM'];
   const companies=[...new Set(records().map(x=>x.company))];
@@ -78,4 +79,74 @@ export function maintenance({root,read,save,btn,field,heading,modal,mount,esc,re
       });
   }
   render();
+}
+
+function integratedMaintenance({root,btn,field,heading,modal,mount,esc}){
+  const base=window.LAB_BOOTSTRAP.urlPrefix+'/analytics-lab/api/maintenance/';
+  let tab='logs',grants={},page=1,items=[],version=0,filters={};
+  const labels={logs:'Logs',policies:'Políticas financeiras',emails:'E-mails'};
+  const api=async(path,body)=>{
+    const response=await fetch(base+path,{method:body?'POST':'GET',body,headers:{Accept:'application/json',
+      ...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken}:{})}});
+    const data=await response.json().catch(()=>null);
+    if(!response.ok||!data)throw Error(data?.error||Object.values(data?.errors||{}).flat().map(err=>err.message).join(' ')||'Não foi possível concluir a operação.');
+    return data;
+  };
+  const refresh=async()=>{
+    const marker=root.firstElementChild,token=++version;
+    const queries=tab==='policies'?{q:filters.q||'',page}:tab==='emails'?{email_destinatario:filters.q||'',email_status:filters.status||'',email_data_inicio:filters.from||'',email_data_fim:filters.until||''}:filters;
+    try{
+      const data=await api(tab+'/?'+new URLSearchParams(queries));
+      if(token!==version||!marker.isConnected||root.hidden)return;
+      if(tab==='logs')grants=data;
+      items=data.items;page=data.page||1;
+      const actions=tab==='policies'?btn('new','Nova política','plus','primary'):tab==='emails'?btn('test','Testar e-mail','mail')+btn('retry','Reenviar seleção','send'):'';
+      mount(heading('Central de manutenção','Homologação · E-mails não saem do ambiente',actions)+
+        '<div class="office-tools">'+Object.entries(labels).filter(([key])=>key==='logs'||grants[key]).map(([key,label])=>btn('tab:'+key,label,'',tab===key?'chosen':'')).join('')+'</div>'+
+        '<section class="office-paper"><form class="office-tools">'+field('q',tab==='emails'?'Destinatário':'Pesquisar',filters.q,'search')+
+        (tab==='logs'?field('status','Nível',filters.status,['','DEBUG','INFO','WARNING','ERROR','CRITICAL']):'')+
+        (tab==='policies'?'':field('from','De',filters.from,'date')+field('until','Até',filters.until,'date'))+
+        '<button class="button">Buscar</button></form><output role="status"></output>'+
+        items.map(item=>'<div class="office-line"><div><b>'+esc(item.name)+'</b><small>'+esc(item.detail||item.location)+'</small></div><span>'+esc(item.status)+' <small>'+esc(item.date)+'</small></span><div class="office-tools">'+
+          (tab==='policies'?'<b>'+esc(item.value)+'</b>'+btn('edit:'+item.id,'Editar')+btn('duplicate:'+item.id,'Duplicar')+btn('end:'+item.id,'Encerrar'):
+          item.retry?'<label><input type="checkbox" data-retry value="'+item.id+'"> Selecionar</label>':'')+'</div></div>').join('')+
+        (items.length?'':'<p>Nenhum resultado.</p>')+
+        '<footer class="office-tools">'+(page>1?btn('previous','Anterior'):'')+(page<(data.pages||1)?btn('next','Próxima'):'')+'</footer></section>',action);
+      root.querySelector('form').onsubmit=e=>{e.preventDefault();filters=Object.fromEntries(new FormData(e.currentTarget));page=1;refresh();};
+    }catch(error){if(marker.isConnected&&!root.hidden){const message=root.querySelector('[role=status]');if(message)message.textContent=error.message;}}
+  };
+  async function action(op,id){
+    if(op==='tab'){tab=id;page=1;filters={};return refresh();}
+    if(op==='next'||op==='previous'){page+=op==='next'?1:-1;return refresh();}
+    if(op==='retry'){
+      const ids=[...root.querySelectorAll('[data-retry]:checked')].map(input=>input.value);
+      return modal('Reenviar em homologação','<p>'+ids.length+' mensagens selecionadas. Nenhuma entrega externa será feita.</p>',async()=>{
+        const body=new URLSearchParams();ids.forEach(id=>body.append('ids',id));const result=await api('emails/',body);
+        await refresh();root.querySelector('output').textContent=result.sent+' processadas · '+result.failed+' falhas.';
+      },'Reenviar');
+    }
+    if(op==='test')return modal('Teste de e-mail',field('recipient','Destinatário','','email','required'),async data=>{
+      await api('emails/',new URLSearchParams({action:'test',...data}));await refresh();
+    },'Testar');
+    const item=items.find(row=>row.id===Number(id));
+    if(op==='end'&&item)return modal('Encerrar política',esc(item.name),async()=>{
+      await api('policies/'+id+'/',new URLSearchParams({action:'end'}));await refresh();
+    },'Encerrar');
+    if(!['new','edit','duplicate'].includes(op))return;
+    const marker=root.firstElementChild;
+    try{
+      const model=await api('policies/'+(id?id+'/':'')+'?form=1&duplicate='+(op==='duplicate'?1:0));
+      if(!marker.isConnected||root.hidden)return;
+      const html=model.fields.map(f=>{
+        if(f.name==='empresas')return '<fieldset><legend>'+esc(f.label)+'</legend>'+f.choices.map(choice=>
+          '<label><input type="checkbox" name="empresas" value="'+esc(choice.value)+'" '+(f.value?.includes(choice.value)?'checked':'')+'> '+esc(choice.label)+'</label>').join('')+'</fieldset>';
+        if(f.type==='checkbox')return '<label><input type="checkbox" name="'+esc(f.name)+'" '+(f.value?'checked':'')+'> '+esc(f.label)+'</label>';
+        return field(f.name,esc(f.label),f.value,f.choices.length?f.choices:f.type||'text',(f.required?'required ':'')+(f.type==='number'?'step="any"':''));
+      }).join('');
+      modal(op==='duplicate'?'Duplicar política':op==='edit'?'Editar política':'Nova política','<div class="office-fields">'+html+'</div>',
+        async(_,form)=>{await api('policies/'+(op==='edit'?id+'/':''),new FormData(form));await refresh();},'Salvar');
+    }catch(error){if(marker.isConnected&&!root.hidden)root.querySelector('output').textContent=error.message;}
+  }
+  mount(heading('Central de manutenção','')+'<p role="status">Consultando servidor…</p>');
+  refresh();
 }

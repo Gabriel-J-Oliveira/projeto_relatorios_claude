@@ -84,7 +84,7 @@ function fakePdfMarkup(item,reportNo){
   return '<article class="review-pdf-page" aria-label="Representação visual de comprovante PDF fictício"><span>DOCUMENTO DEMONSTRATIVO</span><h3>'+escapeHTML(item.category||'Comprovante')+'</h3><p>Relatório RV-'+String(reportNo).padStart(4,'0')+'</p><hr><dl><div><dt>Descrição</dt><dd>'+escapeHTML(item.description)+'</dd></div><div><dt>Data</dt><dd>'+escapeHTML(formatDate(item.date))+'</dd></div><div><dt>Número</dt><dd>'+escapeHTML(item.documentNumber)+'</dd></div><div><dt>Valor solicitado</dt><dd>'+escapeHTML(amount(item.requestedCents))+'</dd></div></dl><footer>Arquivo visual fictício · sem validade fiscal</footer></article>';
 }
 
-export function createFinancialReview({root,getRecords,storage,icon,icons,motion,onBack,onStatusChange}){
+export function createFinancialReview({root,getRecords,storage,icon,icons,motion,onBack,onStatusChange,remote=null}){
   const storageKey=id=>'financial-review-'+id;
   const iconHTML=name=>icon(name);
   let record=null,review=null,currentId=null,search='',selectedItemId='',clientCursor=0,clientStepDirection=0,listCollapsed=false,drawerOpen=false,showAllNotices=false,actionMode='',entryFocus=null,rateioDraft=new Map(),feedback='';
@@ -126,11 +126,26 @@ export function createFinancialReview({root,getRecords,storage,icon,icons,motion
   }
   function clientTotals(){
     const map=new Map(review.clients.map(client=>[client,{requested:0,approved:0,expenseRequested:0,expenseApproved:0,removed:0,undecided:0,km:0,kmReimbursement:0,kmBilled:0,expenses:0,routes:0}]));
+    if(review.remote){
+      for(const row of review.officialClients){
+        const monetary=value=>Math.round(Number(value||0)*100);
+        const items=review.expenses.filter(item=>item.allocations.some(line=>line.client===row.cliente));
+        const routeItems=review.routes.filter(item=>item.allocations.some(line=>line.client===row.cliente));
+        const expensesApproved=items.flatMap(item=>item.allocations.filter(line=>line.client===row.cliente&&item.decision!=='pending')).reduce((sum,line)=>sum+line.approvedCents,0);
+        map.set(row.cliente,{requested:monetary(row.total_solicitado),approved:monetary(row.total_aprovado),
+          expenseRequested:monetary(row.despesas_solicitadas),expenseApproved:expensesApproved,
+          km:Number(row.km_total||0),kmReimbursement:monetary(row.valor_km_reembolso_tecnico),
+          kmBilled:routeItems.flatMap(item=>item.allocations.filter(line=>line.client===row.cliente)).reduce((sum,line)=>sum+line.currentCents,0),
+          removed:monetary(row.diferenca_removida),undecided:items.filter(item=>item.decision==='pending').flatMap(item=>item.allocations.filter(line=>line.client===row.cliente)).reduce((sum,line)=>sum+line.requestedCents,0),
+          expenses:items.length,routes:routeItems.length});
+      }
+      return map;
+    }
     for(const item of review.expenses){for(const allocation of item.allocations){const row=map.get(allocation.client);if(!row)continue;const requested=Number(allocation.requestedCents)||0,approved=Number(allocation.approvedCents)||0;row.requested+=requested;row.approved+=approved;row.expenseRequested+=requested;row.expenseApproved+=approved;row.removed+=item.decision==='removed'?requested:item.decision==='partial'?Math.max(0,requested-approved):Number(allocation.removedCents)||0;row.undecided+=item.decision==='pending'?Math.max(0,requested-approved-(Number(allocation.removedCents)||0)):0;row.expenses++}}
     for(const route of review.routes){const billingValues=route.allocations.map(line=>Number(line.currentCents??line.requestedCents)||0),billingTotal=billingValues.reduce((sum,value)=>sum+value,0);let requestedUsed=0,approvedUsed=0,removedUsed=0;route.allocations.forEach((allocation,index)=>{const row=map.get(allocation.client);if(!row)return;const billed=billingValues[index],share=billingTotal?billed/billingTotal:(route.allocations.length?1/route.allocations.length:0),last=index===route.allocations.length-1,requested=last?Math.max(0,Number(route.requestedCents||0)-requestedUsed):Math.round(Number(route.requestedCents||0)*share),approved=last?Math.max(0,Number(route.approvedCents||0)-approvedUsed):Math.round(Number(route.approvedCents||0)*share),removed=last?Math.max(0,Number(route.removedCents||0)-removedUsed):Math.round(Number(route.removedCents||0)*share),undecided=route.decision==='pending'?Math.max(0,requested-approved-removed):0;requestedUsed+=requested;approvedUsed+=approved;removedUsed+=removed;row.km+=Number(route.km||0)*share;row.kmReimbursement+=requested;row.requested+=requested;row.approved+=approved;row.removed+=removed;row.undecided+=undecided;row.kmBilled+=Number(allocation.currentCents??allocation.requestedCents)||0;row.routes++})}
     return map;
   }
-  function reportLabel(){return 'RV-'+String(record.id).padStart(4,'0')}
+  function reportLabel(){return record.identifier||'RV-'+String(record.id).padStart(4,'0')}
   function totalsMarkup(){
     const t=totals(),paidBy=(payer)=>review.expenses.filter(item=>item.payer===payer).reduce((sum,item)=>sum+item.requestedCents,0),kmRequested=review.routes.reduce((sum,item)=>sum+item.requestedCents,0),kmBilled=review.routes.reduce((sum,item)=>sum+item.chargeCents,0),beneficiary=review.refund==='Não reembolsável'?'Não aplicável · relatório não reembolsável':record.beneficiary||'Não informado';
     const approvedExpenses=review.refund==='Reembolsável'?review.expenses.filter(item=>item.payer==='Técnico'&&item.decision!=='pending'&&item.decision!=='removed').reduce((sum,item)=>sum+(Number(item.approvedCents)||0),0):0;
@@ -185,6 +200,13 @@ export function createFinancialReview({root,getRecords,storage,icon,icons,motion
     return '<section class="review-allocation"><header><div><span class="review-kicker">RATEIO DO LANÇAMENTO</span><h3>'+ (item.type==='km'?'Cobrança ao cliente por trecho':'Distribuição por cliente')+'</h3></div><strong>'+amount(total)+' <small>'+(item.type==='km'?'valor contratual simulado':'valor base da decisão')+'</small></strong></header><div class="review-allocation-lines">'+draft.map(entry=>'<label class="review-allocation-row"><span><strong>'+escapeHTML(entry.client)+'</strong><small>'+Number(entry.percent||0).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%</small></span><span class="review-money-input"><span>R$</span><input inputmode="decimal" data-review-allocation="'+escapeHTML(entry.client)+'" value="'+(Number(entry.currentCents||0)/100).toFixed(2)+'" aria-label="Valor rateado para '+escapeHTML(entry.client)+'"></span></label>').join('')+'</div><div class="review-allocation-footer"><label>Motivo da alteração<input type="text" data-review-allocation-reason placeholder="Obrigatório ao alterar o rateio"></label><span data-review-allocation-sum>Σ '+amount(draft.reduce((sum,entry)=>sum+Number(entry.currentCents||0),0))+' / '+amount(total)+'</span></div><button type="button" class="button review-secondary-action" data-review-action="save-allocation">Salvar rateio local</button><p class="review-field-error" data-review-allocation-error hidden></p></section>';
   }
   function documentMarkup(item){
+    if(review.remote){
+      const file=item.attachment;
+      if(!file)return '<section class="review-document-panel is-empty"><strong>Sem comprovante registrado</strong></section>';
+      const preview=file.type?.startsWith('image/')?'<img src="'+escapeHTML(file.preview)+'" alt="Comprovante">':'<iframe title="Comprovante" src="'+escapeHTML(file.preview)+'"></iframe>';
+      const links=item.files.map(file=>'<div><a href="'+escapeHTML(file.preview)+'" target="_blank" rel="noopener">'+escapeHTML(file.name)+'</a> · <a href="'+escapeHTML(file.download)+'">Baixar</a></div>').join('');
+      return '<section class="review-document-panel"><header><strong>Comprovantes</strong></header><div class="review-document-preview">'+preview+'</div>'+links+'</section>';
+    }
     if(!item.attachment)return '<section class="review-document-panel is-empty"><header><span class="review-kicker">COMPROVANTE</span><span>Não anexado</span></header><div class="review-document-empty">'+iconHTML('file-warning')+'<strong>Sem documento neste cenário</strong><small>O estado é fictício e não representa um arquivo real.</small></div></section>';
     const src=item.attachment.type==='image'?makeSvgReceipt(item,record.id):'',preview=item.attachment.type==='image'?'<img src="'+src+'" alt="Comprovante fictício de '+escapeHTML(item.description||'despesa')+'">':fakePdfMarkup(item,record.id);
     return '<section class="review-document-panel"><header><div><span class="review-kicker">COMPROVANTE</span><strong>'+escapeHTML(item.attachment.name)+'</strong><small>'+escapeHTML(item.attachment.mime==='application/pdf'?'PDF demonstrativo':'Imagem demonstrativa')+' · '+(item.attachment.size/1024).toLocaleString('pt-BR',{maximumFractionDigits:0})+' KB</small></div><button type="button" class="icon-button" data-review-action="enlarge-document" aria-label="Ampliar comprovante">'+iconHTML('maximize-2')+'</button></header><div class="review-document-preview '+(item.attachment.type==='image'?'is-image':'is-pdf')+'" data-review-preview>'+preview+'</div><small class="review-document-disclaimer">Arquivo fictício para homologação. Sem validade fiscal e sem upload.</small><dialog class="review-document-dialog" data-review-document-dialog><header><strong>'+escapeHTML(item.attachment.name)+'</strong><button type="button" class="icon-button" data-review-action="close-document" aria-label="Fechar comprovante">'+iconHTML('x')+'</button></header><div>'+preview+'</div></dialog></section>';
@@ -217,6 +239,7 @@ export function createFinancialReview({root,getRecords,storage,icon,icons,motion
     const history='<aside class="review-history-overlay" data-review-history '+(drawerOpen?'':'hidden')+'><button type="button" class="review-history-backdrop" data-review-action="close-history" aria-label="Fechar histórico"></button><section class="review-history-drawer" role="dialog" aria-modal="true" aria-labelledby="review-history-title"><header><div><span class="review-kicker">REGISTRO DE ATIVIDADE</span><h2 id="review-history-title">Histórico do relatório</h2></div><button type="button" class="icon-button" data-review-action="close-history" aria-label="Fechar histórico">'+iconHTML('x')+'</button></header><p>'+reportLabel()+' · eventos demonstrativos e ações locais desta sessão.</p><ol>'+review.history.map(event=>'<li><span class="review-history-marker">'+iconHTML(event.kind==='approved'?'check':event.kind==='rejected'?'x':event.kind==='adjustment'?'undo-2':'circle')+'</span><div><strong>'+escapeHTML(historyLabels[event.kind]||'Evento financeiro')+'</strong><small>'+formatDate(event.date)+'</small><p>'+escapeHTML(event.description)+'</p></div></li>').join('')+'</ol></section></aside>';
     const reasonDialog='<dialog class="review-reason-dialog" data-review-reason-dialog><form data-review-reason-form><header><div><span class="review-kicker">AÇÃO DE WORKFLOW</span><h2>'+escapeHTML(actionMode==='request-adjustment'?'Solicitar ajuste':actionMode==='reject-report'?'Rejeitar relatório':'Remover item do reembolso')+'</h2></div><button type="button" class="icon-button" data-review-action="close-reason" aria-label="Fechar">'+iconHTML('x')+'</button></header><p>Informe o motivo para registrar esta ação no histórico simulado.</p><label>Justificativa<textarea name="reason" required rows="3" placeholder="Descreva o que precisa ser ajustado"></textarea></label><footer><button type="button" class="button" data-review-action="close-reason">Cancelar</button><button type="submit" class="button review-header-primary">Confirmar ação local</button></footer></form></dialog>';
     root.innerHTML='<header class="financial-review-header"><div class="review-header-main"><button type="button" class="icon-button review-back-button" data-review-action="back" aria-label="Voltar à listagem">'+iconHTML('arrow-left')+'</button><div><div class="review-title-line"><h1 id="financial-review-title">Conferência financeira</h1><span class="review-report-number">RV-'+String(record.id).padStart(4,'0')+'</span></div><div class="review-report-context"><span class="review-status-badge">'+escapeHTML(displayStatus(review.reportStatus))+'</span><span>'+escapeHTML(review.refund)+'</span><span>'+escapeHTML(record.type||'Operacional')+'</span><span>'+escapeHTML(reportClients)+'</span><span>'+escapeHTML(record.company)+'</span></div></div></div>'+pendingReportActions()+'</header><div class="review-content"><section class="review-intro-strip"><span>'+iconHTML('shield-check')+' Simulação local · nenhuma decisão é enviada ao ERP</span><span>'+escapeHTML(record.tech||'Técnico não informado')+' · '+formatDate(record.date)+' a '+formatDate(record.end)+'</span></section>'+noticeMarkup()+'<section class="review-overview-grid">'+totalsMarkup()+distributionMarkup()+'</section><section class="review-context-grid">'+attendanceMarkup()+recentHistoryMarkup()+'</section>'+tabMarkup()+station+'<footer class="review-workspace-footer"><span>'+iconHTML('database')+' Dados fictícios com valores de exemplo</span><span>'+(nonreimbursable?'Modalidade interna · sem beneficiário de reembolso':'Beneficiário: '+escapeHTML(record.beneficiary||record.tech||'Técnico vinculado'))+'</span></footer></div>'+history+reasonDialog;
+    if(review.remote)refreshLiveMarkup(active);
     renderList();icons?.();
     const dialog=q('[data-review-reason-dialog]');dialog?.addEventListener('close',()=>{actionMode='';entryFocus?.focus?.()},{once:true});
     requestAnimationFrame(()=>{const scroll=q('.review-list-scroll');if(scroll)scroll.scrollTop=listScroll;if(main)main.scrollTop=mainScroll});
@@ -225,6 +248,7 @@ export function createFinancialReview({root,getRecords,storage,icon,icons,motion
   function selectItem(id,kind){if(kind)review.activeTab=kind==='km'?'km':'expenses';selectedItemId=id;rateioDraft.clear();render()}
   function saveAllocation(item){
     const draft=rateioDraft.get(item.id)||item.allocations.map(entry=>({...entry,currentCents:entry.currentCents??entry.requestedCents}));
+    if(review.remote)return live('allocation',item,{rateios:draft.map(entry=>({cliente_id:entry.clientId,valor_final:(entry.currentCents/100).toFixed(2)})),motivo:q('[data-review-allocation-reason]')?.value.trim()||''});
     const total=itemTotal(item),sum=draft.reduce((value,entry)=>value+Number(entry.currentCents||0),0),error=q('[data-review-allocation-error]');
     if(sum!==total){if(error){error.hidden=false;error.textContent='O rateio precisa fechar exatamente em '+amount(total)+'.'}return}
     const changed=draft.some((entry,index)=>entry.currentCents!==item.allocations[index]?.currentCents);
@@ -246,6 +270,7 @@ export function createFinancialReview({root,getRecords,storage,icon,icons,motion
   }
   function decisionValue(){return centsFromInput(q('[data-review-approved]')?.value)}
   function saveItemDecision(item,mode){
+    if(review.remote)return live('value',item,{value:mode==='approve-item'?item.requestedCents:decisionValue()});
     const value=decisionValue(),reason=q('[data-review-decision-reason]')?.value.trim()||'';
     if(!Number.isFinite(value)||value<0||value>item.requestedCents){setFeedback('O valor deve ficar entre R$ 0,00 e o valor solicitado.',true);return}
     if(mode==='approve-item'&&value!==item.requestedCents){setFeedback('Para um valor diferente do solicitado, use Salvar valor aprovado.',true);return}
@@ -257,12 +282,14 @@ export function createFinancialReview({root,getRecords,storage,icon,icons,motion
   }
   function setFeedback(message,isError=false){const node=q('[data-review-feedback]');if(node){node.textContent=message;node.classList.toggle('is-error',isError)}else{feedback=message;render()}}
   function removeItem(item,reason){
+    if(review.remote)return live('rejeitar',item,{motivo_rejeicao:reason});
     item.decision='removed';item.approvedCents=0;item.removedCents=item.requestedCents;item.status='Removido do reembolso';item.reason=reason;
     if(item.type==='expense')item.allocations.forEach(line=>{line.currentCents=0;line.approvedCents=0;line.percent=0});
     logEvent('itemRemoved',item.description+' removido do reembolso. Motivo: '+reason);selectedItemId=item.id;actionMode='';render();
   }
   function showReason(mode,trigger){actionMode=mode;entryFocus=trigger;render();const dialog=q('[data-review-reason-dialog]');dialog?.showModal();dialog?.querySelector('textarea')?.focus()}
   function finalizeReport(mode,reason=''){
+    if(review.remote)return live({'approve-report':'approve','request-adjustment':'adjust','reject-report':'reject'}[mode],null,{reason});
     if(mode==='approve-report'){
       const t=totals();if(t.undecided||t.approved<=0){feedback='Resolva os lançamentos sem decisão e informe um valor aprovado antes de concluir.';render();return}
       review.reportStatus='Aprovado';logEvent('approved','Relatório aprovado na simulação local. Total aprovado '+amount(t.approved)+'.');onStatusChange?.(currentId,'Aprovado');onBack?.();return;
@@ -290,7 +317,7 @@ export function createFinancialReview({root,getRecords,storage,icon,icons,motion
       if(action==='select-previous'||action==='select-next'){const items=getItems(),index=items.findIndex(row=>row.id===selectedItemId),next=items[index+(action==='select-next'?1:-1)];if(next)selectItem(next.id);return}
       if(action==='approve-item'||action==='save-partial'){if(item)saveItemDecision(item,action);return}
       if(action==='remove-item'){if(item)showReason('remove-item',actionButton);return}
-      if(action==='restore-item'&&item){item.decision='pending';item.approvedCents=null;item.removedCents=0;item.status='Aguardando decisão';item.reason='';adjustAllocations(item,item.requestedCents);logEvent('itemRestored',item.description+' reativado para conferência.');render();return}
+      if(action==='restore-item'&&item){if(review.remote)return live('restaurar',item);item.decision='pending';item.approvedCents=null;item.removedCents=0;item.status='Aguardando decisão';item.reason='';adjustAllocations(item,item.requestedCents);logEvent('itemRestored',item.description+' reativado para conferência.');render();return}
       if(action==='save-allocation'&&item){saveAllocation(item);return}
       if(action==='request-adjustment'||action==='reject-report'){showReason(action,actionButton);return}
       if(action==='approve-report'){finalizeReport(action);return}
@@ -336,9 +363,79 @@ export function createFinancialReview({root,getRecords,storage,icon,icons,motion
     event.preventDefault();const buttons=qa('[data-review-select]'),index=buttons.indexOf(current),next=buttons[index+(event.key==='ArrowDown'?1:-1)];next?.focus();
   }
   function init(){root.addEventListener('click',click);root.addEventListener('input',input);root.addEventListener('submit',submit);root.addEventListener('keydown',keydown)}
+  let liveBusy=false,loadToken=0;
+  function refreshLiveMarkup(item){
+    const a=review.actions;
+    q('.review-report-number').textContent=record.identifier;
+    q('.review-intro-strip span').textContent='Homologação · Decisões gravadas no ERP isolado';
+    q('.review-workspace-footer span').textContent='Dados da homologação';
+    q('.review-workspace-footer span:last-child').textContent='Beneficiário: '+(record.beneficiary||'Não informado');
+    q('.review-beneficiary-hero strong').textContent=record.beneficiary||'Não informado';
+    q('.review-balance-hero strong').textContent='Em conferência';
+    q('.review-balance-hero small').textContent='O saldo definitivo é registrado na finalização.';
+    q('.review-balance-status').textContent='Acerto ainda não finalizado';
+    q('.review-client-footer small')?.remove();
+    q('.review-history-drawer > p').textContent=record.identifier+' · Histórico oficial';
+    q('.review-notice-empty')?.replaceChildren('Sem avisos financeiros neste recorte.');
+    const routePanel=q('.review-km-map');if(routePanel){
+      routePanel.querySelector('svg')?.remove();
+      routePanel.querySelector('header small').textContent='Trajeto registrado · consulte origem e destino';
+    }
+    const station=q('.review-km-station');
+    if(station){
+      station.querySelector('.review-item-heading p').textContent=formatDate(item.date)+' · '+item.km.toLocaleString('pt-BR')+' km';
+      const fields=station.querySelectorAll('.review-item-value-grid > div:nth-child(2) span,.review-item-value-grid > div:nth-child(2) small');
+      if(fields[0])fields[0].textContent='Cobrança contratual';
+      if(fields[1])fields[1].textContent='';
+      station.querySelector('.review-km-data small')?.remove();
+    }
+    const controls={'request-adjustment':a.adjust,'reject-report':a.reject,'approve-report':a.approve,
+      'approve-item':a.values&&item?.type==='expense','save-partial':a.values&&item?.type==='expense',
+      'remove-item':a.items,'restore-item':a.items,'save-allocation':a.allocate};
+    for(const [key,allowed] of Object.entries(controls))for(const button of qa('[data-review-action="'+key+'"]')){
+      button.hidden=!allowed;button.disabled=!allowed||liveBusy;button.removeAttribute('title');
+    }
+    for(const input of qa('[data-review-allocation],[data-review-allocation-reason]'))input.disabled=!a.allocate;
+    for(const input of qa('[data-review-approved],[data-review-decision-reason]'))input.disabled=!a.values||item?.type!=='expense';
+    const allocation=q('[data-review-action=save-allocation]');if(allocation)allocation.textContent='Salvar rateio';
+    const confirmation=q('[data-review-reason-form] button[type=submit]');if(confirmation)confirmation.textContent='Confirmar';
+    q('[data-review-reason-form] > p').textContent='Informe o motivo para registrar a ação no histórico.';
+    const status=q('[data-review-feedback]');if(status)status.textContent=feedback;
+    if(!status&&feedback)q('.review-station-toolbar').insertAdjacentHTML('afterend','<p role="status" data-review-feedback>'+escapeHTML(feedback)+'</p>');
+  }
+  async function live(action,item,data={}){
+    if(liveBusy)return;
+    if(action==='value'&&!Number.isFinite(data.value))return setFeedback('Informe um valor válido.',true);
+    const token=loadToken;
+    liveBusy=true;
+    try{
+      await remote.mutate(currentId,review.urls,action,item,data);
+      if(token!==loadToken)return;
+      if(!item){onStatusChange?.(currentId,action);onBack?.();return;}
+      const loaded=await remote.load(currentId);
+      if(token!==loadToken)return;
+      const tab=review.activeTab,selectedClient=review.selectedClient;
+      ({record,review}=loaded);review.activeTab=tab;review.selectedClient=selectedClient;
+      rateioDraft.clear();feedback='Alteração confirmada pelo servidor.';render();
+    }catch(error){if(token===loadToken)setFeedback(error.message,true);}
+    finally{liveBusy=false;if(token===loadToken&&review?.remote)refreshLiveMarkup(selectedItem());}
+  }
   return {
+    async showRemote(id){
+      if(!remote)return;
+      const token=++loadToken;
+      if(!root.dataset.reviewReady){init();root.dataset.reviewReady='true';}
+      root.hidden=false;root.innerHTML='<p role="status">Consultando conferência…</p>';
+      try{
+        const loaded=await remote.load(id);
+        if(token!==loadToken)return;
+        ({record,review}=loaded);currentId=id;search='';feedback='';drawerOpen=false;listCollapsed=false;
+        rateioDraft.clear();clientCursor=0;selectedItemId=review.expenses[0]?.id||review.routes[0]?.id||'';
+        if(!review.expenses.length)review.activeTab='km';render();
+      }catch(error){if(token===loadToken)root.innerHTML='<p role="alert">'+escapeHTML(error.message)+'</p><button type="button" class="button" data-review-action="back">Voltar</button>';}
+    },
     show(id,trigger){if(!root.dataset.reviewReady){init();root.dataset.reviewReady='true'}if(!loadReview(id))return false;entryFocus=trigger;drawerOpen=false;listCollapsed=false;root.hidden=false;render();q('h1')?.focus({preventScroll:true});return true},
-    hide(){drawerOpen=false;if(root)root.hidden=true},
+    hide(){loadToken++;drawerOpen=false;if(root)root.hidden=true},
     reset(id){storage.set(storageKey(id),null)},
   };
 }

@@ -1,6 +1,6 @@
 import {permissions,labUsers,labNavigation} from './access-lab.mjs';
 import {formStudio} from './form-studio.mjs';
-import {maintenance} from './maintenance-lab.mjs';
+import {maintenance} from './maintenance-lab.mjs?v=2';
 import {integratedAdministration} from './administration.mjs';
 
 export function directory({root,local,esc,icon,icons,records,openDestination}){

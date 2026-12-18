@@ -7,10 +7,11 @@ import {alpha,statusPalette} from './chart-styles.mjs?v=12';
 import {createStudio} from './chart-studio.mjs?v=13';
 import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance,sidebarDefaults,globalPalettes,globalPaletteKey,sidebarFinishes,sidebarMarkerSpeed,readPagePreferences} from './identity.mjs?v=13';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
-import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=7';
+import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=8';
   import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=20';
 import {createLivingReport} from './report-create-v2.mjs?v=2';
-import {createFinancialReview} from './financial-review.mjs?v=1';
+import {createFinancialReview} from './financial-review.mjs?v=2';
+import {adaptReview} from './review-adapter.mjs';
 import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
 const $=id=>document.getElementById(id);
 const integrated=window.LAB_BOOTSTRAP?.integrated===true;
@@ -34,7 +35,7 @@ const nav={
   clients:['Clientes','building-2','Histórico operacional, custos atribuídos e deslocamentos por cliente.'],
   explorer:['Explorador','compass','Métricas, agrupamentos e registros em uma análise.'],
 };
-import {directory} from './directory.mjs?v=5';
+import {directory} from './directory.mjs?v=6';
 import {labNavigation} from './access-lab.mjs';
 const allowed=integrated
   ?Object.fromEntries((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,true]))
@@ -55,10 +56,6 @@ function sidebarMarkup(){
   return sections.map(([title,entries])=>{
     const items=Object.entries(entries).filter(([key])=>integrated?allowed[key]:allowed[key]!==false).map(([key,[name,glyph,url]])=>{
       const content=icon(glyph)+esc(name);
-      if(integrated&&key==='maintenance'){
-        const route=window.LAB_BOOTSTRAP.routes.find(r=>r.key===key);
-        return '<a class="nav-btn" href="'+esc(route.href)+'">'+content+'</a>';
-      }
       if(url&&!integrated)return `<a class="nav-btn" href="https://relatorios.control.local${url}" target="_blank" rel="noopener noreferrer" title="Abrir no ERP · requer acesso">${content}${icon('arrow-up-right')}</a>`;
       workspaces[key]=entries[key];
       return `<button type="button" class="nav-btn" data-action="workspace:${key}">${content}</button>`;
@@ -130,9 +127,28 @@ async function travelRequest(path='',options={}){
 }
 const reportsWorkspace=createReportsWorkspace({root:$('reports-workspace'),dialog:$('reports-dialog'),popover:$('reports-popover'),
   scroller:$('main-scroll'),getRecords:reportRecords,storage:local,esc,icon,icons,motion,onCreate:()=>showCreationMenu(),onCorporate:showCorporateRequests,
-  remote:integrated?{list:params=>travelRequest('?'+new URLSearchParams(params)),action:(id,action)=>travelRequest(id+'/'+action+'/',{method:'POST'}),edit:id=>showReportCreate(id),detail:id=>travelRequest(id+'/detail/'),open:showIntegratedReport}:null,
+  remote:integrated?{list:params=>travelRequest('?'+new URLSearchParams(params)),action:(id,action)=>travelRequest(id+'/'+action+'/',{method:'POST'}),edit:id=>showReportCreate(id),detail:id=>travelRequest(id+'/detail/'),open:record=>record.total!=null&&['Conferência pendente','Ajuste pendente'].includes(record.status)?showFinancialReview(record):showIntegratedReport(record.id)}:null,
   onReview:(record,trigger)=>showFinancialReview(record,trigger),onConsult:(record,trigger)=>showFinancialConsultation(record,trigger)});
+async function reviewRequest(url,body){
+  const response=await fetch(url,{method:body?'POST':'GET',body,headers:{Accept:'application/json',
+    ...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken,'X-Requested-With':'XMLHttpRequest',
+      ...(typeof body==='string'?{'Content-Type':'application/json'}:{})}:{})}});
+  const data=await response.json().catch(()=>null);
+  if(!response.ok||!data||data.success===false)throw Error(data?.error||data?.errors?.join(' ')||(response.status===403?'Sem autorização para esta operação.':'Falha ao consultar ou gravar a conferência.'));
+  return data;
+}
+const reviewUrl=id=>window.LAB_BOOTSTRAP.urlPrefix+'/analytics-lab/api/review/'+id+'/';
 const financialReview=createFinancialReview({root:$('financial-review-workspace'),getRecords:reportRecords,storage:local,icon,icons,
+  remote:integrated?{
+    load:async id=>adaptReview(await reviewRequest(reviewUrl(id))),
+    mutate:(id,urls,action,item,data)=>{
+      if(!item)return reviewRequest(reviewUrl(id),new URLSearchParams({action,...data}));
+      if(action==='value')return reviewRequest(urls.values,new URLSearchParams({['despesa_'+item.dbId+'_valor_aprovado']:(data.value/100).toFixed(2)}));
+      const type=item.type==='km'?'trecho':'despesa',base=window.LAB_BOOTSTRAP.urlPrefix+'/relatorios/'+id+'/';
+      if(action==='allocation')return reviewRequest(base+'rateio/'+type+'/'+item.dbId+'/',JSON.stringify(data));
+      return reviewRequest(base+'itens/'+type+'/'+item.dbId+'/'+action+'/',new URLSearchParams(data));
+    },
+  }:null,
   motion,onBack:()=>selectWorkspace('reports'),onStatusChange:(id,status)=>reportsWorkspace.setStatus(id,status)});
 const financialConsultation=createFinancialConsultation({root:$('financial-consultation-workspace'),getRecords:reportRecords,icon,icons,getMesh,getGeo:()=>geo,
   motion,onBack:()=>selectWorkspace('reports')});
@@ -2063,6 +2079,11 @@ async function showIntegratedReport(id){
       ].map(([title,amount])=>'<div><dt>'+title+'</dt><dd>'+esc(money(amount))+'</dd></div>').join('')+'</dl></section>':'')+
       '<dl class="editorial-facts">'+facts.map(([title,value])=>'<div><dt>'+title+'</dt><dd>'+esc(value||'Não informado')+'</dd></div>').join('')+'</dl>'+
       (documents.length?'<section class="editorial-note"><h3>Documentos oficiais</h3><div class="editorial-actions">'+documents.map(doc=>'<a class="button" href="'+esc(doc.url)+'" target="_blank" rel="noopener">'+icon('download')+esc(doc.label)+'</a>').join('')+'</div></section>':'')+
+      (final?.ledger.length?'<section class="editorial-note"><h3>Resultado consolidado por cliente</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Cliente</th><th>Lançamento</th><th>Solicitado</th><th>Aprovado</th><th>Status</th></tr></thead><tbody>'+final.ledger.map(item=>
+        '<tr><td>'+esc(item.cliente)+'</td><td>'+esc(item.tipo)+' · '+esc(item.descricao)+'</td><td>'+esc(money(Number(item.valor_solicitado)*100))+'</td><td>'+esc(money(Number(item.valor_aprovado)*100))+'</td><td>'+esc(item.status)+'</td></tr>').join('')+'</tbody></table></div></section>':'')+
+      (final?.routes.length?'<section class="editorial-note"><h3>Itinerário confirmado</h3><dl class="editorial-facts">'+final.routes.map(route=>'<div><dt>'+esc(route.origem)+' '+icon('arrow-right')+' '+esc(route.destino)+'</dt><dd>'+esc(route.km_informado)+' km</dd></div>').join('')+'</dl></section>':'')+
+      (final?.notes.length?'<section class="editorial-note"><h3>Observações</h3>'+final.notes.map(([title,note])=>'<h4>'+esc(title)+'</h4><p>'+esc(note)+'</p>').join('')+'</section>':'')+
+      (final?.history.length?'<section class="editorial-note"><h3>Histórico oficial</h3><ol>'+final.history.map(item=>'<li><strong>'+esc(item.title)+'</strong><small> · '+esc(item.date)+' · '+esc(item.author)+'</small><p>'+esc(item.text)+'</p></li>').join('')+'</ol></section>':'')+
       (items.length?'<section class="editorial-note"><h3>Despesas e comprovantes</h3><dl class="editorial-facts">'+items.map(item=>
         '<div><dt>'+esc(item.description||'Despesa')+' · '+esc(niceDate(item.date))+'</dt><dd>'+esc(money(item.total))+
         item.files.map(file=>'<div>'+esc(file.name)+' · <a href="'+esc(file.preview)+'" target="_blank" rel="noopener">Visualizar</a> · <a href="'+esc(file.download)+'">Baixar</a></div>').join('')+'</dd></div>').join('')+'</dl></section>':'');
@@ -2077,16 +2098,19 @@ async function showIntegratedReport(id){
   }
 }
 function showFinancialReview(record,trigger){
+  reportRequest++;
   document.documentElement.classList.remove('report-create-active');
   state.workspace='reports';
   $('dashboard-workspace').hidden=true;
+  $('office').hidden=true;reportsWorkspace.hide();
   $('reports-workspace').hidden=true;
   $('report-create-workspace').hidden=true;
   $('report-create-v2-workspace').hidden=true;
   $('financial-consultation-workspace').hidden=true;
   $('financial-review-workspace').hidden=false;
   reportCreationWorkspace.hide();livingReport.hide();financialConsultation.hide();
-  if(!financialReview.show(record.id,trigger)){selectWorkspace('reports');return}
+  if(integrated)financialReview.showRemote(record.id);
+  else if(!financialReview.show(record.id,trigger)){selectWorkspace('reports');return}
   for(const entry of $('navigation').querySelectorAll('.nav-btn')){
     const active=entry.dataset.action==='workspace:reports';
     entry.classList.toggle('active',active);
@@ -2095,7 +2119,7 @@ function showFinancialReview(record,trigger){
   positionSidebarSelection();stopViewMotion();
   $('crumb').textContent='Conferência · RV-'+String(record.id).padStart(4,'0');
   $('main-scroll').scrollTo({top:0,behavior:'instant'});
-  history.replaceState(null,'','#reports/review/'+record.id);
+  workspaceURL('reports/review/'+record.id);
 }
 function showFinancialConsultation(record,trigger){
   document.documentElement.classList.remove('report-create-active');
@@ -2718,7 +2742,7 @@ function restoreIntegratedRoute(){
       selectWorkspace('legacy',{id:Number(destination.split('/')[1])||null,q:params.get('q')||'',page:Number(params.get('page'))||1});
     }
     else if(destination==='reports'&&allowed.reports)selectWorkspace('reports');
-    else if(['technicians','customers','advances'].includes(destination)&&allowed[destination])selectWorkspace(destination);
+    else if(['technicians','customers','advances','maintenance'].includes(destination)&&allowed[destination])selectWorkspace(destination);
     else if(/^(help(?:\/[a-z0-9-]+)?|users|access(?:\/\d+)?)$/.test(destination)&&allowed[destination.split('/')[0]]){
       const [workspace,identifier]=destination.split('/'),params=new URLSearchParams(query);
       selectWorkspace(workspace,{destination:destination+(query?'?'+query:''),id:workspace==='access'?Number(identifier):null,
@@ -2726,7 +2750,8 @@ function restoreIntegratedRoute(){
     }
     else if(destination==='reports/create'&&allowed.travel_create)showReportCreate();
     else if(/^reports\/edit\/\d+$/.test(destination))showReportCreate(Number(destination.split('/').at(-1)));
-    else if(/^reports\/(view|review|consult)\/\d+$/.test(destination))showIntegratedReport(Number(destination.split('/').at(-1)));
+    else if(/^reports\/review\/\d+$/.test(destination))showFinancialReview({id:Number(destination.split('/').at(-1))});
+    else if(/^reports\/(view|consult)\/\d+$/.test(destination))showIntegratedReport(Number(destination.split('/').at(-1)));
     else if(destination==='reports/corporate'&&route)showCorporateRequests();
     else if(/^reports\/create\/casual-(food|hotel|parking|uber|km)$/.test(destination)&&allowed.casual_create)selectWorkspace('studio',destination.split('/').pop());
     else if(destination==='reports/create/partners'&&allowed.partners_create)selectWorkspace('studio','partners');

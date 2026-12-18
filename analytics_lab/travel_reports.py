@@ -2,6 +2,7 @@
 import json
 import re
 import uuid
+from dataclasses import asdict
 from datetime import date
 
 from django.contrib.auth import get_user_model
@@ -137,6 +138,11 @@ def _travel_detail(request, pk):
             "kmClientCharge": cents(consultation["totais"].valor_km_cobrar_cliente),
             "beneficiaryBalance": cents(consultation["totais"].saldo_aprovado),
             "advance": cents(consultation["totais"].valor_adiantamento),
+            "ledger": [asdict(item) for item in consultation["itens"]],
+            "routes": consultation["mapa_trechos"],
+            "history": [{"title": row.acao, "text": row.descricao, "date": row.data_hora_display,
+                         "author": row.usuario_nome} for row in consultation["historicos"]],
+            "notes": consultation["observacoes"],
         }
     items = []
     for expense in rv.despesas.prefetch_related("anexos"):

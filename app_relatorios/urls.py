@@ -8,6 +8,7 @@ from relatorios.views_csrf import LoginViewSeguro
 from analytics_lab.integrated import integrated_dashboard_data, integrated_lab, integrated_legacy
 from analytics_lab.directory_api import directory
 from analytics_lab import administration_api
+from analytics_lab.review_api import review
 from analytics_lab.travel_reports import travel_action, travel_autosave, travel_catalog, travel_create, travel_detail, travel_edit_data, travel_list, travel_localities, travel_remove_file
 
 urlpatterns = [
@@ -15,6 +16,9 @@ urlpatterns = [
     path("analytics-lab/api/users/<int:pk>/", administration_api.users, name="lab_user_access"),
     path("analytics-lab/api/help/", administration_api.help_center, name="lab_help"),
     path("analytics-lab/api/help/<slug:slug>/", administration_api.help_center, name="lab_help_article"),
+    path("analytics-lab/api/maintenance/<slug:tab>/", administration_api.maintenance, name="lab_maintenance"),
+    path("analytics-lab/api/maintenance/<slug:tab>/<int:pk>/", administration_api.maintenance, name="lab_maintenance_record"),
+    path("analytics-lab/api/review/<int:pk>/", review, name="lab_review"),
     path("analytics-lab/api/directory/<str:kind>/", directory, name="lab_directory"),
     path("analytics-lab/api/directory/<str:kind>/<int:pk>/", directory, name="lab_directory_record"),
     path("analytics-lab/api/legacy/", integrated_legacy, name="lab_legacy_list"),
