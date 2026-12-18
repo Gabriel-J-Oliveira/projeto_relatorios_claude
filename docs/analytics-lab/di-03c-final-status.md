@@ -12,8 +12,12 @@ Base: `codex/di-03b`, a partir de `0dcfffe`. A main remota estava em
 | Conferencia | Nao integrada nesta rodada. As rotas oficiais foram preservadas para nao perder operacoes existentes. |
 | Historico legado | Listagem, pesquisa, paginacao e detalhe operacional no shell, com o mesmo escopo do Django. Dados monetarios do legado ainda nao foram adaptados. |
 | Despesas avulsas e Clientes e Parceiros | Integracao anterior preservada; nenhuma regra nova introduzida. |
-| Adiantamentos, Tecnicos, Clientes, Usuarios, Permissoes, Manutencao e Ajuda | Ainda usam as paginas oficiais na homologacao; nao contabilizados como integrados ao shell. |
-| Base | Atualizacao da copia pseudonimizada nao executada; nenhuma leitura ou alteracao na producao. |
+| Técnicos e Clientes | Publicados: filtros, consulta e gravação pelo Django. Cadastro AD protegido. |
+| Adiantamentos | Publicados: filtros, total e formulário oficial. |
+| Usuários e Permissões | Diretório, estados efetivos, alterações individuais, histórico e replicação com prévia assinada pelo serviço oficial. |
+| Ajuda | Busca, categorias e leitura conforme perfil; edição editorial ainda usa o fluxo oficial. |
+| Manutenção | Permanece no fluxo oficial. |
+| Base | Nomes reais atualizados transacionalmente para 674 clientes e 126 técnicos por ID mais data de criação. Contas e testes preservados. Quatro RVs de origem não foram importados, incluindo colisão do ID 306; dois RVs compartilhados têm revisão mais recente na origem. Nenhum contato, credencial ou sessão foi copiado. |
 
 Validacao: suite `analytics_lab.tests` no PostgreSQL temporario em Linux.
 Playwright com assets candidatos servidos apenas no contexto do navegador,

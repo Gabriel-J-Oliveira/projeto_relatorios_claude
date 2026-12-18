@@ -8,7 +8,7 @@ import {createStudio} from './chart-studio.mjs?v=13';
 import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance,sidebarDefaults,globalPalettes,globalPaletteKey,sidebarFinishes,sidebarMarkerSpeed,readPagePreferences} from './identity.mjs?v=13';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
 import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=7';
-  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=19';
+  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=20';
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=1';
 import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
@@ -34,7 +34,7 @@ const nav={
   clients:['Clientes','building-2','Histórico operacional, custos atribuídos e deslocamentos por cliente.'],
   explorer:['Explorador','compass','Métricas, agrupamentos e registros em uma análise.'],
 };
-import {directory} from './directory.mjs?v=4';
+import {directory} from './directory.mjs?v=5';
 import {labNavigation} from './access-lab.mjs';
 const allowed=integrated
   ?Object.fromEntries((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,true]))
@@ -55,7 +55,7 @@ function sidebarMarkup(){
   return sections.map(([title,entries])=>{
     const items=Object.entries(entries).filter(([key])=>integrated?allowed[key]:allowed[key]!==false).map(([key,[name,glyph,url]])=>{
       const content=icon(glyph)+esc(name);
-      if(integrated&&!['dashboard','reports','legacy','technicians','customers','advances'].includes(key)){
+      if(integrated&&key==='maintenance'){
         const route=window.LAB_BOOTSTRAP.routes.find(r=>r.key===key);
         return '<a class="nav-btn" href="'+esc(route.href)+'">'+content+'</a>';
       }
@@ -103,7 +103,11 @@ let filterWidgets=new Map(), calculation=0, mapJob=0, schedule, dates={}, scope=
 let filterArrival;
 let pendingAppearance={},repaintClientHistory;
 const reportRecords=()=>makeReportRecords(rows,label);
-const showOffice=directory({root:$('office'),local,esc,icon,icons,records:reportRecords,openDestination(path){
+const showOffice=directory({root:$('office'),local,esc,icon,icons,records:reportRecords,openDestination(path,reload=false){
+  if(integrated&&/^(help|access|users)(\/|\?|$)/.test(path)){
+    if(!reload)workspaceURL(path);
+    return restoreIntegratedRoute();
+  }
   if(path.startsWith('access/')&&allowed.access)return selectWorkspace('access',path.split('/')[1]);
   if(path==='clients')return navigate(path);
   if(path==='reports')return selectWorkspace(path);
@@ -134,6 +138,10 @@ const financialConsultation=createFinancialConsultation({root:$('financial-consu
   motion,onBack:()=>selectWorkspace('reports')});
 const reportCreationWorkspace=createReportCreationWorkspace({root:$('report-create-workspace'),storage:local,getRecords:reportRecords,
   remote:integrated?{catalog:id=>travelRequest('catalog/'+(id?'?report='+id:'')),load:id=>travelRequest(id+'/edit/'),
+    removeFile:async url=>{
+      const response=await fetch(url,{method:'POST',headers:{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken,'X-Requested-With':'XMLHttpRequest'}});
+      if(!response.ok||!(await response.json().catch(()=>null))?.success)throw Error('Não foi possível remover o comprovante.');
+    },
     localities:async query=>(await travelRequest('localities/?'+new URLSearchParams({q:query}))).cities,
     autosave:(id,payload)=>travelRequest((id?id+'/':'')+'autosave/',payload?{method:'POST',body:JSON.stringify(payload),headers:{'Content-Type':'application/json'}}:{}),
     save:(body,id)=>travelRequest(id?id+'/save/':'create/',{method:'POST',body,headers:{'X-Relatorio-Async-Submit':'1'}})}:null,
@@ -1980,7 +1988,7 @@ function selectWorkspace(workspace,flow){
     $('main-scroll').scrollTop=0;
     if(integrated&&workspace==='legacy')return showLegacy(flow);
     showOffice(workspace,flow);
-    workspaceURL(workspace==='studio'?'reports/create/'+flow:workspace);
+    workspaceURL(workspace==='studio'?'reports/create/'+flow:flow?.destination||workspace);
   }
 }
 async function showLegacy({id=null,q='',page=1}={}){
@@ -2711,6 +2719,11 @@ function restoreIntegratedRoute(){
     }
     else if(destination==='reports'&&allowed.reports)selectWorkspace('reports');
     else if(['technicians','customers','advances'].includes(destination)&&allowed[destination])selectWorkspace(destination);
+    else if(/^(help(?:\/[a-z0-9-]+)?|users|access(?:\/\d+)?)$/.test(destination)&&allowed[destination.split('/')[0]]){
+      const [workspace,identifier]=destination.split('/'),params=new URLSearchParams(query);
+      selectWorkspace(workspace,{destination:destination+(query?'?'+query:''),id:workspace==='access'?Number(identifier):null,
+        slug:workspace==='help'?identifier:null,q:params.get('q')||'',category:params.get('category')||'',page:Number(params.get('page'))||1});
+    }
     else if(destination==='reports/create'&&allowed.travel_create)showReportCreate();
     else if(/^reports\/edit\/\d+$/.test(destination))showReportCreate(Number(destination.split('/').at(-1)));
     else if(/^reports\/(view|review|consult)\/\d+$/.test(destination))showIntegratedReport(Number(destination.split('/').at(-1)));

@@ -106,6 +106,23 @@ class IntegratedLabSessionTests(TestCase):
         self.assertContains(response, f"{settings.STATIC_URL}lab-static/lab.mjs")
         self.assertNotContains(response, "Dados simulados")
 
+    def test_administration_adapters_use_authenticated_services(self):
+        user = self.login_test_user()
+        listing = self.client.get("/analytics-lab/api/users/")
+        self.assertEqual(listing.status_code, 200, listing.content)
+        self.assertTrue(listing.json()["manage"])
+        response = self.client.get(f"/analytics-lab/api/users/{user.pk}/")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.json()["person"]["full"])
+        self.assertTrue(response.json()["groups"])
+        help_response = self.client.get("/analytics-lab/api/help/")
+        self.assertEqual(help_response.status_code, 200, help_response.content)
+        items = help_response.json()["items"]
+        self.assertTrue(items)
+        article = self.client.get(f"/analytics-lab/api/help/{items[0]['slug']}/")
+        self.assertEqual(article.status_code, 200, article.content)
+        self.assertTrue(article.json()["html"])
+
     def test_directory_persists_django_forms_and_filters(self):
         self.login_test_user()
         customers = "/analytics-lab/api/directory/customers/"

@@ -16,7 +16,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
-from relatorios.models import CidadeInternacional, Cliente, Municipio, RelatorioAutoSave, RelatorioTecnico, StatusRelatorio, Tecnico
+from relatorios.models import AnexoRelatorio, CidadeInternacional, Cliente, Municipio, RelatorioAutoSave, RelatorioTecnico, StatusRelatorio, Tecnico
 from relatorios.services.autorizacao_service import (
     exigir_acesso_erp,
     queryset_relatorios_visiveis,
@@ -315,11 +315,46 @@ def travel_create(request, pk=None):
 
 def edit_supported(rv):
     return not (
-        rv.anexos.exists()
-        or rv.despesas.exclude(comprovante="").exclude(comprovante__isnull=True).exists()
-        or rv.trechos.exclude(comprovante="").exclude(comprovante__isnull=True).exists()
-        or (not rv.cidades_atendimento.exists() and not (rv.municipio_atendimento_id or rv.cidade_internacional_atendimento_id) and bool(rv.cidade_atendimento))
+        not rv.cidades_atendimento.exists()
+        and not (rv.municipio_atendimento_id or rv.cidade_internacional_atendimento_id)
+        and bool(rv.cidade_atendimento)
     )
+
+
+def _expensed_files(expense):
+    files = [{
+        "id": f"server-{file.pk}", "key": f"server-{file.pk}", "name": file.nome_original,
+        "type": file.tipo_mime, "size": file.tamanho_bytes or 0,
+        "preview": reverse("relatorios:anexo_preview", args=[file.pk]),
+        "download": reverse("relatorios:anexo_baixar", args=[file.pk]),
+        "remove": reverse("lab_travel_remove_file", args=[expense.relatorio_id, file.pk]),
+    } for file in expense.anexos.all()]
+    if expense.comprovante and not any(file.arquivo.name == expense.comprovante.name for file in expense.anexos.all()):
+        key = f"legacy-{expense.pk}"
+        files.append({
+            "id": key, "key": key, "name": expense.comprovante.name.rsplit("/", 1)[-1], "size": 0,
+            "preview": reverse("relatorios:despesa_comprovante_preview", args=[expense.pk]),
+            "download": reverse("relatorios:despesa_comprovante_baixar", args=[expense.pk]),
+            "remove": reverse("relatorios:despesa_comprovante_remover", args=[expense.pk]),
+        })
+    return files
+
+
+@never_cache
+@require_POST
+@login_required
+@exigir_acesso_erp
+@transaction.atomic
+def travel_remove_file(request, pk, file_pk):
+    from relatorios.views import anexo_remover_view
+
+    report = get_object_or_404(reports_for(request.user).select_for_update(of=("self",)), pk=pk)
+    if not usuario_pode_editar_relatorio(request.user, report):
+        raise PermissionDenied
+    file = get_object_or_404(AnexoRelatorio, pk=file_pk, relatorio=report, despesa__isnull=False)
+    if file.arquivo:
+        report.despesas.filter(pk=file.despesa_id, comprovante=file.arquivo.name).update(comprovante=None)
+    return anexo_remover_view(request, file.pk)
 
 
 def autosave_key(pk):
@@ -391,12 +426,12 @@ def travel_edit_data(request, pk):
     def item(obj, fields):
         return {key: getattr(obj, key) for key in fields.split()}
 
-    expenses = list(rv.despesas.order_by("pk"))
+    expenses = list(rv.despesas.prefetch_related("anexos").order_by("pk"))
     legs = list(rv.trechos.order_by("pk"))
     cities = list(rv.cidades_atendimento.order_by("pk"))
     # Preserve evidence and unsupported fields rather than silently rewriting them.
     if not edit_supported(rv):
-        return JsonResponse({"error": "Este RV tem comprovantes existentes ou uma localidade legada ainda não editável neste formulário."}, status=409)
+        return JsonResponse({"error": "Este RV tem uma localidade legada ainda não editável neste formulário."}, status=409)
     city_rows = [{**item(c, "cidade uf tipo_localidade endereco ordem observacao"),
                   "municipio": c.municipio_id, "cidade_internacional": c.cidade_internacional_id,
                   "id": c.pk, "label": str(c)} for c in cities]
@@ -413,7 +448,7 @@ def travel_edit_data(request, pk):
             "motivos_clientes": obter_motivos_clientes_relatorio(rv),
             "cidades": city_rows,
             "despesas": [{**item(d, "data tipo descricao valor quem_pagou data_inicio_hospedagem data_fim_hospedagem tipo_documento_comprovante numero_documento_comprovante observacoes"),
-                          "id": d.pk, "cliente_ids": list(d.clientes_vinculados.values_list("cliente_id", flat=True)),
+                          "id": d.pk, "files": _expensed_files(d), "cliente_ids": list(d.clientes_vinculados.values_list("cliente_id", flat=True)),
                           "tecnico_ids": list(d.tecnicos_vinculados.values_list("tecnico_id", flat=True))} for d in expenses],
             "trechos": [{**item(t, "data origem origem_endereco_completo origem_lat origem_lon destino destino_endereco_completo destino_lat destino_lon km km_calculado_api km_informado fonte_calculo_rota rota_geojson observacao"),
                          "id": t.pk, "cliente_ids": list(t.clientes_vinculados.values_list("cliente_id", flat=True))} for t in legs],

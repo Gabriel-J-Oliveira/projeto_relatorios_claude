@@ -1,4 +1,4 @@
-import {travelFormData} from './travel-form.mjs?v=4';
+import {travelFormData} from './travel-form.mjs?v=5';
 import {installReportLiquidEffects,setMunicipalitySearchCatalog} from './report-liquid-controls.mjs?v=5';
 
 const GROUP_COMPANIES=[['blazius_e_lorenzetti','BLAZIUS E LORENZETTI'],['controlsul','CONTROLSUL'],['fiscalmax','FISCALMAX'],['casa_chico_de_pneus','CASA CHICO DE PNEUS']];
@@ -64,7 +64,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
         id:ui.expenses?.[index]?.key||'expense-restored-'+index,dbId:item.id,date:item.data||'',type:item.tipo||'',description:item.descricao||'',value:item.valor||'',payer:item.quem_pagou||'tecnico',
         clients:(item.cliente_ids||[]).map(ref=>entityLabel('client',ref)).filter(Boolean),techs:(item.tecnico_ids||[]).map(ref=>entityLabel('technician',ref)).filter(Boolean),
         documentType:item.tipo_documento_comprovante||'',documentNumber:item.numero_documento_comprovante||'',observation:item.observacoes||'',hotelStart:item.data_inicio_hospedagem||'',hotelEnd:item.data_fim_hospedagem||'',
-        attachments:ui.expenses?.[index]?.attachments||[],collapsed:!!ui.expenses?.[index]?.collapsed,
+        attachments:[...(item.files||[]),...(ui.expenses?.[index]?.attachments||[]).filter(file=>!file.remove).map(({id,key,name,type,size,invalid})=>({id,key,name,type,size,invalid}))],collapsed:!!ui.expenses?.[index]?.collapsed,
       }));
       const kmSegments=(report.trechos||[]).map((item,index)=>({
         id:ui.kmSegments?.[index]?.key||'km-restored-'+index,dbId:item.id,date:item.data||'',origin:item.origem||'',destination:item.destino||'',
@@ -131,7 +131,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
           cliente_ids:(segment.clients||[]).map(label=>entityRef('client',label)).filter(Boolean),ordem:index};
       }),
     },ui:{kmMapCollapsed:value.kmMapCollapsed!==false,selectedKmSegment:value.selectedKmSegment||'',internalKmKey:value.internalKm[0]?.id||'',
-      expenses:value.expenses.map(item=>({key:item.id,collapsed:!!item.collapsed,attachments:(item.attachments||[]).map(({id,key,name,type,size,invalid})=>({id,key,name,type,size,invalid}))})),
+      expenses:value.expenses.map(item=>({key:item.id,collapsed:!!item.collapsed,attachments:(item.attachments||[]).map(({id,key,name,type,size,invalid,remove})=>({id,key,name,type,size,invalid,remove}))})),
       kmSegments:value.kmSegments.map(item=>({key:item.id,collapsed:!!item.collapsed,originConfirmed:!!item.originConfirmed,destinationConfirmed:!!item.destinationConfirmed,
         relation:item.relation||null,legacyTechs:(item.legacyTechs||[]).map(label=>entityRef('technician',label)).filter(Boolean),localTechs:(item.localTechs||[]).map(label=>entityRef('technician',label)).filter(Boolean),
         attachments:(item.attachments||[]).map(({id,key,name,type,size,invalid})=>({id,key,name,type,size,invalid}))})),
@@ -656,21 +656,29 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     if(action==='focus-error')return focusExpenseField(id,button.dataset.field);
     if(action==='preview'){
       const file=expense?.attachments?.find(item=>item.id===button.dataset.fileId);if(!file)return;
-      const url=attachmentUrls.get(file.key);
+      const url=file.preview||attachmentUrls.get(file.key);
       if(file.type?.startsWith('image/')&&button instanceof HTMLElement){
         const popover=qs('[data-expense-image-preview]'),content=qs('[data-expense-image-content]'),rect=button.getBoundingClientRect();
-        content.innerHTML=url?'<figure><img src="'+url+'" alt="Prévia de '+esc(file.name)+'"><figcaption><strong>'+esc(file.name)+'</strong><span>'+formatBytes(file.size)+' · imagem</span></figcaption></figure>':'<p>Prévia não disponível nesta sessão. O arquivo continua no rascunho local.</p>';
+        content.innerHTML=url?'<figure><img src="'+esc(url)+'" alt="Prévia de '+esc(file.name)+'"><figcaption><strong>'+esc(file.name)+'</strong><span>'+formatBytes(file.size)+' · imagem</span>'+(file.download?'<a href="'+esc(file.download)+'">Baixar</a>':'')+'</figcaption></figure>':'<p>Prévia não disponível nesta sessão.</p>';
         const width=Math.min(420,window.innerWidth-24),left=Math.max(12,Math.min(window.innerWidth-width-12,rect.left+rect.width/2-width/2)),top=Math.max(12,Math.min(window.innerHeight-300,rect.top-300));
         popover.style.left=left+'px';popover.style.top=top+'px';
         if(popover.showPopover)popover.showPopover();else{qs('[data-expense-preview-content]').innerHTML=url?'<img src="'+url+'" alt="Prévia de '+esc(file.name)+'">':'<p>Prévia não disponível nesta sessão. O arquivo continua no rascunho local.</p>';qs('[data-expense-preview]').showModal()}
         return;
       }
-      const content=qs('[data-expense-preview-content]');content.innerHTML=url?'<iframe title="Prévia de '+esc(file.name)+'" src="'+url+'"></iframe>':'<p>Prévia não disponível nesta sessão. O arquivo continua no rascunho local.</p>';
+      const content=qs('[data-expense-preview-content]');content.innerHTML=url?'<iframe title="Prévia de '+esc(file.name)+'" src="'+esc(url)+'"></iframe>'+(file.download?'<a class="button" href="'+esc(file.download)+'">Baixar comprovante</a>':''):'<p>Prévia não disponível nesta sessão.</p>';
       qs('[data-expense-preview]').showModal();return;
     }
     if(action==='preview-close'){qs('[data-expense-preview]').close();return}
     if(action==='image-preview-close'){const popover=qs('[data-expense-image-preview]');if(popover?.hidePopover)popover.hidePopover();return}
-    if(action==='remove-file'&&expense){const file=expense.attachments.find(item=>item.id===button.dataset.fileId);if(file){const url=attachmentUrls.get(file.key);if(url)URL.revokeObjectURL(url);attachmentUrls.delete(file.key);deleteBlob(file.key);expense.attachments=expense.attachments.filter(item=>item.id!==file.id);renderExpenseStage();scheduleSave()}return}
+    if(action==='remove-file'&&expense){
+      const file=expense.attachments.find(item=>item.id===button.dataset.fileId);if(!file)return;
+      const remove=()=>{const url=attachmentUrls.get(file.key);if(url)URL.revokeObjectURL(url);attachmentUrls.delete(file.key);if(!file.remove)deleteBlob(file.key);expense.attachments=expense.attachments.filter(item=>item.id!==file.id);if(!root.hidden){renderExpenseStage();scheduleSave();}};
+      if(!file.remove){remove();return;}
+      if(!window.confirm('Remover este comprovante do servidor?'))return;
+      button.disabled=true;
+      remote.removeFile(file.remove).then(remove).catch(error=>{button.disabled=false;if(!root.hidden)showToast(error.message);});
+      return;
+    }
   }
   function wireExpenseForm(){
     const form=qs('#create-form');
@@ -964,6 +972,8 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
           autosaveRevision=recovered.revision;
           if(recovered.draft?.draft){
             const payload=recovered.draft.draft;
+            const filesByExpense=new Map(original?.report.despesas.map(item=>[item.id,item.files])||[]);
+            for(const item of payload.report.despesas)item.files=filesByExpense.get(item.id)||[];
             draft=hydrateDraft(payload);
             draft.cities.forEach((city,index)=>{city.dbId=payload.report.cidades[index]?.id;});
           }

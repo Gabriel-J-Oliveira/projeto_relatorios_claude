@@ -36,6 +36,7 @@ export async function travelFormData(draft, requestId, action, loadAttachment, o
       set(base+'tecnicos',tecnico_ids.join(','));
       const uiIndex=entries.indexOf(row);
       if(prefix==='despesas')for(const file of ui.expenses[uiIndex]?.attachments||[]){
+        if(file.remove)continue;
         const blob=!file.invalid&&await loadAttachment(file.key);
         if(!blob)throw new Error('Comprovante indisponível: '+file.name);
         data.append(base+'comprovante',blob,file.name);

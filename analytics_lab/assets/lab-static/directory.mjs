@@ -1,6 +1,7 @@
 import {permissions,labUsers,labNavigation} from './access-lab.mjs';
 import {formStudio} from './form-studio.mjs';
 import {maintenance} from './maintenance-lab.mjs';
+import {integratedAdministration} from './administration.mjs';
 
 export function directory({root,local,esc,icon,icons,records,openDestination}){
   let page,db,query='',filter='',limit=30;
@@ -45,6 +46,7 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
   function show(key,flow){
     page=key;query='';filter='';limit=30;
     const shared={root,read,save,esc,icon,icons,btn,heading,field,modal,mount,records,openDestination};
+    if(integrated&&['help','users','access'].includes(key))return integratedAdministration(shared,key,flow);
     if(key==='corporate-requests'){
       const modalities=[['','Todas as modalidades'],['alimentacao','Alimentação'],['hotel','Hospedagem'],['estacionamento','Estacionamento'],['uber','Uber'],['quilometragem','Quilometragem'],['clientes_parceiros','Clientes e Parceiros']];
       const statuses=[['','Todos os status'],['rascunho','Rascunho'],['conferencia_pendente','Conferência pendente'],['ajuste_pendente','Ajuste pendente'],['aprovado','Aprovado'],['rejeitado','Rejeitado']];
