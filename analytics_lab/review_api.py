@@ -71,6 +71,7 @@ def review(request, pk):
                     rate=route.valor_km_control_sul, reason=route.motivo_rejeicao, observation=route.observacao)
     return JsonResponse({
         "record": record, "finance": finance, "actions": actions,
+        "map": views._mapa_trechos_relatorio(report),
         "history": [{"date": row.data_hora.date(), "time": row.data_hora.strftime("%H:%M"),
                      "author": (row.usuario.get_full_name() or row.usuario.username) if row.usuario else "",
                      "title": row.acao, "description": row.descricao}

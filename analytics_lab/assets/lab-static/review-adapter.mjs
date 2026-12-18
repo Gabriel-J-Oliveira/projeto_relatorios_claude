@@ -24,7 +24,7 @@ export function adaptReview(data){
   }
   const expenses=finance.despesas.map(row=>item(row,'expense')),routes=finance.trechos.map(row=>item(row,'km'));
   const summary=finance.resumo_global;
-  return {record,review:{remote:true,actions,urls,summary,history,expenses,routes,clients:record.clients,
+  return {record,review:{remote:true,actions,urls,summary,history,expenses,routes,clients:record.clients,map:data.map||[],
     advanceCents:cents(summary.adiantamento),reportStatus:record.status,refund:record.refund,
     officialClients:finance.resumo_clientes.clientes,alerts:finance.alertas,activeTab:'expenses',selectedClient:''}};
 }

@@ -8,10 +8,11 @@ import {createStudio} from './chart-studio.mjs?v=13';
 import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance,sidebarDefaults,globalPalettes,globalPaletteKey,sidebarFinishes,sidebarMarkerSpeed,readPagePreferences} from './identity.mjs?v=13';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
 import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=8';
-  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=20';
+  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=21';
 import {createLivingReport} from './report-create-v2.mjs?v=2';
-import {createFinancialReview} from './financial-review.mjs?v=2';
-import {adaptReview} from './review-adapter.mjs';
+import {createFinancialReview} from './financial-review.mjs?v=3';
+import {adaptReview} from './review-adapter.mjs?v=2';
+import {confirmedRoutesMarkup} from './confirmed-routes.mjs';
 import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
 const $=id=>document.getElementById(id);
 const integrated=window.LAB_BOOTSTRAP?.integrated===true;
@@ -2072,7 +2073,8 @@ async function showIntegratedReport(id){
     if(record.total!=null)facts.push(['Valor solicitado',money(record.total)]);
     if(final)facts.push(['Finalização',final.finalizedAt]);
     $('crumb').textContent=record.identifier;
-    root.innerHTML='<header class="office-head"><div><small>'+esc(record.status)+'</small><h1>'+esc(record.identifier)+'</h1></div>'+back+'</header>'+
+    root.innerHTML='<header class="office-head"><div><small>'+esc(record.status)+'</small><h1>'+esc(record.identifier)+'</h1></div><div class="office-tools">'+
+      (final?.reopen?'<button type="button" class="button" data-reopen-report>'+icon('rotate-ccw')+' Reabrir conferência</button>':'')+back+'</div></header>'+
       (final?'<section class="editorial-note"><h3>Resultado financeiro</h3><dl class="editorial-facts">'+[
         ['Aprovado',final.approved],['Removido',final.removed],['KM · ressarcimento ao técnico',final.kmReimbursement],
         ['KM · cobrança contratual',final.kmClientCharge],['Adiantamento',final.advance],['Saldo do beneficiário',final.beneficiaryBalance],
@@ -2081,12 +2083,23 @@ async function showIntegratedReport(id){
       (documents.length?'<section class="editorial-note"><h3>Documentos oficiais</h3><div class="editorial-actions">'+documents.map(doc=>'<a class="button" href="'+esc(doc.url)+'" target="_blank" rel="noopener">'+icon('download')+esc(doc.label)+'</a>').join('')+'</div></section>':'')+
       (final?.ledger.length?'<section class="editorial-note"><h3>Resultado consolidado por cliente</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Cliente</th><th>Lançamento</th><th>Solicitado</th><th>Aprovado</th><th>Status</th></tr></thead><tbody>'+final.ledger.map(item=>
         '<tr><td>'+esc(item.cliente)+'</td><td>'+esc(item.tipo)+' · '+esc(item.descricao)+'</td><td>'+esc(money(Number(item.valor_solicitado)*100))+'</td><td>'+esc(money(Number(item.valor_aprovado)*100))+'</td><td>'+esc(item.status)+'</td></tr>').join('')+'</tbody></table></div></section>':'')+
-      (final?.routes.length?'<section class="editorial-note"><h3>Itinerário confirmado</h3><dl class="editorial-facts">'+final.routes.map(route=>'<div><dt>'+esc(route.origem)+' '+icon('arrow-right')+' '+esc(route.destino)+'</dt><dd>'+esc(route.km_informado)+' km</dd></div>').join('')+'</dl></section>':'')+
+      (final?.legs.length||Number(final?.internalKm)?'<section class="editorial-note"><h3>Itinerário e quilometragem</h3><dl class="editorial-facts">'+final.legs.map(route=>
+        '<div><dt>'+esc(route.origin)+' '+icon('arrow-right')+' '+esc(route.destination)+'</dt><dd>'+esc(route.km)+' km · '+esc(money(route.approved))+' · '+esc(route.status)+(route.reason?'<p>'+esc(route.reason)+'</p>':'')+'</dd></div>').join('')+
+        (Number(final.internalKm)?'<div><dt>Deslocamento interno</dt><dd>'+esc(final.internalKm)+' km</dd></div>':'')+'</dl>'+confirmedRoutesMarkup(final.routes,esc)+'</section>':'')+
+      (final?.expenses.length?'<section class="editorial-note"><h3>Decisões por despesa</h3><dl class="editorial-facts">'+final.expenses.map(item=>
+        '<div><dt>'+esc(item.description)+' · '+esc(item.category)+'</dt><dd>'+esc(money(item.requested))+' → '+esc(money(item.approved))+' · '+esc(item.status)+(item.reason?'<p>'+esc(item.reason)+'</p>':'')+(item.policy?'<small>'+esc(item.policy)+'</small>':'')+'</dd></div>').join('')+'</dl></section>':'')+
       (final?.notes.length?'<section class="editorial-note"><h3>Observações</h3>'+final.notes.map(([title,note])=>'<h4>'+esc(title)+'</h4><p>'+esc(note)+'</p>').join('')+'</section>':'')+
       (final?.history.length?'<section class="editorial-note"><h3>Histórico oficial</h3><ol>'+final.history.map(item=>'<li><strong>'+esc(item.title)+'</strong><small> · '+esc(item.date)+' · '+esc(item.author)+'</small><p>'+esc(item.text)+'</p></li>').join('')+'</ol></section>':'')+
       (items.length?'<section class="editorial-note"><h3>Despesas e comprovantes</h3><dl class="editorial-facts">'+items.map(item=>
         '<div><dt>'+esc(item.description||'Despesa')+' · '+esc(niceDate(item.date))+'</dt><dd>'+esc(money(item.total))+
         item.files.map(file=>'<div>'+esc(file.name)+' · <a href="'+esc(file.preview)+'" target="_blank" rel="noopener">Visualizar</a> · <a href="'+esc(file.download)+'">Baixar</a></div>').join('')+'</dd></div>').join('')+'</dl></section>':'');
+    const reopen=root.querySelector('[data-reopen-report]');
+    if(reopen)reopen.onclick=async()=>{
+      if(!window.confirm('Reabrir o relatório para conferência?'))return;
+      reopen.disabled=true;
+      try{await reviewRequest(reviewUrl(id),new URLSearchParams({action:'reopen'}));if(version===reportRequest)showFinancialReview({id});}
+      catch(error){if(version===reportRequest){reopen.disabled=false;const message=document.createElement('p');message.setAttribute('role','alert');message.textContent=error.message;reopen.after(message);}}
+    };
     icons();
   }catch(error){
     if(version!==reportRequest)return;

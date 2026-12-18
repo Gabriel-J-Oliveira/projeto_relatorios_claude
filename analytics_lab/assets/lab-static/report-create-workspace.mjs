@@ -11,6 +11,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
   let catalog=null,requestId=null,saving=false,editId=null,original=null,revision='',autosaveRevision='',pendingAuto=null;
   const prefix=globalThis.LAB_BOOTSTRAP?.urlPrefix||'';
   let openVersion=0;
+  let flushAutosave=null;
   const entityOptions=kind=>kind==='client'?catalog?.clients:catalog?.technicians;
   const choice=item=>item.nome+' · #'+item.id;
   let draft=null,saveTimer=null,toastTimer=null,dialogReturn=null,pickerDraft=null,pickerReturn=null,initialized=false,activeStep='general',expensePicker=null,expenseTotalTween=null,kmPicker=null,kmPolicyRate=null,kmPolicyState='idle',kmPolicyPromise=null,kmRevealVersion=0,generalObserver=null;
@@ -142,6 +143,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     if(saving)return;
     saving=true;
     clearTimeout(saveTimer);
+    flushAutosave=null;
     try{
       await pendingAuto;
       const body=await travelFormData(serializeDraft(),requestId,action,loadBlob,original);
@@ -884,15 +886,17 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     if(remote){
       const status=qs('#create-save-state span');if(status)status.textContent='Alterações não salvas';
       const snapshot=serializeDraft(),id=editId,session=requestId,source=revision;
-      saveTimer=setTimeout(()=>{
+      flushAutosave=()=>{
+        flushAutosave=null;
         pendingAuto=Promise.resolve(pendingAuto).then(async()=>{
-          if(session!==requestId||root.hidden)return;
+          if(session!==requestId)return;
           try{
             const result=await remote.autosave(id,{draft:snapshot,revision:autosaveRevision,source});
             if(session===requestId){autosaveRevision=result.revision;const label=qs('#create-save-state span');if(label)label.textContent='Preenchimento recuperável no servidor';}
           }catch(error){if(session===requestId){const label=qs('#create-save-state span');if(label)label.textContent=error.message;}}
         });
-      },700);
+      };
+      saveTimer=setTimeout(()=>flushAutosave?.(),700);
       return;
     }
     const status=qs('#create-save-state');status.classList.add('is-saving');status.querySelector('span').textContent='Salvando rascunho local…';saveTimer=setTimeout(()=>{saveDraft();status.classList.remove('is-saving');status.querySelector('span').textContent='Rascunho local · salvo neste navegador';if(qs('#create-toast')?.hidden)showToast('Rascunho salvo neste navegador.');},280);
@@ -920,7 +924,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     const button=event.target.closest('[data-create]');if(!button)return;
     const action=button.dataset.create;
     if(action==='section-go'){const section=qs('#'+CSS.escape(button.dataset.section));if(!section)return;section.scrollIntoView({behavior:motionOK()?'smooth':'instant',block:'start'});section.focus({preventScroll:true});return}
-    if(action==='back'){clearTimeout(saveTimer);saveDraft();root.hidden=true;onBack?.();return}
+    if(action==='back'){clearTimeout(saveTimer);flushAutosave?.();saveDraft();root.hidden=true;onBack?.();return}
     if(action==='stage-expenses'){clearTimeout(saveTimer);saveDraft();activeStep='expenses';render();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
     if(action==='stage-km'){clearTimeout(saveTimer);saveDraft();activeStep='km';renderKmStage();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
     if(action==='stage-summary'){clearTimeout(saveTimer);saveDraft();activeStep='summary';renderSummary();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
@@ -989,7 +993,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
       init();activeStep='general';root.hidden=false;render();history.replaceState(null,'',id?'#reports/edit/'+id:'#reports/create');
       root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});
     },
-    hide(){openVersion++;clearTimeout(saveTimer);if(initialized){saveDraft();root.hidden=true;}},
+    hide(){openVersion++;clearTimeout(saveTimer);flushAutosave?.();if(initialized){saveDraft();root.hidden=true;}},
     reset(){draft=emptyDraft();saveDraft();render();},
   };
 }

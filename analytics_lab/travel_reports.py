@@ -27,6 +27,7 @@ from relatorios.services.autorizacao_service import (
     usuario_pode_excluir_rascunho,
     usuario_pode_gerar_pdf_cliente,
     usuario_pode_gerar_pdf_interno,
+    usuario_pode_reabrir_relatorio,
     usuario_pode_ver_dados_financeiros_relatorio,
 )
 from relatorios.services.permissoes_service import snapshot_overrides_para_consulta
@@ -131,6 +132,7 @@ def _travel_detail(request, pk):
         consultation = montar_consulta_relatorio(rv)
         final = {
             "source": "snapshot" if consultation["usa_snapshot"] else "legacy",
+            "reopen": usuario_pode_reabrir_relatorio(request.user, rv),
             "finalizedAt": consultation["finalizado_em"],
             "approved": cents(consultation["totais"].total_aprovado),
             "removed": cents(consultation["totais"].diferenca_removida),
@@ -143,6 +145,17 @@ def _travel_detail(request, pk):
             "history": [{"title": row.acao, "text": row.descricao, "date": row.data_hora_display,
                          "author": row.usuario_nome} for row in consultation["historicos"]],
             "notes": consultation["observacoes"],
+            "expenses": [{
+                "description": row.descricao, "category": row.tipo, "date": row.data,
+                "requested": cents(row.valor_solicitado), "approved": cents(row.valor_aprovado),
+                "status": row.status, "reason": row.motivo, "policy": row.politica_localidade,
+            } for row in consultation["despesas_internas"]],
+            "legs": [{
+                "origin": row.origem, "destination": row.destino, "date": row.data, "km": row.km,
+                "requested": cents(row.valor_solicitado), "approved": cents(row.valor_aprovado),
+                "status": row.status, "reason": row.motivo,
+            } for row in consultation["trechos_internos"]],
+            "internalKm": consultation["km_excedente"].km_total,
         }
     items = []
     for expense in rv.despesas.prefetch_related("anexos"):

@@ -1,3 +1,5 @@
+import {confirmedRoutesMarkup} from './confirmed-routes.mjs';
+
 const scenarioConfig=new Map([
   [1499,{key:'simple',expenseCount:4,clientCount:1,kmCount:1,refund:'Reembolsável'}],
   [1497,{key:'volume',expenseCount:24,clientCount:3,kmCount:3,refund:'Reembolsável'}],
@@ -218,6 +220,8 @@ export function createFinancialReview({root,getRecords,storage,icon,icons,motion
     return '<div class="review-station-grid"><section class="review-item-form"><header class="review-item-heading"><div><span class="review-kicker">DESPESA · '+escapeHTML(item.category)+'</span><h2>'+escapeHTML(item.description)+'</h2><p>'+formatDate(item.date)+' · '+escapeHTML(item.payer)+' · '+escapeHTML(item.documentNumber)+'</p></div><span class="review-item-badge '+(item.overPolicy?'is-warning':'')+'">'+(item.overPolicy?'Acima da política':'Lançamento')+'</span></header><div class="review-item-value-grid"><div><span>Solicitado</span><strong>'+amount(item.requestedCents)+'</strong></div><div><span>Limite da política</span><strong>'+(item.policyCents==null?'Sem limite definido':amount(item.policyCents))+'</strong><small>'+escapeHTML(item.policyLabel)+'</small></div></div>'+(item.overPolicy?'<div class="review-policy-note">'+iconHTML('triangle-alert')+' Solicitação excede a referência em <strong>'+amount(item.requestedCents-item.policyCents)+'</strong>. A decisão é do conferente.</div>':'')+'<div class="review-decision-panel"><label>Valor aprovado<input type="number" min="0" max="'+(item.requestedCents/100).toFixed(2)+'" step="0.01" inputmode="decimal" data-review-approved value="'+(current/100).toFixed(2)+'"><small>Solicitado: '+amount(item.requestedCents)+' · diferença aprovada é tratada como removida.</small></label><label>Motivo / observação<input type="text" data-review-decision-reason value="'+escapeHTML(item.reason||'')+'" placeholder="Registre a justificativa, quando necessária"></label><div class="review-decision-actions"><button type="button" class="button review-primary-action" data-review-action="approve-item">Aprovar integralmente</button><button type="button" class="button review-secondary-action" data-review-action="save-partial">Salvar valor aprovado</button>'+(item.decision==='removed'?'<button type="button" class="button review-secondary-action" data-review-action="restore-item">Reativar para reembolso</button>':'<button type="button" class="button review-danger-action" data-review-action="remove-item">Remover do reembolso</button>')+'</div><p class="review-feedback" data-review-feedback role="status">'+escapeHTML(feedback||'Decisões simuladas somente neste navegador.')+'</p></div>'+allocationsMarkup(item)+'</section>'+documentMarkup(item)+'</div>';
   }
   function kmMapMarkup(item){
+    if(review.remote)return '<section class="review-km-map"><header><h3>Trajetos do relatório</h3></header>'+
+      confirmedRoutesMarkup(review.map,escapeHTML)+'</section>';
     const routes=review.routes,width=620,pad=38,step=routes.length>1?(width-pad*2)/(routes.length-1):0;
     const coords=routes.map((route,index)=>({x:pad+index*step,y:index%2?94:58}));
     const line=coords.map(point=>point.x+','+point.y).join(' ');
@@ -377,10 +381,6 @@ export function createFinancialReview({root,getRecords,storage,icon,icons,motion
     q('.review-client-footer small')?.remove();
     q('.review-history-drawer > p').textContent=record.identifier+' · Histórico oficial';
     q('.review-notice-empty')?.replaceChildren('Sem avisos financeiros neste recorte.');
-    const routePanel=q('.review-km-map');if(routePanel){
-      routePanel.querySelector('svg')?.remove();
-      routePanel.querySelector('header small').textContent='Trajeto registrado · consulte origem e destino';
-    }
     const station=q('.review-km-station');
     if(station){
       station.querySelector('.review-item-heading p').textContent=formatDate(item.date)+' · '+item.km.toLocaleString('pt-BR')+' km';
