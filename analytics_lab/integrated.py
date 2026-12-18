@@ -1,9 +1,13 @@
 import json
+import re
 from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
 from django.http import HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect
+from django.urls import reverse
 from django.middleware.csrf import get_token
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -26,7 +30,7 @@ ROUTES = [
     ("corporate_list", "Solicitações corporativas", "/analytics-lab/#reports/corporate", CodigoPermissao.RELATORIOS_VISUALIZAR),
     ("casual_create", "Despesas avulsas", "/analytics-lab/#reports/create/casual-food", CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS),
     ("partners_create", "Clientes e Parceiros", "/analytics-lab/#reports/create/partners", CodigoPermissao.RELATORIOS_CRIAR_CLIENTES_PARCEIROS),
-    ("legacy", "Histórico legado", "/relatorios/legados/", CodigoPermissao.RELATORIOS_VISUALIZAR),
+    ("legacy", "Histórico legado", "/analytics-lab/#legacy", CodigoPermissao.RELATORIOS_VISUALIZAR),
     ("advances", "Adiantamentos", "/adiantamentos/", CodigoPermissao.CADASTROS_ADIANTAMENTOS_GERENCIAR),
     ("technicians", "Técnicos", "/tecnicos/", CodigoPermissao.CADASTROS_TECNICOS_GERENCIAR),
     ("customers", "Clientes", "/clientes/", CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR),
@@ -47,6 +51,65 @@ def routes_for(user):
             and usuario_tem_permissao(user, CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS)
         )
     ]
+
+
+def rv_v2_page_aliases(get_response):
+    pages = {
+        "": "overview", "/": "overview", "/dashboard/": "overview",
+        "/relatorios/": "reports", "/relatorios/novo/": "reports/create",
+        "/relatorios/legados/": "legacy",
+    }
+
+    def middleware(request):
+        if request.method in {"GET", "HEAD"}:
+            path = request.path_info
+            target = pages.get(path)
+            if target is None:
+                legacy = re.fullmatch(r"/relatorios/legados/(\d+)/", path)
+                if legacy:
+                    target = f"legacy/{legacy[1]}"
+            if target is not None and not (target == "reports" and request.GET):
+                query = request.GET.urlencode() if target == "legacy" else ""
+                return redirect(reverse("analytics_lab_integrated") + "#" + target + ("?" + query if query else ""))
+        return get_response(request)
+
+    return middleware
+
+
+@never_cache
+@require_GET
+@login_required
+@exigir_acesso_erp
+def integrated_legacy(request, pk=None):
+    from relatorios.views import RelatorioLegadoListView, _relatorios_legados_visiveis
+
+    def record(rv):
+        return {
+            "id": rv.pk, "number": rv.numero_original_legado,
+            "client": rv.cliente_nome, "technician": rv.tecnico_nome,
+            "city": rv.cidade_exibicao, "start": rv.data_inicio, "end": rv.data_fim,
+        }
+
+    if pk is not None:
+        rv = get_object_or_404(
+            _relatorios_legados_visiveis(request.user).prefetch_related("despesas"), pk=pk
+        )
+        km = getattr(rv, "km_legado", None)
+        return JsonResponse({"record": {
+            **record(rv), "purpose": rv.motivo, "observation": rv.observacao_legado,
+            "km": str(km.km) if km and km.km is not None else None,
+            "expenses": [{
+                "date": item.data or item.data_original, "document": item.documento,
+                "description": item.descricao, "type": item.tipo_descricao or item.tipo_codigo,
+            } for item in rv.despesas.all()],
+        }})
+    view = RelatorioLegadoListView()
+    view.setup(request)
+    page = Paginator(view.get_queryset(), view.paginate_by).get_page(request.GET.get("page"))
+    return JsonResponse({
+        "items": [record(rv) for rv in page], "page": page.number,
+        "pages": page.paginator.num_pages, "count": page.paginator.count,
+    })
 
 
 @never_cache
@@ -73,6 +136,7 @@ def integrated_lab(request):
         "urlPrefix": (settings.FORCE_SCRIPT_NAME or "").rstrip("/"),
         "apiBase": f"{(settings.FORCE_SCRIPT_NAME or '').rstrip('/')}/analytics-lab/api/dashboard/",
         "travelApi": f"{prefix}/analytics-lab/api/travel/",
+        "legacyApi": f"{prefix}/analytics-lab/api/legacy/",
         "routes": routes,
     }
     payload = json.dumps(bootstrap, ensure_ascii=False).replace("<", "\\u003c")

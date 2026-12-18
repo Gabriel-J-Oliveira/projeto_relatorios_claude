@@ -7,8 +7,8 @@ import {alpha,statusPalette} from './chart-styles.mjs?v=12';
 import {createStudio} from './chart-studio.mjs?v=13';
 import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance,sidebarDefaults,globalPalettes,globalPaletteKey,sidebarFinishes,sidebarMarkerSpeed,readPagePreferences} from './identity.mjs?v=13';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
-import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=6';
-  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=18';
+import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=7';
+  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=19';
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=1';
 import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
@@ -39,6 +39,11 @@ import {labNavigation} from './access-lab.mjs';
 const allowed=integrated
   ?Object.fromEntries((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,true]))
   :labNavigation((key,fallback)=>local.get('office.'+key,fallback));
+function workspaceURL(destination){
+  const hash='#'+destination;
+  if(location.hash!==hash)history[integrated&&location.hash&&!restoringRoute?'pushState':'replaceState'](null,'',hash);
+}
+let restoringRoute=false, operationalReady=false, operationalLoaded=false, reportRequest=0;
 const sections=[
   ['',{dashboard:['Dashboard','layout-dashboard']}],
   ['Operações',{reports:['Relatórios','files'],legacy:['Histórico legado','archive','/relatorios/legados/'],advances:['Adiantamentos','wallet','/adiantamentos/']}],
@@ -50,11 +55,11 @@ function sidebarMarkup(){
   return sections.map(([title,entries])=>{
     const items=Object.entries(entries).filter(([key])=>integrated?allowed[key]:allowed[key]!==false).map(([key,[name,glyph,url]])=>{
       const content=icon(glyph)+esc(name);
-      if(integrated&&!['dashboard','reports'].includes(key)){
+      if(integrated&&!['dashboard','reports','legacy'].includes(key)){
         const route=window.LAB_BOOTSTRAP.routes.find(r=>r.key===key);
         return '<a class="nav-btn" href="'+esc(route.href)+'">'+content+'</a>';
       }
-      if(url)return `<a class="nav-btn" href="https://relatorios.control.local${url}" target="_blank" rel="noopener noreferrer" title="Abrir no ERP · requer acesso">${content}${icon('arrow-up-right')}</a>`;
+      if(url&&!integrated)return `<a class="nav-btn" href="https://relatorios.control.local${url}" target="_blank" rel="noopener noreferrer" title="Abrir no ERP · requer acesso">${content}${icon('arrow-up-right')}</a>`;
       workspaces[key]=entries[key];
       return `<button type="button" class="nav-btn" data-action="workspace:${key}">${content}</button>`;
     }).join('');
@@ -121,7 +126,7 @@ async function travelRequest(path='',options={}){
 }
 const reportsWorkspace=createReportsWorkspace({root:$('reports-workspace'),dialog:$('reports-dialog'),popover:$('reports-popover'),
   scroller:$('main-scroll'),getRecords:reportRecords,storage:local,esc,icon,icons,motion,onCreate:()=>showCreationMenu(),onCorporate:showCorporateRequests,
-  remote:integrated?{list:params=>travelRequest('?'+new URLSearchParams(params)),action:(id,action)=>travelRequest(id+'/'+action+'/',{method:'POST'}),edit:id=>showReportCreate(id),detail:id=>travelRequest(id+'/detail/')}:null,
+  remote:integrated?{list:params=>travelRequest('?'+new URLSearchParams(params)),action:(id,action)=>travelRequest(id+'/'+action+'/',{method:'POST'}),edit:id=>showReportCreate(id),detail:id=>travelRequest(id+'/detail/'),open:showIntegratedReport}:null,
   onReview:(record,trigger)=>showFinancialReview(record,trigger),onConsult:(record,trigger)=>showFinancialConsultation(record,trigger)});
 const financialReview=createFinancialReview({root:$('financial-review-workspace'),getRecords:reportRecords,storage:local,icon,icons,
   motion,onBack:()=>selectWorkspace('reports'),onStatusChange:(id,status)=>reportsWorkspace.setStatus(id,status)});
@@ -422,7 +427,7 @@ function aggregate(){
   previous=conflict||state.sim==='empty'||!previousDates?[]:filtered(rows,scope,...previousDates,state.ranges);
 }
 function update({refresh=false}={}){
-  if(state.workspace!=='dashboard')return;
+  if(state.workspace!=='dashboard'||(integrated&&!operationalReady))return;
   clearTimeout(schedule);const job=++calculation;
   const content=$('content');
   content.classList.toggle('busy',state.sim==='slow');
@@ -1099,7 +1104,7 @@ function renderOverview(){
       '<button class="icon-button" data-action="recent-pick" data-index="'+i+'" title="Visualizar '+reportNo(g.name)+'" aria-label="Visualizar '+reportNo(g.name)+'">'+icon('eye')+'</button></td></tr>'}).join('')+'</tbody></table></div>'+
     (recent.length?'':'<div class="chart-empty">Nenhum relatório nesta seleção.</div>');
   action('recent-pick',el=>{const g=recent[+el.dataset.index];
-    if(integrated&&!financeReady)return location.assign(window.LAB_BOOTSTRAP.urlPrefix+'/relatorios/'+g.rows[0].trip+'/');
+    if(integrated)return showIntegratedReport(g.rows[0].trip);
     openContext(g.rows,'Relatório '+reportNo(g.name),'total','id');
   });
   action('recent-records',()=>{
@@ -1940,13 +1945,14 @@ function showDesign(){
   if(!$('design').open)$('design').showModal();icons();
 }
 function selectWorkspace(workspace,flow){
+  reportRequest++;
   $('crumb-area').textContent=workspace==='studio'?'Relatórios':'Relatórios de viagem';
   document.documentElement.classList.remove('report-create-active');
   state.workspace=workspace;
   const reports=workspace==='reports';
   $('dashboard-workspace').hidden=workspace!=='dashboard';
   $('office').hidden=reports||workspace==='dashboard';
-  $('reports-workspace').hidden=!reports;
+  $('reports-workspace').hidden=!reports||flow==='detail';
   $('report-create-workspace').hidden=true;
   $('report-create-v2-workspace').hidden=true;
   $('financial-review-workspace').hidden=true;
@@ -1966,13 +1972,100 @@ function selectWorkspace(workspace,flow){
     stopViewMotion();
     $('crumb').textContent=workspaces.reports[0];
     $('main-scroll').scrollTo({top:0,behavior:'instant'});
-    reportsWorkspace.show();
-    history.replaceState(null,'','#reports');
+    if(flow==='detail')reportsWorkspace.hide();
+    else {reportsWorkspace.show();workspaceURL('reports');}
   }else reportsWorkspace.hide();
   if(!$('office').hidden){
     stopViewMotion();$('crumb').textContent=workspace==='studio'?'Novo relatório':workspaces[workspace][0];
-    $('main-scroll').scrollTop=0;showOffice(workspace,flow);
-    history.replaceState(null,'','#'+(workspace==='studio'?'reports/create/'+flow:workspace));
+    $('main-scroll').scrollTop=0;
+    if(integrated&&workspace==='legacy')return showLegacy(flow);
+    showOffice(workspace,flow);
+    workspaceURL(workspace==='studio'?'reports/create/'+flow:workspace);
+  }
+}
+async function showLegacy({id=null,q='',page=1}={}){
+  const root=$('office'),version=++reportRequest;
+  root.onclick=null;root.oninput=null;
+  const search=new URLSearchParams();
+  if(q)search.set('q',q);
+  if(page>1)search.set('page',page);
+  workspaceURL(id?'legacy/'+id:'legacy'+(search.size?'?'+search:''));
+  const heading='<header class="office-head"><div><h1>Histórico legado</h1></div></header>';
+  root.innerHTML=heading+'<p role="status">Consultando histórico…</p>';
+  const list=(query=q,p=1)=>showLegacy({q:query,page:p});
+  try{
+    const response=await fetch(window.LAB_BOOTSTRAP.legacyApi+(id?id+'/':'?'+search),{headers:{Accept:'application/json'}});
+    if(!response.ok)throw new Error('Não foi possível consultar o histórico.');
+    const data=await response.json();
+    if(version!==reportRequest)return;
+    const period=rv=>[rv.start,rv.end].filter(Boolean).map(niceDate).join(' a ');
+    const makeFacts=entries=>'<dl class="editorial-facts">'+entries.filter(([,value])=>value).map(([title,value])=>'<div><dt>'+title+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>';
+    if(id){
+      const rv=data.record;
+      root.innerHTML=heading+'<button type="button" class="button" data-legacy-back>'+icon('arrow-left')+' Voltar ao histórico</button>'+
+        '<section class="editorial-note"><h2>Relatório #'+esc(rv.number)+'</h2>'+makeFacts([['Cliente',rv.client],['Técnico',rv.technician],['Cidade',rv.city],['Período',period(rv)],['Motivo',rv.purpose],['Observações',rv.observation],['Quilometragem',rv.km]])+'</section>'+
+        (rv.expenses.length?'<section class="editorial-note"><h3>Despesas registradas</h3>'+makeFacts(rv.expenses.map(item=>[esc(item.description||item.type||'Despesa'),[item.date,item.document].filter(Boolean).join(' · ')||'Registrada']))+'</section>':'');
+      root.querySelector('[data-legacy-back]').onclick=()=>list();
+    }else{
+      root.innerHTML=heading+'<form class="office-tools"><label>Pesquisar <input type="search" name="q" value="'+esc(q)+'"></label><button class="button">Buscar</button></form>'+
+        '<div class="table-wrap"><table class="data-table"><thead><tr><th>Relatório</th><th>Cliente</th><th>Técnico</th><th>Cidade</th><th>Período</th></tr></thead><tbody>'+
+        data.items.map(rv=>'<tr><th scope="row"><button type="button" class="link-button" data-legacy-id="'+rv.id+'">#'+esc(rv.number)+'</button></th><td>'+esc(rv.client)+'</td><td>'+esc(rv.technician)+'</td><td>'+esc(rv.city)+'</td><td>'+esc(period(rv))+'</td></tr>').join('')+
+        '</tbody></table></div>'+(data.count?'':'<p>Nenhum relatório encontrado.</p>')+
+        '<footer class="office-tools"><button type="button" class="button" data-legacy-page="'+(data.page-1)+'" '+(data.page<=1?'disabled':'')+'>Anterior</button> <span>'+data.page+' / '+data.pages+'</span> <button type="button" class="button" data-legacy-page="'+(data.page+1)+'" '+(data.page>=data.pages?'disabled':'')+'>Próxima</button></footer>';
+      root.querySelector('form').onsubmit=e=>{e.preventDefault();list(new FormData(e.currentTarget).get('q').trim());};
+      root.querySelectorAll('[data-legacy-id]').forEach(button=>{button.onclick=()=>showLegacy({id:Number(button.dataset.legacyId),q,page});});
+      root.querySelectorAll('[data-legacy-page]').forEach(button=>{button.onclick=()=>list(q,Number(button.dataset.legacyPage));});
+    }
+    icons();
+  }catch(error){
+    if(version!==reportRequest)return;
+    root.querySelector('[role="status"]').textContent=error.message;
+    const button=document.createElement('button');
+    button.type='button';button.className='button';button.textContent='Tentar novamente';
+    button.onclick=()=>showLegacy({id,q,page});root.append(button);
+  }
+}
+async function showIntegratedReport(id){
+  selectWorkspace('reports', 'detail');
+  const version=++reportRequest;
+  const root=$('office');
+  root.onclick=null;root.oninput=null;
+  $('reports-workspace').hidden=true;
+  root.hidden=false;
+  $('crumb').textContent='Relatório de viagem';
+  workspaceURL('reports/view/'+id);
+  const back=btn('workspace:reports','arrow-left','Voltar aos relatórios',true);
+  root.innerHTML='<header class="office-head">'+back+'<p role="status">Consultando relatório…</p></header>';
+  icons();
+  try{
+    const {record,documents,items,final}=await travelRequest(id+'/detail/');
+    if(version!==reportRequest)return;
+    const money=value=>(value/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+    const facts=[['Cliente',record.clients.join(' · ')||record.client],['Empresa',record.company],
+      ['Período',niceDate(record.date)+' a '+niceDate(record.end)],['Cidades',record.cities.join(' · ')],
+      ['Técnico responsável',record.tech],['Equipe',record.team.join(' · ')],['Beneficiário',record.beneficiary],
+      ['Tipo',record.type],['Modalidade',record.refund],['Quilometragem',number.format(record.km)+' km']];
+    if(record.total!=null)facts.push(['Valor solicitado',money(record.total)]);
+    if(final)facts.push(['Finalização',final.finalizedAt]);
+    $('crumb').textContent=record.identifier;
+    root.innerHTML='<header class="office-head"><div><small>'+esc(record.status)+'</small><h1>'+esc(record.identifier)+'</h1></div>'+back+'</header>'+
+      (final?'<section class="editorial-note"><h3>Resultado financeiro</h3><dl class="editorial-facts">'+[
+        ['Aprovado',final.approved],['Removido',final.removed],['KM · ressarcimento ao técnico',final.kmReimbursement],
+        ['KM · cobrança contratual',final.kmClientCharge],['Adiantamento',final.advance],['Saldo do beneficiário',final.beneficiaryBalance],
+      ].map(([title,amount])=>'<div><dt>'+title+'</dt><dd>'+esc(money(amount))+'</dd></div>').join('')+'</dl></section>':'')+
+      '<dl class="editorial-facts">'+facts.map(([title,value])=>'<div><dt>'+title+'</dt><dd>'+esc(value||'Não informado')+'</dd></div>').join('')+'</dl>'+
+      (documents.length?'<section class="editorial-note"><h3>Documentos oficiais</h3><div class="editorial-actions">'+documents.map(doc=>'<a class="button" href="'+esc(doc.url)+'" target="_blank" rel="noopener">'+icon('download')+esc(doc.label)+'</a>').join('')+'</div></section>':'')+
+      (items.length?'<section class="editorial-note"><h3>Despesas e comprovantes</h3><dl class="editorial-facts">'+items.map(item=>
+        '<div><dt>'+esc(item.description||'Despesa')+' · '+esc(niceDate(item.date))+'</dt><dd>'+esc(money(item.total))+
+        item.files.map(file=>'<div>'+esc(file.name)+' · <a href="'+esc(file.preview)+'" target="_blank" rel="noopener">Visualizar</a> · <a href="'+esc(file.download)+'">Baixar</a></div>').join('')+'</dd></div>').join('')+'</dl></section>':'');
+    icons();
+  }catch(error){
+    if(version!==reportRequest)return;
+    root.querySelector('[role="status"]').textContent=error.message;
+    const retry=document.createElement('button');
+    retry.type='button';retry.className='button';retry.textContent='Tentar novamente';
+    retry.onclick=()=>showIntegratedReport(id);
+    root.firstElementChild.append(retry);
   }
 }
 function showFinancialReview(record,trigger){
@@ -2063,9 +2156,13 @@ function showCreationMenu(openSubmenu=false){
   dialog.show();icons();
 }
 function showReportCreate(id=null){
+  reportRequest++;
+  reportCreationWorkspace.hide();
+  reportsWorkspace.hide();
   document.documentElement.classList.add('report-create-active');
   state.workspace='reports';
   $('dashboard-workspace').hidden=true;
+  $('office').hidden=true;
   $('reports-workspace').hidden=true;
   $('report-create-v2-workspace').hidden=true;
   $('financial-review-workspace').hidden=true;
@@ -2083,9 +2180,11 @@ function showReportCreate(id=null){
   stopViewMotion();
   $('crumb').textContent='Novo relatório';
   $('main-scroll').scrollTo({top:0,behavior:'instant'});
+  workspaceURL(id?'reports/edit/'+id:'reports/create');
   reportCreationWorkspace.show(id);
 }
 function showCorporateRequests(){
+  reportRequest++;
   document.documentElement.classList.remove('report-create-active');
   state.workspace='reports';
   $('dashboard-workspace').hidden=true;
@@ -2105,7 +2204,7 @@ function showCorporateRequests(){
   $('crumb').textContent='Solicitações corporativas';
   $('main-scroll').scrollTo({top:0,behavior:'instant'});
   showOffice('corporate-requests');
-  history.replaceState(null,'','#reports/corporate');
+  workspaceURL('reports/corporate');
 }
 function showLivingReport(){
   document.documentElement.classList.remove('report-create-active');
@@ -2140,7 +2239,8 @@ function navigate(page){
   const [title,,sub]=nav[page];$('title').textContent=title;$('crumb').textContent=title;$('subtitle').textContent=sub;
   renderConnectedNavigation(changed);
   $('open-studio').hidden=!financeReady;
-  if(history.replaceState)history.replaceState(null,'','#'+page);
+  workspaceURL(page);
+  if(integrated&&!operationalReady){$('content').textContent=operationalLoaded?'Indicadores operacionais indisponíveis.':'Carregando indicadores…';return;}
   update();
 }
 
@@ -2384,7 +2484,7 @@ document.addEventListener('click',e=>{
   }
   if(op==='nav'){e.preventDefault();return navigate(arg)}
   if(op==='workspace'){
-    if(arg===state.workspace)return;
+    if(arg===state.workspace&&!(arg==='reports'&&$('reports-workspace').hidden))return;
     if(arg!=='dashboard'&&Object.hasOwn(workspaces,arg))return selectWorkspace(arg);
     if(arg==='dashboard')return navigate(state.page);
   }
@@ -2600,9 +2700,36 @@ matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{
   positionSidebarSelection(false);
   if(state.workspace==='dashboard'){repaintAppearanceCharts()}
 });
+function restoreIntegratedRoute(){
+  const [destination,query]=location.hash.slice(1).split('?');
+  const route=window.LAB_BOOTSTRAP.routes.find(r=>r.href.endsWith('#'+destination));
+  restoringRoute=true;
+  try{
+    if(allowed.legacy&&(destination==='legacy'||/^legacy\/\d+$/.test(destination))){
+      const params=new URLSearchParams(query);
+      selectWorkspace('legacy',{id:Number(destination.split('/')[1])||null,q:params.get('q')||'',page:Number(params.get('page'))||1});
+    }
+    else if(destination==='reports'&&allowed.reports)selectWorkspace('reports');
+    else if(destination==='reports/create'&&allowed.travel_create)showReportCreate();
+    else if(/^reports\/edit\/\d+$/.test(destination))showReportCreate(Number(destination.split('/').at(-1)));
+    else if(/^reports\/(view|review|consult)\/\d+$/.test(destination))showIntegratedReport(Number(destination.split('/').at(-1)));
+    else if(destination==='reports/corporate'&&route)showCorporateRequests();
+    else if(/^reports\/create\/casual-(food|hotel|parking|uber|km)$/.test(destination)&&allowed.casual_create)selectWorkspace('studio',destination.split('/').pop());
+    else if(destination==='reports/create/partners'&&allowed.partners_create)selectWorkspace('studio','partners');
+    else navigate(Object.hasOwn(nav,destination)?destination:'overview');
+  }finally{restoringRoute=false;}
+}
 async function init(){
   try{
     gsap.registerPlugin(Flip);
+    if(integrated){
+      document.querySelector('.footer').textContent='RV-v2 · Homologação · Dados protegidos';
+      $('lab-badge').innerHTML='<span></span> Homologação';
+      $('dataset').textContent=window.LAB_BOOTSTRAP.user.name;
+      window.addEventListener('hashchange',restoreIntegratedRoute);
+      restoreIntegratedRoute();
+      icons();
+    }
     const loadRows=async detail=>{
       const response=await fetch(window.LAB_BOOTSTRAP.apiBase+'?detail='+detail);
       if(!response.ok)throw new Error('Dashboard HTTP '+response.status);
@@ -2624,9 +2751,8 @@ async function init(){
         for(const [id,city] of cities)labels[id]=city+' · '+uf;
       }
       for(const row of rows)row.state=codes.get(row.uf)||'Não localizado';
-      document.querySelector('.footer').textContent='RV-v2 · Homologação · Dados protegidos';
-      $('lab-badge').innerHTML='<span></span> Homologação';
-      $('dataset').textContent=window.LAB_BOOTSTRAP.user.name;
+      operationalReady=Array.isArray(operational);
+      operationalLoaded=true;
     }else{
       ({rows,labels}=generate(geo));rows.push(...local.get(draftKey,[]));
     }
@@ -2642,13 +2768,7 @@ async function init(){
     if(!integrated)$('dataset').textContent='Histórico simulado · '+niceDate(START)+' a '+niceDate(END);
     const destination=location.hash.slice(1);
     if(integrated){
-      const route=window.LAB_BOOTSTRAP.routes.find(r=>r.href.endsWith('#'+destination));
-      if(destination==='reports'&&allowed.reports)selectWorkspace('reports');
-      else if(destination==='reports/create'&&allowed.travel_create)showReportCreate();
-      else if(/^reports\/edit\/\d+$/.test(destination))showReportCreate(Number(destination.split('/').at(-1)));
-      else if(destination==='reports/corporate'&&route)showCorporateRequests();
-      else if(route&&destination.startsWith('reports/create/'))selectWorkspace('studio',destination.split('/').pop());
-      else navigate(Object.hasOwn(nav,destination)?destination:'overview');
+      if(state.workspace==='dashboard')navigate(state.page);
       financeSource.then(financial=>{
         if(!financial?.length||!rows.length)return;
         const byId=new Map(financial.map(row=>[row.id,row]));

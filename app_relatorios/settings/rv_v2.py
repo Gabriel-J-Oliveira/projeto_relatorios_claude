@@ -74,6 +74,7 @@ CLIENTES_API_AUTO_AUTH_ENABLED = False
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 AUTHENTICATION_BACKENDS = ["django.contrib.auth.backends.ModelBackend"]
 LDAP_AUTH_ENABLED = False
+MIDDLEWARE = [*MIDDLEWARE, "analytics_lab.integrated.rv_v2_page_aliases"]
 MAPS_REDIS_URL = ""
 GEOAPIFY_API_KEY = ""
 AD_SYNC_ENABLED = False

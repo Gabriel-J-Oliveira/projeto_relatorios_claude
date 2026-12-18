@@ -221,7 +221,8 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
       '<td class="editorial-numeric editorial-muted">'+number.format(record.km)+' km</td><td class="editorial-numeric"><strong>'+currency(record.total)+'</strong></td>'+
       '<td>'+statusMarkup(record)+'</td><td><div class="editorial-row-actions">'+
       button('preview','eye','Ver '+recordName(record),{attr:encoded})+
-      (!remote&&[statuses[1],statuses[2]].includes(record.status)?button('open-report','arrow-up-right','Abrir conferência financeira '+recordName(record),{attr:encoded}):
+      (remote?button('open-report','arrow-up-right','Abrir '+recordName(record),{attr:encoded}):
+        [statuses[1],statuses[2]].includes(record.status)?button('open-report','arrow-up-right','Abrir conferência financeira '+recordName(record),{attr:encoded}):
         !remote&&['Aprovado','Rejeitado'].includes(record.status)?button('open-report','arrow-up-right','Consultar relatório final '+recordName(record),{attr:encoded}):'')+
       (duplicable(record)?button('duplicate','copy','Duplicar '+recordName(record),{attr:encoded}):'')+
       (editable(record)?button('edit','pencil','Editar '+recordName(record),{attr:encoded}):'')+
@@ -444,6 +445,7 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
       case 'preview':if(record)preview(record,trigger);return;
       case 'open-report':
         if(!record)return;
+        if(remote)return remote.open(record.id);
         if(['Aprovado','Rejeitado'].includes(record.status)){onConsult?.(record,trigger);return}
         if([statuses[1],statuses[2]].includes(record.status)){onReview?.(record,trigger);return}
         return;

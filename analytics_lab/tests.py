@@ -5,16 +5,49 @@ from django.conf import settings
 from django.contrib.staticfiles import finders
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
-from django.test import Client, SimpleTestCase, TestCase, override_settings
+from django.http import HttpResponse
+from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import resolve
 from django.utils import timezone
 
-from .integrated import routes_for
+from .integrated import routes_for, rv_v2_page_aliases
 from relatorios.models import Cliente, PerfilUsuario, PermissaoUsuarioOverride, RelatorioTecnico, Tecnico
 from relatorios.services.permissoes_service import CodigoPermissao
 
 
 class IntegratedLabTests(SimpleTestCase):
+    def test_rv_v2_aliases_only_redirect_page_reads(self):
+        factory = RequestFactory()
+        handler = rv_v2_page_aliases(lambda request: HttpResponse(status=204))
+        for path, target in (
+            ("/dashboard/", "#overview"),
+            ("/relatorios/", "#reports"),
+            ("/relatorios/legados/?q=Curitiba", "#legacy?q=Curitiba"),
+            ("/relatorios/legados/42/", "#legacy/42"),
+        ):
+            with self.subTest(path=path):
+                response = handler(factory.get(path))
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response.url, "/analytics-lab/" + target)
+        for method, path in (
+            ("post", "/relatorios/novo/"),
+            ("post", "/relatorios/42/editar/"),
+            ("get", "/relatorios/42/editar/"),
+            ("get", "/relatorios/?status=aprovado"),
+            ("get", "/relatorios/42/pdf-interno/"),
+            ("get", "/relatorios/42/consulta/"),
+            ("get", "/relatorios/42/pdf/clientes/"),
+            ("get", "/anexos/42/preview/"),
+            ("get", "/dashboard/dados/"),
+        ):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(handler(getattr(factory, method)(path)).status_code, 204)
+
+    def test_legacy_api_requires_login(self):
+        for url in ("/analytics-lab/api/legacy/", "/analytics-lab/api/legacy/1/"):
+            with self.subTest(url=url):
+                self.assertIn("/login/", Client().get(url).url)
+
     def test_entrypoint_requires_login(self):
         response = Client().get("/analytics-lab/")
         self.assertEqual(response.status_code, 302)
@@ -174,6 +207,14 @@ class DashboardProfileTests(TestCase):
                 self.assertEqual(listing.status_code, 200)
                 self.assertEqual({r["id"] for r in listing.json()["records"]}, visible)
                 self.assertEqual({r["id"] for r in listing.json()["records"] if "total" in r}, paid)
+                for rv in (first, second):
+                    detail = self.client.get(f"/analytics-lab/api/travel/{rv.pk}/detail/")
+                    self.assertEqual(detail.status_code, 200 if rv.pk in visible else 404)
+                    if rv.pk in visible:
+                        self.assertEqual("total" in detail.json()["record"], rv.pk in paid)
+                        if rv.pk not in paid:
+                            self.assertEqual(detail.json()["items"], [])
+                            self.assertNotIn("final", detail.json())
                 if user == reader:
                     self.assertEqual(self.client.post(f"/analytics-lab/api/travel/{first.pk}/delete/").status_code, 403)
                     self.assertEqual(self.client.post(f"/analytics-lab/api/travel/{first.pk}/duplicate/").status_code, 403)

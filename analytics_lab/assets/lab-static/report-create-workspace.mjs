@@ -10,6 +10,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
   const storedDraft=remote?null:storage.get(KEY,null);
   let catalog=null,requestId=null,saving=false,editId=null,original=null,revision='',autosaveRevision='',pendingAuto=null;
   const prefix=globalThis.LAB_BOOTSTRAP?.urlPrefix||'';
+  let openVersion=0;
   const entityOptions=kind=>kind==='client'?catalog?.clients:catalog?.technicians;
   const choice=item=>item.nome+' · #'+item.id;
   let draft=null,saveTimer=null,toastTimer=null,dialogReturn=null,pickerDraft=null,pickerReturn=null,initialized=false,activeStep='general',expensePicker=null,expenseTotalTween=null,kmPicker=null,kmPolicyRate=null,kmPolicyState='idle',kmPolicyPromise=null,kmRevealVersion=0,generalObserver=null;
@@ -945,18 +946,22 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
   },true);document.addEventListener('click',event=>{if(!event.target.closest('.create-expense-split'))closeExpenseAddMenu()});render();installReportLiquidEffects(root);}
   return {
     async show(id=null){
+      const version=++openVersion;
       if(remote){
         try{
-          editId=id;original=null;revision='';
-          catalog=await remote.catalog(id);
+          const [loadedCatalog,loaded,recovered]=await Promise.all([
+            remote.catalog(id),id?remote.load(id):null,remote.autosave(id),
+          ]);
+          if(version!==openVersion)return;
+          editId=id;original=null;revision='';catalog=loadedCatalog;
           catalog.municipalities=catalog.municipalities.map(item=>({code:item.id,city:item.nome,uf:item.uf,locality:item.tipo_localidade_padrao,label:item.nome+' - '+item.uf}));
           setMunicipalitySearchCatalog(municipalities(),remote.localities);
           if(id){
-            const loaded=await remote.load(id);original=loaded.data;revision=loaded.revision;
+            original=loaded.data;revision=loaded.revision;
             draft=hydrateDraft(original);draft.cities.forEach((city,index)=>{city.dbId=original.report.cidades[index]?.id;});
             draft.kmSegments.forEach(segment=>{segment.originConfirmed=Boolean(segment.origin);segment.destinationConfirmed=Boolean(segment.destination);});
           }else draft=emptyDraft();
-          const recovered=await remote.autosave(id);autosaveRevision=recovered.revision;
+          autosaveRevision=recovered.revision;
           if(recovered.draft?.draft){
             const payload=recovered.draft.draft;
             draft=hydrateDraft(payload);
@@ -964,6 +969,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
           }
           requestId=crypto.randomUUID();
         }catch(error){
+          if(version!==openVersion)return;
           root.hidden=false;root.replaceChildren();
           const back=document.createElement('button');back.type='button';back.className='button';back.textContent='Voltar aos relatórios';back.onclick=()=>onBack?.();
           const message=document.createElement('p');message.setAttribute('role','alert');message.textContent=error.message;
@@ -973,7 +979,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
       init();activeStep='general';root.hidden=false;render();history.replaceState(null,'',id?'#reports/edit/'+id:'#reports/create');
       root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});
     },
-    hide(){clearTimeout(saveTimer);if(initialized){saveDraft();root.hidden=true;}},
+    hide(){openVersion++;clearTimeout(saveTimer);if(initialized){saveDraft();root.hidden=true;}},
     reset(){draft=emptyDraft();saveDraft();render();},
   };
 }

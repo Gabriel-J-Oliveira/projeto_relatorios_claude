@@ -24,9 +24,12 @@ from relatorios.services.autorizacao_service import (
     usuario_pode_criar_relatorio,
     usuario_pode_editar_relatorio,
     usuario_pode_excluir_rascunho,
+    usuario_pode_gerar_pdf_cliente,
+    usuario_pode_gerar_pdf_interno,
     usuario_pode_ver_dados_financeiros_relatorio,
 )
 from relatorios.services.permissoes_service import snapshot_overrides_para_consulta
+from relatorios.services.consulta_relatorio_service import montar_consulta_relatorio
 from relatorios.services.km_financeiro_service import valor_km_reembolso_tecnico
 
 from .dashboard_rows import cents
@@ -104,9 +107,37 @@ def travel_list(request):
 @login_required
 @exigir_acesso_erp
 def travel_detail(request, pk):
+    with snapshot_overrides_para_consulta(request.user):
+        return _travel_detail(request, pk)
+
+
+def _travel_detail(request, pk):
     rv = get_object_or_404(reports_for(request.user), pk=pk)
+    record = serialize_report(rv, request.user)
+    documents = []
+    if usuario_pode_gerar_pdf_interno(request.user, rv):
+        documents.append({"label": "PDF interno", "url": reverse("relatorios:relatorio_pdf_interno", args=[pk])})
+    if rv.status == StatusRelatorio.APROVADO and usuario_pode_gerar_pdf_cliente(request.user, rv):
+        documents.append({"label": "ZIP de clientes", "url": reverse("relatorios:relatorio_clientes_pdf", args=[pk])})
+        documents.extend({
+            "label": f"PDF · {client.nome}",
+            "url": reverse("relatorios:relatorio_cliente_pdf", args=[pk, client.pk]),
+        } for client in rv.clientes_exibicao())
     if not usuario_pode_ver_dados_financeiros_relatorio(request.user, rv):
-        return JsonResponse({"items": []})
+        return JsonResponse({"record": record, "documents": documents, "items": []})
+    final = None
+    if rv.status in {StatusRelatorio.APROVADO, StatusRelatorio.REJEITADO}:
+        consultation = montar_consulta_relatorio(rv)
+        final = {
+            "source": "snapshot" if consultation["usa_snapshot"] else "legacy",
+            "finalizedAt": consultation["finalizado_em"],
+            "approved": cents(consultation["totais"].total_aprovado),
+            "removed": cents(consultation["totais"].diferenca_removida),
+            "kmReimbursement": cents(consultation["totais"].valor_km_ressarcir),
+            "kmClientCharge": cents(consultation["totais"].valor_km_cobrar_cliente),
+            "beneficiaryBalance": cents(consultation["totais"].saldo_aprovado),
+            "advance": cents(consultation["totais"].valor_adiantamento),
+        }
     items = []
     for expense in rv.despesas.prefetch_related("anexos"):
         files = []
@@ -122,7 +153,7 @@ def travel_detail(request, pk):
                           "download": reverse("relatorios:despesa_comprovante_baixar", kwargs=args)})
         items.append({"description": expense.descricao, "date": expense.data,
                       "total": cents(expense.valor), "files": files})
-    return JsonResponse({"items": items})
+    return JsonResponse({"record": record, "documents": documents, "items": items, "final": final})
 
 
 def _travel_list(request):
