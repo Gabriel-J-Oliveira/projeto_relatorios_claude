@@ -170,6 +170,13 @@ class DashboardProfileTests(TestCase):
                 self.assertEqual({r["trip"] for r in operational.json()["rows"]}, visible)
                 for row in operational.json()["rows"]:
                     self.assertFalse({"cents", "advanceCents", "approvedCents", "clientAllocations"} & row.keys())
+                listing = self.client.get("/analytics-lab/api/travel/?options=1")
+                self.assertEqual(listing.status_code, 200)
+                self.assertEqual({r["id"] for r in listing.json()["records"]}, visible)
+                self.assertEqual({r["id"] for r in listing.json()["records"] if "total" in r}, paid)
+                if user == reader:
+                    self.assertEqual(self.client.post(f"/analytics-lab/api/travel/{first.pk}/delete/").status_code, 403)
+                    self.assertEqual(self.client.post(f"/analytics-lab/api/travel/{first.pk}/duplicate/").status_code, 403)
                 financial = self.client.get(self.endpoint+"financial")
                 self.assertEqual(financial.status_code, 200)
                 self.assertEqual({r["trip"] for r in financial.json()["rows"]}, paid)
