@@ -34,7 +34,7 @@ const nav={
   clients:['Clientes','building-2','Histórico operacional, custos atribuídos e deslocamentos por cliente.'],
   explorer:['Explorador','compass','Métricas, agrupamentos e registros em uma análise.'],
 };
-import {directory} from './directory.mjs?v=2';
+import {directory} from './directory.mjs?v=3';
 import {labNavigation} from './access-lab.mjs';
 const allowed=integrated
   ?Object.fromEntries((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,true]))
@@ -55,7 +55,7 @@ function sidebarMarkup(){
   return sections.map(([title,entries])=>{
     const items=Object.entries(entries).filter(([key])=>integrated?allowed[key]:allowed[key]!==false).map(([key,[name,glyph,url]])=>{
       const content=icon(glyph)+esc(name);
-      if(integrated&&!['dashboard','reports','legacy'].includes(key)){
+      if(integrated&&!['dashboard','reports','legacy','technicians','customers'].includes(key)){
         const route=window.LAB_BOOTSTRAP.routes.find(r=>r.key===key);
         return '<a class="nav-btn" href="'+esc(route.href)+'">'+content+'</a>';
       }
@@ -2710,6 +2710,7 @@ function restoreIntegratedRoute(){
       selectWorkspace('legacy',{id:Number(destination.split('/')[1])||null,q:params.get('q')||'',page:Number(params.get('page'))||1});
     }
     else if(destination==='reports'&&allowed.reports)selectWorkspace('reports');
+    else if(['technicians','customers'].includes(destination)&&allowed[destination])selectWorkspace(destination);
     else if(destination==='reports/create'&&allowed.travel_create)showReportCreate();
     else if(/^reports\/edit\/\d+$/.test(destination))showReportCreate(Number(destination.split('/').at(-1)));
     else if(/^reports\/(view|review|consult)\/\d+$/.test(destination))showIntegratedReport(Number(destination.split('/').at(-1)));

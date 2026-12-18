@@ -1,0 +1,110 @@
+"""Django contracts for the homologated directory components."""
+
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.paginator import Paginator
+from django.db.models import Q
+from django.db import transaction
+from django.db.models import ProtectedError, RestrictedError
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404
+from django.urls import reverse
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods
+from django.contrib.auth.decorators import login_required
+
+from relatorios import views
+from relatorios.forms import ClienteForm, TecnicoForm
+from relatorios.services.autorizacao_service import exigir_acesso_erp
+from relatorios.services.km_financeiro_service import cliente_e_empresa_interna_grupo, filtro_empresas_internas_grupo_q
+from relatorios.services.permissoes_service import motor_central_ativo_para
+
+
+@never_cache
+@login_required
+@exigir_acesso_erp
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def directory(request, kind, pk=None):
+    if kind not in {"technicians", "customers"}:
+        return JsonResponse({"error": "Cadastro não encontrado."}, status=404)
+    tech = kind == "technicians"
+    user = request.user
+    can_manage = views.usuario_pode_gerenciar_tecnicos if tech else views.usuario_pode_gerenciar_clientes
+    if not can_manage(user):
+        raise PermissionDenied
+    can_create = not tech or views.usuario_pode_cadastrar_tecnico(user)
+    can_edit = not tech or views.usuario_pode_editar_tecnico_local(user)
+    can_rate = not tech and views.usuario_pode_configurar_valor_km(user)
+    form_class = TecnicoForm if tech else ClienteForm
+    form_options = {} if tech else {"permitir_configurar_valor_km": not motor_central_ativo_para(user) or can_rate}
+    model = form_class._meta.model
+    listing = (views.TecnicoListView if tech else views.ClienteListView)()
+    listing.setup(request)
+    if request.method == "GET" and pk is None:
+        queryset = listing.get_queryset()
+        status = request.GET.get("status")
+        if status in {"Ativos", "Inativos"}:
+            queryset = queryset.filter(ativo=status == "Ativos")
+        elif tech:
+            ad = Q(origem_ad=True) | ~Q(ad_username="") | ~Q(ad_user_principal_name="") | ~Q(ad_distinguished_name="") | Q(ad_sincronizado_em__isnull=False)
+            if status == "AD":
+                queryset = queryset.filter(ad)
+            elif status in {"Local", "Conta"}:
+                queryset = queryset.exclude(ad).filter(possui_conta_acesso=status == "Conta")
+        elif status == "Grupo":
+            queryset = queryset.filter(filtro_empresas_internas_grupo_q())
+        elif status == "Externo":
+            queryset = queryset.exclude(filtro_empresas_internas_grupo_q())
+        page = Paginator(queryset, 30).get_page(request.GET.get("page"))
+        return JsonResponse({
+            "items": [_record(obj, tech, can_edit) for obj in page],
+            "count": page.paginator.count, "page": page.number, "pages": page.paginator.num_pages,
+            "create": can_create, "rate": can_rate,
+            "fields": list(form_class(**form_options).fields),
+            "sectors": ([{"value": sector.pk, "label": str(sector)}
+                         for sector in TecnicoForm().fields["setor"].queryset] if tech else []),
+            "rateUrl": reverse("relatorios:clientes_valor_km_salvar") if can_rate else None,
+        })
+
+    queryset = model.objects.all()
+    if tech:
+        queryset = views._tecnicos_com_vinculo_a_conta(queryset.select_related("setor"))
+    if request.method == "POST":
+        queryset = queryset.select_for_update(of=("self",))
+    obj = get_object_or_404(queryset, pk=pk) if pk is not None else None
+    if request.method == "GET":
+        return JsonResponse({"record": _record(obj, tech, can_edit)})
+
+    if request.POST.get("action") == "delete":
+        if tech or obj is None or cliente_e_empresa_interna_grupo(obj):
+            raise PermissionDenied
+        try:
+            with transaction.atomic():
+                obj.delete()
+        except (ProtectedError, RestrictedError, ValidationError):
+            return JsonResponse({"error": "O cliente possui vínculos que impedem a exclusão."}, status=409)
+        return JsonResponse({"ok": True})
+    if (obj is None and not can_create) or (obj is not None and not _editable(obj, tech, can_edit)):
+        raise PermissionDenied
+    form = form_class(request.POST, instance=obj, **form_options)
+    if form.is_valid() and (not tech or views._salvar_tecnico_local(form, user)):
+        saved = form.instance if tech else form.save()
+        return JsonResponse({"ok": True, "id": saved.pk})
+    return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
+
+
+def _editable(obj, tech, can_edit):
+    return can_edit and (not tech or not (obj.possui_vinculo_ad or obj.possui_conta_acesso))
+
+
+def _record(obj, tech, can_edit):
+    form_class = TecnicoForm if tech else ClienteForm
+    data = {name: getattr(obj, name) for name in form_class._meta.fields if name != "setor"}
+    if tech:
+        data.update(setor=obj.setor.nome if obj.setor_id else "", setor_id=obj.setor_id,
+                    origem="AD" if obj.possui_vinculo_ad else "Conta" if obj.possui_conta_acesso else "Local")
+    else:
+        data.update(valor_km=str(obj.valor_km) if obj.valor_km is not None else "",
+                    origem="Grupo" if cliente_e_empresa_interna_grupo(obj) else "API" if obj.origem_api else "Local")
+    return {**data, "id": obj.pk, "edit": _editable(obj, tech, can_edit),
+            "delete": not tech and not cliente_e_empresa_interna_grupo(obj)}

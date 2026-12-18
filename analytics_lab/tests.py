@@ -106,6 +106,30 @@ class IntegratedLabSessionTests(TestCase):
         self.assertContains(response, f"{settings.STATIC_URL}lab-static/lab.mjs")
         self.assertNotContains(response, "Dados simulados")
 
+    def test_directory_persists_django_forms_and_filters(self):
+        self.login_test_user()
+        customers = "/analytics-lab/api/directory/customers/"
+        technicians = "/analytics-lab/api/directory/technicians/"
+        response = self.client.post(customers, {"nome": "Cliente de Teste", "ativo": "on"})
+        self.assertEqual(response.status_code, 200, response.content)
+        client = Cliente.objects.get(pk=response.json()["id"])
+        self.assertTrue(client.ativo)
+        url = f"{customers}{client.pk}/"
+        response = self.client.post(url, {"nome": "Cliente de Teste Editado"})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(self.client.get(customers, {"status": "Ativos", "busca": "Cliente de Teste Editado"}).json()["count"], 0)
+        self.assertEqual(self.client.get(url).json()["record"]["nome"], "Cliente de Teste Editado")
+        self.assertEqual(self.client.post(url, {"action": "delete"}).status_code, 200)
+        self.assertFalse(Cliente.objects.filter(pk=client.pk).exists())
+        response = self.client.post(technicians, {"nome": "Técnico local de teste", "email": "local@example.invalid", "ativo": "on"})
+        self.assertEqual(response.status_code, 200, response.content)
+        technician = Tecnico.objects.get(pk=response.json()["id"])
+        self.assertEqual(self.client.get(technicians, {"busca": "local@example.invalid"}).json()["count"], 1)
+        self.assertEqual(self.client.post(f"{technicians}{technician.pk}/", {"action": "delete"}).status_code, 403)
+        technician.origem_ad = True
+        technician.save(update_fields=["origem_ad"])
+        self.assertEqual(self.client.post(f"{technicians}{technician.pk}/", {"nome": "Bloqueado"}).status_code, 403)
+
     def test_integrated_shell_respects_url_prefix_for_assets_and_api(self):
         self.login_test_user()
         with override_settings(FORCE_SCRIPT_NAME="/rv-v2", STATIC_URL="/rv-v2/static/"):

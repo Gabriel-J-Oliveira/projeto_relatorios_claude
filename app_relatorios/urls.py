@@ -6,9 +6,12 @@ from django.contrib.auth import views as auth_views
 from django.views.generic import RedirectView
 from relatorios.views_csrf import LoginViewSeguro
 from analytics_lab.integrated import integrated_dashboard_data, integrated_lab, integrated_legacy
+from analytics_lab.directory_api import directory
 from analytics_lab.travel_reports import travel_action, travel_autosave, travel_catalog, travel_create, travel_detail, travel_edit_data, travel_list, travel_localities
 
 urlpatterns = [
+    path("analytics-lab/api/directory/<str:kind>/", directory, name="lab_directory"),
+    path("analytics-lab/api/directory/<str:kind>/<int:pk>/", directory, name="lab_directory_record"),
     path("analytics-lab/api/legacy/", integrated_legacy, name="lab_legacy_list"),
     path("analytics-lab/api/legacy/<int:pk>/", integrated_legacy, name="lab_legacy_detail"),
     path("analytics-lab/api/travel/", travel_list, name="lab_travel_list"),

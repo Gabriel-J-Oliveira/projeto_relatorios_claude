@@ -32,8 +32,8 @@ ROUTES = [
     ("partners_create", "Clientes e Parceiros", "/analytics-lab/#reports/create/partners", CodigoPermissao.RELATORIOS_CRIAR_CLIENTES_PARCEIROS),
     ("legacy", "Histórico legado", "/analytics-lab/#legacy", CodigoPermissao.RELATORIOS_VISUALIZAR),
     ("advances", "Adiantamentos", "/adiantamentos/", CodigoPermissao.CADASTROS_ADIANTAMENTOS_GERENCIAR),
-    ("technicians", "Técnicos", "/tecnicos/", CodigoPermissao.CADASTROS_TECNICOS_GERENCIAR),
-    ("customers", "Clientes", "/clientes/", CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR),
+    ("technicians", "Técnicos", "/analytics-lab/#technicians", CodigoPermissao.CADASTROS_TECNICOS_GERENCIAR),
+    ("customers", "Clientes", "/analytics-lab/#customers", CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR),
     ("help", "Ajuda", "/ajuda/", None),
     ("maintenance", "Manutenção", "/manutencao/", CodigoPermissao.MANUTENCAO_ACESSAR),
     ("users", "Usuários", "/usuarios/", CodigoPermissao.USUARIOS_GERENCIAR),
@@ -58,6 +58,7 @@ def rv_v2_page_aliases(get_response):
         "": "overview", "/": "overview", "/dashboard/": "overview",
         "/relatorios/": "reports", "/relatorios/novo/": "reports/create",
         "/relatorios/legados/": "legacy",
+        "/clientes/": "customers", "/tecnicos/": "technicians",
     }
 
     def middleware(request):
@@ -68,7 +69,7 @@ def rv_v2_page_aliases(get_response):
                 legacy = re.fullmatch(r"/relatorios/legados/(\d+)/", path)
                 if legacy:
                     target = f"legacy/{legacy[1]}"
-            if target is not None and not (target == "reports" and request.GET):
+            if target is not None and not (target in {"reports", "customers", "technicians"} and request.GET):
                 query = request.GET.urlencode() if target == "legacy" else ""
                 return redirect(reverse("analytics_lab_integrated") + "#" + target + ("?" + query if query else ""))
         return get_response(request)
@@ -137,6 +138,7 @@ def integrated_lab(request):
         "apiBase": f"{(settings.FORCE_SCRIPT_NAME or '').rstrip('/')}/analytics-lab/api/dashboard/",
         "travelApi": f"{prefix}/analytics-lab/api/travel/",
         "legacyApi": f"{prefix}/analytics-lab/api/legacy/",
+        "directoryApi": f"{prefix}/analytics-lab/api/directory/",
         "routes": routes,
     }
     payload = json.dumps(bootstrap, ensure_ascii=False).replace("<", "\\u003c")

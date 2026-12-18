@@ -7,18 +7,27 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
   const read=(key,fallback)=>local.get('office.'+key,fallback);
   const save=(key,value)=>local.set('office.'+key,value);
   const btn=(action,label,glyph='',style='')=>`<button type="button" class="${style}" data-do="${esc(action)}">${glyph?icon(glyph):''}${label}</button>`;
-  const heading=(title,sub,actions='')=>`<header class="office-head"><div><small>ADMINISTRAÇÃO · SIMULAÇÃO</small><h1>${title}</h1><p>${sub}</p></div>${actions}</header>`;
-  const options=(values,v)=>values.map(x=>`<option ${x===v?'selected':''}>${esc(x)}</option>`).join('');
+  const integrated=window.LAB_BOOTSTRAP?.integrated===true;
+  const heading=(title,sub,actions='')=>`<header class="office-head"><div><small>${integrated?'ADMINISTRAÇÃO · RV-v2':'ADMINISTRAÇÃO · SIMULAÇÃO'}</small><h1>${title}</h1><p>${sub}</p></div>${actions}</header>`;
+  const options=(values,v)=>values.map(item=>{
+    const {value,label}=typeof item==='object'?item:{value:item,label:item};
+    return `<option value="${esc(value)}" ${String(value)===String(v??'')?'selected':''}>${esc(label)}</option>`;
+  }).join('');
   const field=(name,label,value='',type='text',attrs='')=>`<label>${label}${Array.isArray(type)?`<select name="${name}" ${attrs}>${options(type,value)}</select>`:`<input name="${name}" type="${type}" value="${esc(value??'')}" ${attrs}>`}</label>`;
   const modal=(title,html,submit,accept='Salvar localmente')=>{
     const dialog=root.querySelector('dialog');
     dialog.innerHTML=`<form><header><h2>${esc(title)}</h2><button type="button" data-do="close" aria-label="Fechar">${icon('x')}</button></header><section>${html}</section><footer><output role="alert"></output>${btn('close',submit?'Cancelar':'Fechar')}${submit?`<button class="primary">${accept}</button>`:''}</footer></form>`;
-    dialog.querySelector('form').onsubmit=e=>{
+    dialog.querySelector('form').onsubmit=async e=>{
       e.preventDefault();
       if(!submit)return;
-      const error=submit(Object.fromEntries(new FormData(e.target)),e.target);
-      if(error)dialog.querySelector('output').textContent=error;
-      else dialog.close();
+      const form=e.currentTarget,button=form.querySelector('[type=submit], .primary');
+      if(button.disabled)return;
+      button.disabled=true;
+      try{
+        const error=await submit(Object.fromEntries(new FormData(form)),form);
+        if(form.isConnected){if(error)form.querySelector('output').textContent=error;else dialog.close();}
+      }catch(error){if(form.isConnected)form.querySelector('output').textContent=error.message;}
+      finally{button.disabled=false;}
     };
     icons();dialog.showModal();
   };
@@ -105,10 +114,10 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
     if(key==='studio')return formStudio({...shared,flow});
     if(key==='maintenance')return maintenance(shared);
     const tech=page==='technicians',title=tech?'Técnicos':'Clientes';
-    const reports=records(),names=[...new Set(reports.flatMap(r=>tech?r.team:[...r.clients,r.company]))].sort((a,b)=>a.localeCompare(b,'pt'));
+    const reports=integrated?[]:records(),names=[...new Set(reports.flatMap(r=>tech?r.team:[...r.clients,r.company]))].sort((a,b)=>a.localeCompare(b,'pt'));
     const companies=new Set(reports.map(r=>r.company));
     const sectors=['','Atendimento','Operações','Financeiro','Projetos'];
-    db=read(page,names.map((nome,i)=>{
+    db=integrated?[]:read(page,names.map((nome,i)=>{
       const group=!tech&&companies.has(nome);
       return {id:i+1,nome,ativo:i%17!==5,email:(tech?'tecnico':'cliente')+(i+1)+'@example.invalid',
         telefone:'',origem:tech?['Local','AD','Local','Conta'][i%4]:group?'Grupo':i%4?'API':'Local',
@@ -126,53 +135,79 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
       ['Endereço',['cep','CEP',12],['cidade','Município',100],['uf','UF',['',...'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ')]],['logradouro','Logradouro',200],['numero','Número',30],['bairro','Bairro',100],['complemento','Complemento',150]]
     ];
     const rate=r=>r.valor_km===''?'Não definida':Number(r.valor_km).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-    const locked=r=>tech&&r.origem!=='Local';
+    const locked=r=>tech&&(integrated?!r.edit:r.origem!=='Local');
     const linked=r=>reports.filter(x=>tech?x.team.includes(r.original||r.nome):x.clients.includes(r.original||r.nome)||x.company===(r.original||r.nome));
-    let visible=[];
+    let visible=[],meta=null,resultPage=1,request=0,timer;
+    const remote=async (suffix='',body,url=window.LAB_BOOTSTRAP?.directoryApi+key+'/'+suffix)=>{
+      const response=await fetch(url,{method:body?'POST':'GET',headers:{Accept:'application/json',...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken,...(typeof body==='string'?{'Content-Type':'application/json'}:{})}:{})},body});
+      const payload=await response.json().catch(()=>null);
+      if(!response.ok||!payload)throw new Error(payload?.error||Object.values(payload?.errors||{}).flat().map(error=>error.message).join(' ')||(response.status===403?'Sem permissão para esta operação.':'Não foi possível consultar ou salvar o cadastro.'));
+      return payload;
+    };
+    async function load(append=false){
+      const box=root.querySelector('.office-results'),version=++request;
+      if(!box||root.hidden||page!==key)return;
+      if(!append)box.textContent='Consultando cadastro…';
+      try{
+        const params=new URLSearchParams({busca:query,page:resultPage,status:filter});
+        if(filter==='Sem tarifa')params.set('valor_km','pendente');
+        const payload=await remote('?'+params);
+        if(version!==request||!box.isConnected||root.hidden||page!==key)return;
+        meta=payload;db=append?[...db,...meta.items]:meta.items;
+        root.querySelector('[data-do=new]').hidden=!meta.create;
+        const rateButton=root.querySelector('[data-do=rates]');if(rateButton)rateButton.hidden=!meta.rate;
+        draw();
+      }catch(error){if(version===request&&box.isConnected)box.textContent=error.message;}
+    }
     function draw(){
-      const list=db.filter(r=>Object.values(r).join(' ').toLowerCase().includes(query.toLowerCase())&&
+      const list=integrated?db:db.filter(r=>Object.values(r).join(' ').toLowerCase().includes(query.toLowerCase())&&
         (!filter||(filter==='Ativos'?r.ativo:filter==='Inativos'?!r.ativo:filter==='Externo'?r.origem!=='Grupo':filter==='Sem tarifa'?r.ativo&&r.origem!=='Grupo'&&!(Number(r.valor_km)>0):filter===r.origem)));
-      visible=list.slice(0,limit);
-      root.querySelector('.office-results').innerHTML=`<div class="office-caption">${list.length} de ${db.length} registros</div>
+      visible=integrated?list:list.slice(0,limit);
+      root.querySelector('.office-results').innerHTML=`<div class="office-caption">${list.length} de ${integrated?meta.count:db.length} registros</div>
       ${visible.map(r=>`<button class="office-record" data-do="view:${r.id}">
         <span class="office-avatar">${esc(r.nome.slice(0,2).toUpperCase())}</span>
         <span><b>${esc(r.nome)}</b><small>${esc(r.email||r.cnpj_cpf||'Sem contato')}</small></span>
         <span>${esc(tech?r.setor||'Sem setor':[r.cidade,r.uf].filter(Boolean).join(' · '))}<small>${esc(tech?r.funcao_setor:r.origem==='Grupo'?'Empresa do grupo':'Cliente externo')}</small></span>
         <span><b>${tech?r.origem:rate(r)}</b><small>${tech?'Vínculo':'Por km · '+r.origem}</small></span>
         <span class="${r.ativo?'ok':''}">${r.ativo?'Ativo':'Inativo'}</span>${icon('chevron-right')}</button>`).join('')||'<p>Nenhum registro encontrado.</p>'}
-        ${limit<list.length?btn('more','Mostrar mais','plus'):''}`;icons();
+        ${(integrated?meta.page<meta.pages:limit<list.length)?btn('more','Mostrar mais','plus'):''}`;icons();
     }
     function persist(){save(page,db);draw()}
     function action(op,id){
-      if(op==='more'){limit+=30;draw();return}
+      if(op==='more'){if(integrated){resultPage++;load(true);}else{limit+=30;draw();}return}
       if(op==='rates'){
         const candidates=visible.filter(r=>r.ativo&&r.origem!=='Grupo');
         if(!candidates.length)return modal('Tarifas contratuais','Nenhum cliente externo ativo na seleção.');
-        return modal('Tarifas contratuais',`<p>Clientes externos ativos exibidos · Administrador local</p>
+        return modal('Tarifas contratuais',`<p>Clientes externos ativos exibidos</p>
           ${candidates.map(r=>`<h3>${esc(r.nome)}</h3><div class="office-fields">
-            ${field('km'+r.id,'R$ / km',r.valor_km,'number','min=".01" max="99999999.99" step=".01"')}
-            ${field('note'+r.id,'Observação',r.valor_km_observacao)}</div>`).join('')}`,v=>{
+            ${field('km'+r.id,'R$ / km',r.valor_km,'number','min=".0001" step=".0001"')}
+            ${field('note'+r.id,'Observação',r.valor_km_observacao)}</div>`).join('')}`,async v=>{
           const changed=candidates.filter(r=>v['km'+r.id]!==r.valor_km||v['note'+r.id]!== (r.valor_km_observacao||''));
           const invalid=changed.find(r=>!(Number(v['km'+r.id])>0));
           if(invalid)return invalid.nome+': informe uma tarifa positiva.';
+          if(integrated){await remote('',JSON.stringify({clientes:changed.map(r=>({cliente_id:r.id,valor_km:v['km'+r.id],observacao:v['note'+r.id]}))}),meta.rateUrl);resultPage=1;await load();return;}
           changed.forEach(r=>Object.assign(r,{valor_km:v['km'+r.id],valor_km_observacao:v['note'+r.id].trim(),changed:new Date().toLocaleString('pt-BR')}));
           persist();
         },'Salvar tarifas');
       }
-      const r=db.find(x=>x.id===Number(id))||{ativo:true,origem:'Local'};
-      if(op==='remove'&&!tech&&r.id&&!linked(r).length&&r.origem!=='Grupo')return modal('Excluir cliente',esc(r.nome),()=>{db=db.filter(x=>x!==r);persist()},'Excluir');
+      if(integrated&&!meta)return;
+      const r=db.find(x=>x.id===Number(id))||{ativo:true,origem:'Local',edit:true};
+      if(integrated&&op==='remove'&&r.delete&&r.origem!=='Grupo')return modal('Excluir cliente',esc(r.nome),async()=>{await remote(r.id+'/',new URLSearchParams({action:'delete'}));resultPage=1;await load();},'Excluir');
+      if(!integrated&&op==='remove'&&!tech&&r.id&&!linked(r).length&&r.origem!=='Grupo')return modal('Excluir cliente',esc(r.nome),()=>{db=db.filter(x=>x!==r);persist()},'Excluir');
       const view=op==='view'||locked(r);
-      const content=fields.map(([group,...items])=>`<h3>${group}</h3><div class="office-fields">${items.map(([k,label,spec])=>{
+      const content=fields.map(([group,...items])=>[group,...items.filter(([name])=>view||!integrated||meta.fields.includes(name))]).filter(group=>group.length>1).map(([group,...items])=>`<h3>${group}</h3><div class="office-fields">${items.map(([k,label,spec])=>{
+        if(integrated&&k==='setor'&&!view)spec=[{value:'',label:'Sem setor'},...meta.sectors];
         const type=k==='email'?'email':typeof spec==='number'||!spec?'text':spec;
         const required=k==='nome'||(tech&&k==='email');
         return view?`<div><small>${label}</small><b>${k==='valor_km'?rate(r):esc(r[k]||'Não informado')}</b></div>`:
-          field(k,label,r[k],type,(required?'required ':'')+(typeof spec==='number'?'maxlength='+spec:type==='number'?'step=".01" max="99999999.99" min="0"':''));
+          field(k,label,integrated&&k==='setor'?r.setor_id:r[k],type,(required?'required ':'')+(typeof spec==='number'?'maxlength='+spec:type==='number'?'step=".0001" min="0"':''));
       }).join('')}</div>`).join('');
       const count=r.id?linked(r).length:0;
-      modal(view?r.nome:(r.id?'Editar ':'Cadastrar ')+(tech?'técnico':'cliente'),`<p>${r.origem==='Grupo'?'Empresa do grupo · vínculo canônico':r.origem} · ${count} relatórios vinculados</p>
-        ${locked(r)?`<h3>Identidade de acesso</h3><div class="office-fields"><div><small>Usuário</small>${esc(r.login||r.email)}</div><div><small>Último acesso</small>27/11/2026 · 14:06</div>${r.origem==='AD'?'<div><small>Sincronização do AD</small>28/11/2026 · 08:30</div>':''}</div><p>Vínculo protegido. Edição local indisponível.</p>`:''}
-        ${view?`<div class="office-tools">${!locked(r)?btn('edit:'+id,'Editar','pencil'):''}${!tech&&!count&&r.origem!=='Grupo'?btn('remove:'+id,'Excluir','trash-2'):''} ${r.ativo?'Ativo':'Inativo'}</div>`:`<label><input name="ativo" type="checkbox" ${r.ativo?'checked':''}> Ativo</label>`}
-        ${content}${r.changed?`<p>Tarifa atualizada em ${esc(r.changed)} · Administrador local</p>`:''}`,view?null:values=>{
+      modal(view?r.nome:(r.id?'Editar ':'Cadastrar ')+(tech?'técnico':'cliente'),`<p>${r.origem==='Grupo'?'Empresa do grupo · vínculo canônico':r.origem}${integrated?'':' · '+count+' relatórios vinculados'}</p>
+        ${locked(r)?`<p>Edição indisponível para este cadastro.</p>`:''}
+        ${view?`<div class="office-tools">${(integrated?r.edit:!locked(r))?btn('edit:'+id,'Editar','pencil'):''}${(integrated?r.delete:!tech&&!count)&&r.origem!=='Grupo'?btn('remove:'+id,'Excluir','trash-2'):''} ${r.ativo?'Ativo':'Inativo'}</div>`:`<label><input name="ativo" type="checkbox" ${r.ativo?'checked':''}> Ativo</label>`}
+        ${content}${r.changed?`<p>Tarifa atualizada em ${esc(r.changed)} · Administrador local</p>`:''}`,view?null:async (values,form)=>{
+          if(integrated){await remote(r.id?r.id+'/':'',new FormData(form));resultPage=1;await load();return;}
           values.nome=values.nome.trim();values.email=values.email.trim().toLowerCase();values.ativo=!!values.ativo;
           if(!values.nome)return 'Informe o nome.';
           if(db.some(x=>x!==r&&(tech?x.email===values.email:values.cnpj_cpf&&x.cnpj_cpf===values.cnpj_cpf)))return tech?'E-mail já vinculado.':'Documento já cadastrado.';
@@ -180,12 +215,13 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
           if(!r.id){r.id=Date.now();db.unshift(r)}
           else r.original??=r.nome;
           Object.assign(r,values);persist();
-        });
+        },integrated?'Salvar':'Salvar localmente');
     }
     mount(heading(title,tech?'Equipe, setores e vínculos de acesso':'Carteira, empresas do grupo e tarifas contratuais',btn('new',tech?'Novo técnico':'Novo cliente','plus','primary'))+
       `<div class="office-paper"><div class="office-tools"><input type="search" placeholder="Pesquisar no cadastro" aria-label="Pesquisar"><select aria-label="Filtro"><option value="">Todos</option>${options([...groups,'Ativos','Inativos'])}</select>${tech?'':btn('rates','Tarifas por km','route')}</div><div class="office-results"></div></div>`,
-      action,e=>{if(e.target.closest('dialog'))return;if(e.target.type==='search')query=e.target.value;else filter=e.target.value;limit=30;draw()});
-    draw();
+      action,e=>{if(e.target.closest('dialog'))return;if(e.target.type==='search')query=e.target.value;else filter=e.target.value;limit=30;if(integrated){resultPage=1;clearTimeout(timer);timer=setTimeout(()=>load(),200);}else draw()});
+    if(integrated){root.querySelector('[data-do=new]').hidden=true;const rate=root.querySelector('[data-do=rates]');if(rate)rate.hidden=true;load();}
+    else draw();
   }
   return show;
 }
