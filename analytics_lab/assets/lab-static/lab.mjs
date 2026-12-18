@@ -7,8 +7,8 @@ import {alpha,statusPalette} from './chart-styles.mjs?v=12';
 import {createStudio} from './chart-studio.mjs?v=13';
 import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance,sidebarDefaults,globalPalettes,globalPaletteKey,sidebarFinishes,sidebarMarkerSpeed,readPagePreferences} from './identity.mjs?v=13';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
-import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=3';
-  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=11';
+import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=4';
+  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=12';
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=1';
 import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
@@ -50,7 +50,7 @@ function sidebarMarkup(){
   return sections.map(([title,entries])=>{
     const items=Object.entries(entries).filter(([key])=>integrated?allowed[key]:allowed[key]!==false).map(([key,[name,glyph,url]])=>{
       const content=icon(glyph)+esc(name);
-      if(integrated&&key!=='dashboard'){
+      if(integrated&&!['dashboard','reports'].includes(key)){
         const route=window.LAB_BOOTSTRAP.routes.find(r=>r.key===key);
         return '<a class="nav-btn" href="'+esc(route.href)+'">'+content+'</a>';
       }
@@ -101,7 +101,7 @@ const reportRecords=()=>makeReportRecords(rows,label);
 const showOffice=directory({root:$('office'),local,esc,icon,icons,records:reportRecords,openDestination(path){
   if(path.startsWith('access/')&&allowed.access)return selectWorkspace('access',path.split('/')[1]);
   if(path==='clients')return navigate(path);
-  if(path==='reports')return integrated?location.assign(window.LAB_BOOTSTRAP.urlPrefix+'/relatorios/'):selectWorkspace(path);
+  if(path==='reports')return selectWorkspace(path);
   const [,mode,id]=path.split('/');
   const record=reportRecords().find(r=>r.id===Number(id));
   if(!record)return;
@@ -110,14 +110,25 @@ const showOffice=directory({root:$('office'),local,esc,icon,icons,records:report
   else showFinancialReview(record,null);
 }});
 const municipalityCapitals={AC:'Rio Branco',AL:'Maceió',AP:'Macapá',AM:'Manaus',BA:'Salvador',CE:'Fortaleza',DF:'Brasília',ES:'Vitória',GO:'Goiânia',MA:'São Luís',MT:'Cuiabá',MS:'Campo Grande',MG:'Belo Horizonte',PA:'Belém',PB:'João Pessoa',PR:'Curitiba',PE:'Recife',PI:'Teresina',RJ:'Rio de Janeiro',RN:'Natal',RS:'Porto Alegre',RO:'Porto Velho',RR:'Boa Vista',SC:'Florianópolis',SP:'São Paulo',SE:'Aracaju',TO:'Palmas'};
+async function travelRequest(path='',options={}){
+  const response=await fetch(window.LAB_BOOTSTRAP.travelApi+path,{...options,headers:{Accept:'application/json',...(options.method?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken}:{}),...options.headers}});
+  const payload=await response.json().catch(()=>null);
+  if(!response.ok||!payload){
+    const details=payload?.field_errors?.map(item=>item.mensagem).filter(Boolean).slice(0,4).join(' ');
+    throw new Error(details||payload?.error||payload?.message||(response.status===403?'Sem autorização para esta ação.':'Não foi possível consultar ou atualizar os relatórios.'));
+  }
+  return payload;
+}
 const reportsWorkspace=createReportsWorkspace({root:$('reports-workspace'),dialog:$('reports-dialog'),popover:$('reports-popover'),
   scroller:$('main-scroll'),getRecords:reportRecords,storage:local,esc,icon,icons,motion,onCreate:()=>showCreationMenu(),onCorporate:showCorporateRequests,
+  remote:integrated?{list:params=>travelRequest('?'+new URLSearchParams(params)),action:(id,action)=>travelRequest(id+'/'+action+'/',{method:'POST'})}:null,
   onReview:(record,trigger)=>showFinancialReview(record,trigger),onConsult:(record,trigger)=>showFinancialConsultation(record,trigger)});
 const financialReview=createFinancialReview({root:$('financial-review-workspace'),getRecords:reportRecords,storage:local,icon,icons,
   motion,onBack:()=>selectWorkspace('reports'),onStatusChange:(id,status)=>reportsWorkspace.setStatus(id,status)});
 const financialConsultation=createFinancialConsultation({root:$('financial-consultation-workspace'),getRecords:reportRecords,icon,icons,getMesh,getGeo:()=>geo,
   motion,onBack:()=>selectWorkspace('reports')});
 const reportCreationWorkspace=createReportCreationWorkspace({root:$('report-create-workspace'),storage:local,getRecords:reportRecords,
+  remote:integrated?{catalog:()=>travelRequest('catalog/'),save:body=>travelRequest('create/',{method:'POST',body,headers:{'X-Relatorio-Async-Submit':'1'}})}:null,
   getPlaces:()=>[...new Map(rows.map(row=>{const cityLabel=label(row.city),parts=cityLabel.split(' · '),state=geo.find(item=>item[0]===row.state);return [parts[0],{city:parts[0],uf:state?.[1]||''}]})).values()].sort((a,b)=>a.city.localeCompare(b.city,'pt-BR')),
   getMunicipalities:()=>geo.flatMap(state=>state[5].map(([code,city])=>({code,city,uf:state[1],locality:city===municipalityCapitals[state[1]]?'capital':'interior',label:city+' - '+state[1]}))).sort((a,b)=>a.city.localeCompare(b.city,'pt-BR')||a.uf.localeCompare(b.uf)),
   esc,icon,icons,motion,onBack:()=>selectWorkspace('reports')});
@@ -1089,7 +1100,7 @@ function renderOverview(){
     openContext(g.rows,'Relatório '+reportNo(g.name),'total','id');
   });
   action('recent-records',()=>{
-    if(integrated&&!financeReady)return location.assign(window.LAB_BOOTSTRAP.urlPrefix+'/relatorios/');
+    if(integrated)return selectWorkspace('reports');
     openContext(current,'Relatórios recentes · Listagem da seleção','reports','report');
   });
 }
@@ -2354,7 +2365,6 @@ document.addEventListener('click',e=>{
   const cmd=el.dataset.action,[op,arg]=cmd.split(':');
   if(op==='create-flow'){
     $('draft-dialog').close();
-    if(integrated&&arg==='travel')return location.assign(window.LAB_BOOTSTRAP.routes.find(r=>r.key==='travel_create').href);
     if(arg==='travel')return showReportCreate();
     if(arg==='casual')return selectWorkspace('studio','casual-food');
     if(arg.startsWith('casual-'))return selectWorkspace('studio',arg);
@@ -2630,7 +2640,9 @@ async function init(){
     const destination=location.hash.slice(1);
     if(integrated){
       const route=window.LAB_BOOTSTRAP.routes.find(r=>r.href.endsWith('#'+destination));
-      if(destination==='reports/corporate'&&route)showCorporateRequests();
+      if(destination==='reports'&&allowed.reports)selectWorkspace('reports');
+      else if(destination==='reports/create'&&allowed.travel_create)showReportCreate();
+      else if(destination==='reports/corporate'&&route)showCorporateRequests();
       else if(route&&destination.startsWith('reports/create/'))selectWorkspace('studio',destination.split('/').pop());
       else navigate(Object.hasOwn(nav,destination)?destination:'overview');
       financeSource.then(financial=>{

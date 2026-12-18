@@ -5,9 +5,10 @@ const filterLabels={query:'Busca',tech:'Técnico',client:'Cliente',status:'Statu
 const advancedFilterKeys=['company','type','refund','beneficiary'];
 const statusIcons=['file-pen-line','clock-3','undo-2','circle-check','circle-x'];
 const pageSize=15;
-const currency=cents=>money.format(cents/100);
+const currency=cents=>cents==null?'Indisponível':money.format(cents/100);
 const dateText=date=>date.split('-').reverse().join('/');
 const periodText=({date,end})=>dateText(date)+(date===end?'':' a '+dateText(end));
+const recordName=record=>record.identifier||reportNo(record.id);
 const reportNo=id=>'RV-'+String(id).padStart(4,'0');
 const normalize=s=>String(s??'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().trim();
 const digits=s=>String(s).replace(/\D/g,'');
@@ -22,8 +23,8 @@ const sortRecords={
 const sortOptions=[['recent','Mais recentes'],['number-asc','Número crescente'],['number-desc','Número decrescente'],['date','Início mais recente'],['total','Maior valor']];
 const sortLabel=value=>sortOptions.find(([key])=>key===value)?.[1]||sortOptions[0][1];
 const mockDocument=sequence=>'00.000.'+String(sequence).padStart(3,'0')+'/0000-00';
-const editable=record=>[statuses[0],statuses[2]].includes(record.status);
-const duplicable=record=>record.status!==statuses[2];
+const editable=record=>record.actions?.edit??[statuses[0],statuses[2]].includes(record.status);
+const duplicable=record=>record.actions?.duplicate??record.status!==statuses[2];
 const reviewSeedIds=new Set([1499,1497,1495,1493,1491,1489]);
 const reviewSeedTotals={1499:[34600,80],1497:[135790,640],1495:[56840,210],1493:[214550,460],1491:[129500,389],1489:[78500,0]};
 const finalizedSeedConfigs=new Map([
@@ -95,14 +96,15 @@ export function selectReportRecords(records,{query='',tech='',client='',status='
     (!status||status===record.status)&&(!start||record.date>=start)&&(!end||record.end<=end)&&
     (!company||company===record.company)&&(!type||type===record.type)&&(!refund||refund===record.refund)&&
     (!beneficiary||beneficiary===record.beneficiary)&&
-    (!needle||[reportNo(record.id),...(record.clients||[record.client]),record.company,record.tech,...record.cities]
+    (!needle||[recordName(record),...(record.clients||[record.client]),record.company,record.tech,...record.cities]
       .some(part=>normalize(part).includes(needle))||Boolean(doc&&digits(record.document).includes(doc)))
   ).sort((a,b)=>(sortRecords[sort]||sortRecords.recent)(a,b)||b.created-a.created);
 }
 
-export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,storage,esc,icon,icons,motion,onCreate,onCorporate,onReview,onConsult}){
+export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,storage,esc,icon,icons,motion,onCreate,onCorporate,onReview,onConsult,remote=null}){
   const key='editorial-reports-v1',filters={query:'',tech:'',client:'',status:'',start:'',end:'',company:'',type:'',refund:'',beneficiary:'',sort:'recent'};
   let data=storage.get(key,{patches:{},next:2000}),records=[],results=[],page=0,selected=null;
+  let requestVersion=0,remotePage=null,remoteOptions=null;
   let entryFocus,dialogMode='',anchor,searchTimer,rowMotion,dialogMotion;
   const find=id=>root.querySelector('#editorial-'+id);
   const button=(action,glyph,label,{text='',disabled=false,cls='',attr=''}={})=>
@@ -119,7 +121,7 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
       '<label class="editorial-search">'+icon('search')+'<input id="editorial-query" type="search" aria-label="Buscar relatórios" placeholder="Número, cliente, técnico ou cidade"></label>'+
       '<button type="button" class="button" id="editorial-filter-button" popovertarget="editorial-filters">'+icon('list-filter')+'Filtros <span id="editorial-filter-count" hidden></span></button>'+
       '<div class="editorial-order">'+icon('arrow-down-wide-narrow')+'<button type="button" class="editorial-sort-trigger" id="editorial-sort-trigger" popovertarget="editorial-sort-menu" aria-haspopup="menu" aria-expanded="false" aria-label="Ordenar relatórios"><span id="editorial-sort-label">Mais recentes</span>'+icon('chevron-down')+'</button>'+
-      '<div id="editorial-sort-menu" class="editorial-popover editorial-sort-menu" popover="auto" role="menu" aria-label="Ordenar relatórios">'+sortOptions.map(([value,label])=>'<button type="button" class="editorial-sort-option" data-editorial="sort-option" data-sort-value="'+value+'" role="menuitemradio" aria-checked="'+(value===filters.sort)+'"><span>'+label+'</span><span class="editorial-sort-check">'+(value===filters.sort?icon('check'):'')+'</span></button>').join('')+'</div></div></div>'+
+      '<div id="editorial-sort-menu" class="editorial-popover editorial-sort-menu" popover="auto" role="menu" aria-label="Ordenar relatórios">'+sortOptions.filter(([value])=>!remote||value!=='total').map(([value,label])=>'<button type="button" class="editorial-sort-option" data-editorial="sort-option" data-sort-value="'+value+'" role="menuitemradio" aria-checked="'+(value===filters.sort)+'"><span>'+label+'</span><span class="editorial-sort-check">'+(value===filters.sort?icon('check'):'')+'</span></button>').join('')+'</div></div></div>'+
       '<div id="editorial-chips" class="editorial-chips" hidden></div></header>'+
       '<div class="editorial-table-scroll" tabindex="0" aria-label="Tabela de relatórios técnicos"><table><thead><tr>'+
       '<th scope="col" id="editorial-number-head">'+button('sort-number','arrow-down-up','Ordenar por número',{text:'Número',cls:'editorial-sort-head'})+'</th>'+
@@ -181,6 +183,7 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
     });
   }
   function refresh(){
+    if(remote)return;
     const source=getRecords(),sourceIds=new Set(source.map(record=>record.id));
     records=source.map(record=>Object.hasOwn(data.patches,record.id)?data.patches[record.id]:record).filter(Boolean);
     records.push(...Object.values(data.patches).filter(record=>record&&!sourceIds.has(record.id)));
@@ -209,7 +212,7 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
     const encoded='data-id="'+record.id+'"',internal=record.refund==='Não reembolsável';
     const client=internal?record.company:record.clients[0];
     return '<tr data-record="'+record.id+'"'+(selected===record.id?' class="is-current"':'')+'>'+
-      '<th scope="row"><span class="editorial-record-link">'+icon('file-text')+esc(reportNo(record.id))+'</span></th>'+
+      '<th scope="row"><span class="editorial-record-link">'+icon('file-text')+esc(recordName(record))+'</span></th>'+
       '<td><div class="editorial-cell-line"><strong>'+esc(client||'Não informado')+'</strong>'+
       (internal?'<small>Custo interno</small>':more(record,'clients','Clientes vinculados'))+'</div>'+
       '<div class="editorial-cell-line editorial-muted">'+icon('map-pin')+esc(record.cities[0]||'Não informado')+more(record,'cities','Cidades atendidas')+'</div></td>'+
@@ -217,27 +220,45 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
       '<td><time datetime="'+esc(record.date)+'">'+dateText(record.date)+'</time>'+(record.end===record.date?'':'<small>até '+dateText(record.end)+'</small>')+'</td>'+
       '<td class="editorial-numeric editorial-muted">'+number.format(record.km)+' km</td><td class="editorial-numeric"><strong>'+currency(record.total)+'</strong></td>'+
       '<td>'+statusMarkup(record)+'</td><td><div class="editorial-row-actions">'+
-      button('preview','eye','Ver '+reportNo(record.id),{attr:encoded})+
-      ([statuses[1],statuses[2]].includes(record.status)?button('open-report','arrow-up-right','Abrir conferência financeira '+reportNo(record.id),{attr:encoded}):
-        ['Aprovado','Rejeitado'].includes(record.status)?button('open-report','arrow-up-right','Consultar relatório final '+reportNo(record.id),{attr:encoded}):'')+
-      (duplicable(record)?button('duplicate','copy','Duplicar '+reportNo(record.id),{attr:encoded}):'')+
-      (editable(record)?button('edit','pencil','Editar '+reportNo(record.id),{attr:encoded}):'')+
-      (record.status===statuses[0]?button('delete','trash-2','Excluir rascunho '+reportNo(record.id),{attr:encoded}):'')+
+      button('preview','eye','Ver '+recordName(record),{attr:encoded})+
+      (!remote&&[statuses[1],statuses[2]].includes(record.status)?button('open-report','arrow-up-right','Abrir conferência financeira '+recordName(record),{attr:encoded}):
+        !remote&&['Aprovado','Rejeitado'].includes(record.status)?button('open-report','arrow-up-right','Consultar relatório final '+recordName(record),{attr:encoded}):'')+
+      (duplicable(record)?button('duplicate','copy','Duplicar '+recordName(record),{attr:encoded}):'')+
+      (!remote&&editable(record)?button('edit','pencil','Editar '+recordName(record),{attr:encoded}):'')+
+      ((record.actions?.delete??(record.status===statuses[0]))?button('delete','trash-2','Excluir rascunho '+recordName(record),{attr:encoded}):'')+
       '</div></td></tr>';
   }
-  function render(kind,{keepFocus}={}){
+  async function render(kind,{keepFocus}={}){
     hidePopover();
     const invalid=filters.start&&filters.end&&filters.start>filters.end;
     find('filter-error').hidden=!invalid;
-    results=invalid?[]:selectReportRecords(records,filters);
-    const last=Math.max(0,Math.ceil(results.length/pageSize)-1);
+    const version=++requestVersion;
+    if(remote&&!invalid){
+      try{
+        remotePage=await remote.list({...filters,page:page+1,options:remoteOptions?0:1});
+        if(version!==requestVersion||root.hidden)return;
+        remoteOptions=remotePage.options||remoteOptions;
+        for(const [key,values] of Object.entries(remoteOptions||{})){
+          find(key).innerHTML=option('','Todos')+values.map(v=>option(v,v)).join('');
+          find(key).value=filters[key];
+        }
+        find('feedback').hidden=true;
+        records=remotePage.records;page=remotePage.page-1;
+      }catch(error){
+        if(version!==requestVersion)return;
+        find('feedback').textContent=error.message;find('feedback').hidden=false;
+        return;
+      }
+    }
+    results=invalid?[]:remote?records:selectReportRecords(records,filters);
+    const count=invalid?0:remote?remotePage.count:results.length;
+    const last=Math.max(0,Math.ceil(count/pageSize)-1);
     page=Math.max(0,Math.min(page,last));
     const offset=page*pageSize;
     rowMotion?.revert();rowMotion=null;
-    find('rows').innerHTML=results.length?results.slice(offset,offset+pageSize).map(row).join(''):
+    find('rows').innerHTML=results.length?(remote?results:results.slice(offset,offset+pageSize)).map(row).join(''):
       '<tr><td colspan="8"><div class="editorial-empty">'+icon('inbox')+'<strong>Nenhum relatório encontrado</strong>'+
       button('clear','rotate-ccw','Limpar filtros',{text:'Limpar filtros'})+'</div></td></tr>';
-    const count=results.length;
     find('count').textContent=count?number.format(offset+1)+'–'+number.format(Math.min(offset+pageSize,count))+' de '+number.format(count)+' relatórios': '0 relatórios';
     const firstPage=Math.max(0,Math.min(last-2,page-1));
     find('pagination').innerHTML=button('previous','chevron-left','Página anterior',{disabled:page===0})+
@@ -340,14 +361,14 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
       'Técnico responsável':esc(record.tech),'Equipe':join(record.team),'Cidades':join(record.cities),
       'Tipo de relatório':esc(record.type),'Reembolso':esc(record.refund),
       'Beneficiário':esc(record.beneficiary||'Não informado')};
-    dialog.innerHTML=header(reportNo(record.id),index<0?'Prévia':(index+1)+' de '+number.format(results.length)+' · Prévia',controls)+
+    dialog.innerHTML=header(recordName(record),index<0?'Prévia':(index+1)+' de '+number.format(results.length)+' · Prévia',controls)+
       '<div class="editorial-dialog-body"><div class="editorial-preview-summary"><h3>'+esc(record.refund==='Não reembolsável'?record.company:record.client)+'</h3>'+
       '<dl class="editorial-preview-metrics"><div><dt>Valor total</dt><dd>'+currency(record.total)+'</dd></div><div><dt>Quilometragem</dt><dd>'+number.format(record.km)+' km</dd></div>'+
       '<div><dt>Status</dt><dd>'+statusMarkup(record)+'</dd></div><div><dt>Período</dt><dd>'+periodText(record)+'</dd></div></dl></div>'+
       '<dl class="editorial-facts">'+Object.entries(facts).map(([key,value])=>'<div><dt>'+key+'</dt><dd>'+(value||'Não informado')+'</dd></div>').join('')+'</dl>'+
       (record.purpose?'<section class="editorial-note"><h3>Motivo da viagem</h3><p>'+esc(record.purpose)+'</p></section>':'')+
       (record.observation?'<section class="editorial-note"><h3>Observações</h3><p>'+esc(record.observation)+'</p></section>':'')+
-      '</div><footer class="editorial-dialog-footer"><span>Dados fictícios</span></footer>';
+      '</div><footer class="editorial-dialog-footer"><span>'+(remote?'Homologação':'Dados fictícios')+'</span></footer>';
     showDialog('preview',trigger);
     const replacement=focusAction?dialog.querySelector('[data-editorial="'+focusAction+'"]:not(:disabled)'):null;
     replacement?.focus();
@@ -355,7 +376,7 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
   function edit(record,trigger){
     const draft=record||{date:END,end:END,client:'',tech:'',company:'',cities:[],type:'Operacional',refund:'Reembolsável',purpose:'',observation:''};
     const input=(name,label,attrs='',type='text')=>'<label class="filter-field"><span>'+label+'</span><input name="'+name+'" type="'+type+'" value="'+esc(draft[name]??'')+'" '+attrs+'></label>';
-    dialog.innerHTML=header(record?'Editar '+reportNo(record.id):'Novo relatório','Rascunho simulado')+
+    dialog.innerHTML=header(record?'Editar '+recordName(record):'Novo relatório','Rascunho simulado')+
       '<form id="editorial-form"><div class="editorial-dialog-body editorial-form-grid">'+input('client','Cliente','required maxlength="120"')+input('tech','Técnico responsável','required maxlength="120"')+
       input('company','Empresa responsável','required maxlength="120"')+'<label class="filter-field"><span>Cidade / UF</span><input name="city" required maxlength="100" value="'+esc(draft.cities[0]||'')+'"></label>'+
       input('date','Início','required','date')+input('end','Fim','required','date')+
@@ -365,7 +386,7 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
         '<label class="filter-field"><span>Quilometragem</span><input name="km" type="number" value="0" min="0" max="99999" step=".1" required></label>':'')+
       '<label class="filter-field editorial-wide"><span>Motivo da viagem</span><textarea name="purpose" maxlength="500">'+esc(draft.purpose)+'</textarea></label>'+
       '<label class="filter-field editorial-wide"><span>Observações</span><textarea name="observation" maxlength="500">'+esc(draft.observation)+'</textarea></label>'+
-      '</div><footer class="editorial-dialog-footer"><span>Dados fictícios</span><button class="button editorial-primary" type="submit">'+icon('save')+'Salvar</button></footer></form>';
+      '</div><footer class="editorial-dialog-footer"><span>'+(remote?'Homologação':'Dados fictícios')+'</span><button class="button editorial-primary" type="submit">'+icon('save')+'Salvar</button></footer></form>';
     const form=dialog.querySelector('form');
     form.elements.type.value=draft.type;form.elements.refund.value=draft.refund;
     for(const name of ['date','end'])form.elements[name].addEventListener('input',()=>form.elements.end.setCustomValidity(''));
@@ -397,7 +418,7 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
     data.patches[id]=record;storage.set(key,data);refresh();render('update');
     find('feedback').hidden=false;find('feedback').textContent=message;
   }
-  function activate(event){
+  async function activate(event){
     const trigger=event.target.closest('[data-editorial]');
     if(!trigger)return;
     const action=trigger.dataset.editorial,record=records.find(r=>r.id===Number(trigger.dataset.id));
@@ -422,14 +443,22 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
         const current=results.findIndex(r=>r.id===selected),index=current+(action==='preview-next'?1:-1);
         if(current<0||!results[index])return;
         const targetPage=Math.floor(index/pageSize);
-        if(page!==targetPage){page=targetPage;render('update')}
+        if(!remote&&page!==targetPage){page=targetPage;render('update')}
         return preview(results[index],trigger);
       }
       case 'new':return onCreate?onCreate(trigger):edit(null,trigger);
       case 'corporate':return onCorporate?.();
-      case 'edit':if(record&&editable(record))edit(record,trigger);return;
+      case 'edit':if(!remote&&record&&editable(record))edit(record,trigger);return;
       case 'duplicate': {
         if(!record||!duplicable(record))return;
+        if(remote){
+          trigger.disabled=true;
+          try{const copy=await remote.action(record.id,'duplicate');reset();remoteOptions=null;await render('update');
+            const created=records.find(item=>item.id===copy.id);if(created)preview(created,trigger);
+          }catch(error){find('feedback').textContent=error.message;find('feedback').hidden=false;}
+          finally{trigger.disabled=false;}
+          return;
+        }
         const id=data.next++;
         const copy={...record,id,created:id,status:statuses[0],beneficiary:'',items:record.items.map(item=>({...item,attachments:[]}))};
         reset();filters.sort='recent';save(id,copy,'Cópia criada como rascunho, sem comprovantes.');
@@ -437,12 +466,20 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
       }
       case 'delete':
         if(record?.status!==statuses[0])return;
-        dialog.innerHTML=header('Excluir rascunho','Confirmação')+'<div class="editorial-dialog-body"><p>Excluir '+reportNo(record.id)+' deste navegador? Esta ação não poderá ser desfeita.</p></div>'+
+        dialog.innerHTML=header('Excluir rascunho','Confirmação')+'<div class="editorial-dialog-body"><p>Excluir '+recordName(record)+(remote?' do servidor':' deste navegador')+'? Esta ação não poderá ser desfeita.</p></div>'+
           '<footer class="editorial-dialog-footer">'+button('close','x','Cancelar',{text:'Cancelar'})+
           button('confirm-delete','trash-2','Confirmar exclusão',{text:'Excluir rascunho',attr:'data-id="'+record.id+'"'})+'</footer>';
         return showDialog('confirm',trigger);
       case 'confirm-delete':
         if(record?.status!==statuses[0])return;
+        if(remote){
+          if(!record.actions.delete)return;
+          trigger.disabled=true;
+          try{await remote.action(record.id,'delete');closeDialog();remoteOptions=null;await render('update');}
+          catch(error){closeDialog();find('feedback').textContent=error.message;find('feedback').hidden=false;}
+          finally{trigger.disabled=false;}
+          return;
+        }
         save(record.id,null,'Rascunho excluído deste navegador.');return closeDialog();
       case 'guide':
         dialog.innerHTML=header('Guia da listagem','Relatórios Técnicos')+'<div class="editorial-dialog-body"><dl class="editorial-facts">'+
@@ -454,8 +491,8 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
   }
   return {
     show(){if(!root.children.length)init();refresh();render('navigation')},
-    hide(){clearTimeout(searchTimer);rowMotion?.revert();rowMotion=null;if(!root.children.length)return;hidePopover();if(find('filters').matches(':popover-open'))find('filters').hidePopover();if(dialog.open)dialog.close()},
-    setStatus(id,status){const record=records.find(item=>item.id===Number(id));if(record)save(record.id,{...record,status},'Status atualizado apenas nesta simulação local.')},
+    hide(){requestVersion++;clearTimeout(searchTimer);rowMotion?.revert();rowMotion=null;if(!root.children.length)return;hidePopover();if(find('filters').matches(':popover-open'))find('filters').hidePopover();if(dialog.open)dialog.close()},
+    setStatus(id,status){if(remote)return;const record=records.find(item=>item.id===Number(id));if(record)save(record.id,{...record,status},'Status atualizado apenas nesta simulação local.')},
     reveal,
   };
 }

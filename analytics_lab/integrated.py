@@ -21,8 +21,8 @@ LAB_HTML = Path(settings.BASE_DIR) / "analytics_lab" / "index.html"
 
 ROUTES = [
     ("dashboard", "Dashboard", "/analytics-lab/#overview", None),
-    ("reports", "Relatórios", "/relatorios/", CodigoPermissao.RELATORIOS_VISUALIZAR),
-    ("travel_create", "Novo relatório de viagem", "/relatorios/novo/", CodigoPermissao.RELATORIOS_CRIAR),
+    ("reports", "Relatórios", "/analytics-lab/#reports", None),
+    ("travel_create", "Novo relatório de viagem", "/analytics-lab/#reports/create", CodigoPermissao.RELATORIOS_CRIAR),
     ("corporate_list", "Solicitações corporativas", "/analytics-lab/#reports/corporate", CodigoPermissao.RELATORIOS_VISUALIZAR),
     ("casual_create", "Despesas avulsas", "/analytics-lab/#reports/create/casual-food", CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS),
     ("partners_create", "Clientes e Parceiros", "/analytics-lab/#reports/create/partners", CodigoPermissao.RELATORIOS_CRIAR_CLIENTES_PARCEIROS),
@@ -72,6 +72,7 @@ def integrated_lab(request):
         "csrfCookieName": settings.CSRF_COOKIE_NAME,
         "urlPrefix": (settings.FORCE_SCRIPT_NAME or "").rstrip("/"),
         "apiBase": f"{(settings.FORCE_SCRIPT_NAME or '').rstrip('/')}/analytics-lab/api/dashboard/",
+        "travelApi": f"{prefix}/analytics-lab/api/travel/",
         "routes": routes,
     }
     payload = json.dumps(bootstrap, ensure_ascii=False).replace("<", "\\u003c")

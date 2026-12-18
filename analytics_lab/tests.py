@@ -42,7 +42,7 @@ class IntegratedLabTests(SimpleTestCase):
         ):
             routes = {route["key"]: route["href"] for route in routes_for(SimpleNamespace())}
         self.assertEqual(routes["dashboard"], "/rv-v2/analytics-lab/#overview")
-        self.assertEqual(routes["reports"], "/rv-v2/relatorios/")
+            self.assertEqual(routes["reports"], "/rv-v2/analytics-lab/#reports")
 
 
 @override_settings(

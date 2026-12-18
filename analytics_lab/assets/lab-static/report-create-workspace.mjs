@@ -1,29 +1,45 @@
+import {travelFormData} from './travel-form.mjs';
 import {installReportLiquidEffects,setMunicipalitySearchCatalog} from './report-liquid-controls.mjs?v=4';
 
 const GROUP_COMPANIES=[['blazius_e_lorenzetti','BLAZIUS E LORENZETTI'],['controlsul','CONTROLSUL'],['fiscalmax','FISCALMAX'],['casa_chico_de_pneus','CASA CHICO DE PNEUS']];
 const STEPS=[['Dados Gerais','clipboard-list'],['Despesas','receipt-text'],['Quilometragem','route'],['Resumo','list-check']];
 
-export function createReportCreationWorkspace({root,storage,getRecords,getPlaces,getMunicipalities,esc,icon,icons,motion,onBack}){
+export function createReportCreationWorkspace({root,storage,getRecords,getPlaces,getMunicipalities,esc,icon,icons,motion,onBack,remote=null}){
   const KEY='report-creation-draft-v1';
   const today=new Date().toISOString().slice(0,10);
-  const storedDraft=storage.get(KEY,null);
+  const storedDraft=remote?null:storage.get(KEY,null);
+  let catalog=null,requestId=null,saving=false;
+  const prefix=globalThis.LAB_BOOTSTRAP?.urlPrefix||'';
+  const entityOptions=kind=>kind==='client'?catalog?.clients:catalog?.technicians;
+  const choice=item=>item.nome+' · #'+item.id;
   let draft=null,saveTimer=null,toastTimer=null,dialogReturn=null,pickerDraft=null,pickerReturn=null,initialized=false,activeStep='general',expensePicker=null,expenseTotalTween=null,kmPicker=null,kmPolicyRate=null,kmPolicyState='idle',kmPolicyPromise=null,kmRevealVersion=0,generalObserver=null;
   const kmSearchCache=new Map(),kmSuggestionResults=new Map(),kmSearchTimers=new Map(),kmSearchControllers=new Map(),kmSearchVersions=new Map(),kmRouteVersions=new Map();
   const emptyDraft=()=>({type:'Operacional',refund:'Reembolsável',responsible:'',team:[],clients:[],beneficiary:'',companyGroup:'',start:'',end:'',advance:'',cities:[{city:'',state:'',locality:'',address:'',observation:'',municipalityRef:''}],reasons:{},observation:'',expenses:[],kmSegments:[],internalKm:[],kmMapCollapsed:true,selectedKmSegment:''});
   const attachmentUrls=new Map();
   const data=()=>{draft||=hydrateDraft(storedDraft);draft.expenses||=[];draft.kmSegments||=[];draft.internalKm||=[];if(!Array.isArray(draft.internalKm))draft.internalKm=[draft.internalKm];if(draft.internalKm.length>1){const legacy=draft.internalKm;draft.internalKm=[{id:legacy[0]?.id||('internal-'+Date.now()),distance:String(legacy.reduce((sum,item)=>sum+kmNumber(item.distance),0)||''),observation:legacy.map(item=>String(item.observation||'').trim()).filter(Boolean).join(' · ')}]}if(draft.internalKm.length===1&&!draft.internalKm[0].id)draft.internalKm[0].id='internal-'+Date.now();if(draft.kmMapCollapsed===undefined)draft.kmMapCollapsed=true;return draft};
   const qs=(selector,scope=root)=>scope.querySelector(selector);
+  function syncRemoteControls(){
+    if(!remote)return;
+    const status=qs('#create-save-state span');if(status)status.textContent='Rascunho não salvo';
+    qsa('[data-create="import"]').forEach(el=>{el.hidden=true});
+    const button=qs('.summary-footer button[disabled]');
+    if(button){button.disabled=false;button.removeAttribute('aria-disabled');button.removeAttribute('title');button.dataset.create='send';button.textContent='Enviar para conferência';}
+    const note=qs('.summary-footer .create-expense-footer-leading');if(note)note.textContent='Homologação · Gravação no ERP isolado';
+    qsa('[data-create="save"]').forEach(el=>{if(el.textContent.includes('local'))el.textContent='Salvar rascunho';});
+    const badge=qs('.create-progress-foot span:last-child');if(badge?.textContent==='Sem envio ao ERP')badge.textContent='Homologação';
+  }
+  if(remote)new MutationObserver(records=>{if(records.some(record=>record.target===root))syncRemoteControls()}).observe(root,{childList:true});
   const qsa=(selector,scope=root)=>[...scope.querySelectorAll(selector)];
   const focusField=field=>{if(!field)return null;if(field.type==='date'&&!field._flatpickr){field.dataset.liquidFocusPending='true';return field}const visible=field._flatpickr?.altInput||field;visible.focus?.({preventScroll:true});return visible};
   const chosenTechs=()=>[data().responsible,...data().team].filter(Boolean);
   const selectedReportTechs=()=>[...new Set(chosenTechs())];
-  const clients=()=>[...new Set((getRecords()||[]).flatMap(record=>record.clients||[record.client]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
-  const techs=()=>[...new Set((getRecords()||[]).flatMap(record=>[record.tech,...(record.team||[])].filter(Boolean)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const clients=()=>remote?(catalog?.clients||[]).map(choice):[...new Set((getRecords()||[]).flatMap(record=>record.clients||[record.client]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const techs=()=>remote?(catalog?.technicians||[]).map(choice):[...new Set((getRecords()||[]).flatMap(record=>[record.tech,...(record.team||[])].filter(Boolean)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const groups=()=>GROUP_COMPANIES.map(([,label])=>label);
   const groupLabel=value=>GROUP_COMPANIES.find(([key])=>key===value)?.[1]||'';
   const money=value=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(value)||0);
   const dateLabel=value=>value?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeZone:'UTC'}).format(new Date(value+'T00:00:00Z')):'A definir';
-  const entityRef=(kind,label)=>{const value=String(label||'').trim();return value?'lab:'+kind+':'+normalize(value).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''):''};
+  const entityRef=(kind,label)=>{const value=String(label||'').trim();if(remote)return entityOptions(kind)?.find(item=>choice(item)===value)?.id||'';return value?'lab:'+kind+':'+normalize(value).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''):''};
   const entityLabel=(kind,ref)=>{const value=String(ref||'');if(!value.startsWith('lab:'+kind+':'))return value;const labels=kind==='client'?clients():kind==='technician'?techs():[];return labels.find(label=>entityRef(kind,label)===value)||''};
   const typeCodes={'Administrativo':'administrativo','Institucional':'institucional','Operacional':'operacional','Treinamento':'treinamento'};
   const typeLabels=Object.fromEntries(Object.entries(typeCodes).map(([label,code])=>[code,label]));
@@ -68,11 +84,12 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
   }
   function placeReference(city,state=''){
     const match=findMunicipality(city,state);
+    if(remote)return match?.code||'';
     return match?'lab:municipality:'+String(match.code||normalize([match.city,match.uf].filter(Boolean).join('-')).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')):'';
   }
   const municipalityLabel=place=>place?place.city+' - '+place.uf:'';
   const localityLabel=value=>({capital:'Capital',interior:'Interior',fronteira:'Fronteira'})[String(value||'').toLowerCase()]||'Interior';
-  const municipalities=()=>getMunicipalities?.()||getPlaces?.()||[];
+  const municipalities=()=>remote?(catalog?.municipalities||[]):getMunicipalities?.()||getPlaces?.()||[];
   function findMunicipality(city,state=''){
     const query=normalize(city||'').trim(),uf=String(state||'').trim().toUpperCase();
     if(!query)return null;
@@ -114,7 +131,17 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
         attachments:(item.attachments||[]).map(({id,key,name,type,size,invalid})=>({id,key,name,type,size,invalid}))})),
     }};
   }
-  function saveDraft(){storage.set(KEY,serializeDraft(data()))}
+  function saveDraft(){if(!remote)storage.set(KEY,serializeDraft(data()))}
+  async function saveToServer(action){
+    if(saving)return;
+    saving=true;
+    try{
+      const body=await travelFormData(serializeDraft(),requestId,action,loadBlob);
+      const saved=await remote.save(body);
+      draft=null;root.hidden=true;onBack?.(saved);
+    }catch(error){showToast(error.message);}
+    finally{saving=false;}
+  }
   const flag=(condition,label,section)=>'<button type="button" class="create-check '+(condition?'is-done':'')+'" data-create="section-go" data-section="'+section+'">'+icon(condition?'check':'circle')+esc(label)+'</button>';
   const motionOK=()=>motion?.()&&!matchMedia('(prefers-reduced-motion: reduce)').matches&&window.gsap;
   function issues(){
@@ -309,7 +336,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     host.innerHTML=items?.length?items.slice(0,5).map((item,index)=>'<button type="button" role="option" data-km="select-address" data-km-id="'+segmentId+'" data-field="'+field+'" data-result-index="'+index+'"><strong>'+esc([item.nome,item.numero].filter(Boolean).join(', ')||item.display_name||'Endereço')+'</strong><small>'+esc([item.bairro,item.municipio,item.uf].filter(Boolean).join(' · ')||item.display_name||'')+'</small>'+(item.aproximado?'<em>Localização aproximada</em>':'')+(item.divergente?'<em>Município diferente do contexto</em>':'')+'</button>').join(''):message?'<p role="status">'+esc(message)+'</p>':'';
     host.hidden=!(items?.length||message);
   }
-  const kmLocalTestOrigin=['localhost','127.0.0.1'].includes(location.hostname)&&location.port==='8179';
+  const kmLocalTestOrigin=Boolean(remote)||['localhost','127.0.0.1'].includes(location.hostname)&&location.port==='8179';
   function scheduleKmSearch(segment,field,value){
     const query=String(value||'').trim(),key=segment.id+':'+field,version=(kmSearchVersions.get(key)||0)+1;kmSearchVersions.set(key,version);clearTimeout(kmSearchTimers.get(key));kmSearchControllers.get(key)?.abort();
     if(query.length<4){showKmSuggestions(segment.id,field,[]);return}
@@ -321,7 +348,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
       if(point?.lat&&point?.lon)params.set('contexto',point.lat+','+point.lon);
       if(locality)params.set('localidade',locality);
       try{
-        const response=await fetch('/relatorios/mapas/buscar-endereco/?'+params,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'},signal:controller.signal});
+        const response=await fetch(prefix+(remote?'/mapas/':'/relatorios/mapas/')+'buscar-endereco/?'+params,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'},signal:controller.signal});
         const payload=await response.json();if(!response.ok||!payload.success)throw new Error(payload.error||'Sugestões de endereço indisponíveis.');
         const results=Array.isArray(payload.data)?payload.data:[];kmSearchCache.set(cacheKey,results);
         if(kmSearchVersions.get(key)===version&&segment[field]===query)showKmSuggestions(segment.id,field,results,results.length?'':'Nenhum endereço encontrado. Confirme o texto manualmente.');
@@ -334,7 +361,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     const version=(kmRouteVersions.get(segment.id)||0)+1;kmRouteVersions.set(segment.id,version);segment.routeState='loading';segment.routeMessage='Calculando rota confirmada…';renderKmStage(false);
     const params=new URLSearchParams({origem_lat:segment.originPoint.lat,origem_lon:segment.originPoint.lon,destino_lat:segment.destinationPoint.lat,destino_lon:segment.destinationPoint.lon});
     try{
-      const response=await fetch('/relatorios/mapas/calcular-rota/?'+params,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}}),payload=await response.json();
+      const response=await fetch(prefix+(remote?'/mapas/':'/relatorios/mapas/')+'calcular-rota/?'+params,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}}),payload=await response.json();
       if(kmRouteVersions.get(segment.id)!==version||!kmSegment(segment.id))return;
       if(!response.ok||!payload.success)throw new Error(payload.error||'Cálculo da rota indisponível.');
       if(!payload.data?.distancia_km)throw new Error('A API não retornou uma distância válida.');
@@ -369,10 +396,11 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
   function kmReimbursement(segment){if(kmPolicyRate==null)return null;return kmCents(kmNumber(segment.distance)*kmPolicyRate)}
   function kmReimbursementTotal(){if(kmPolicyRate==null)return null;return kmCents(data().kmSegments.reduce((sum,segment)=>sum+(kmReimbursement(segment)||0),0)+internalKmReimbursement(kmPolicyRate))}
   async function loadKmPolicy(){
+    if(remote){kmPolicyRate=Number(catalog?.kmRate);kmPolicyState='ready';updateKmTotals();return;}
     if(kmPolicyPromise)return kmPolicyPromise;
     if(!kmLocalTestOrigin){kmPolicyRate=null;kmPolicyState='unavailable';updateKmTotals();return}
     kmPolicyState='loading';
-    kmPolicyPromise=fetch('/relatorios/mapas/politica-km/',{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}}).then(async response=>{const payload=await response.json();if(!response.ok||!payload.success)throw new Error(payload.error||'Política de reembolso indisponível.');const value=Number(String(payload.data?.valor_km_reembolso_tecnico||'').replace(',','.'));if(!Number.isFinite(value)||value<0)throw new Error('A API retornou uma política de KM inválida.');kmPolicyRate=value;kmPolicyState='ready'}).catch(()=>{kmPolicyRate=null;kmPolicyState='unavailable'}).finally(()=>{kmPolicyPromise=null;updateKmTotals()});
+    kmPolicyPromise=fetch(prefix+'/relatorios/mapas/politica-km/',{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}}).then(async response=>{const payload=await response.json();if(!response.ok||!payload.success)throw new Error(payload.error||'Política de reembolso indisponível.');const value=Number(String(payload.data?.valor_km_reembolso_tecnico||'').replace(',','.'));if(!Number.isFinite(value)||value<0)throw new Error('A API retornou uma política de KM inválida.');kmPolicyRate=value;kmPolicyState='ready'}).catch(()=>{kmPolicyRate=null;kmPolicyState='unavailable'}).finally(()=>{kmPolicyPromise=null;updateKmTotals()});
     return kmPolicyPromise;
   }
   const kmField=(segment,field,label,type='text',placeholder='')=>{const invalid=kmErrors(segment).some(error=>error.field===field),value=segment[field]||'',error=kmErrors(segment).find(item=>item.field===field);return '<label class="create-expense-field km-field '+(invalid?'has-error':'')+' '+(String(value).trim()?'is-filled':'is-empty')+'"><span class="create-expense-control-shell"><span class="create-expense-label">'+label+'</span><input data-km-field="'+field+'" data-km-id="'+segment.id+'" type="'+type+'" value="'+esc(value)+'" '+(type==='number'?'min="0.1" step="0.1" inputmode="decimal"':'')+' placeholder="'+placeholder+'" aria-invalid="'+invalid+'"></span>'+(error?'<small class="create-expense-error">'+esc(error.message)+'</small>':'')+'</label>'};
@@ -820,7 +848,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     if(name==='type'||name==='companyGroup')return;
   }
   function updateCity(target){const index=Number(target.dataset.index),field=target.dataset.cityField,city=data().cities[index];if(field==='city'){const query=normalize(target.value).trim(),place=municipalities().find(item=>typeof item!=='string'&&normalize(municipalityLabel(item))===query);if(place){city.city=place.city;city.state=place.uf;city.locality=place.locality||'interior';city.municipalityRef=placeReference(place.city,place.uf);if(target.value!==municipalityLabel(place))target.value=municipalityLabel(place)}else{city.city=target.value;city.state='';city.locality='';city.municipalityRef=''}}else city[field]=target.value;updateCityHeader(index);updateCityCount();}
-  function scheduleSave(){clearTimeout(saveTimer);const status=qs('#create-save-state');status.classList.add('is-saving');status.querySelector('span').textContent='Salvando rascunho local…';saveTimer=setTimeout(()=>{saveDraft();status.classList.remove('is-saving');status.querySelector('span').textContent='Rascunho local · salvo neste navegador';if(qs('#create-toast')?.hidden)showToast('Rascunho salvo neste navegador.');},280);}
+  function scheduleSave(){if(remote){const status=qs('#create-save-state span');if(status)status.textContent='Alterações não salvas';return;}clearTimeout(saveTimer);const status=qs('#create-save-state');status.classList.add('is-saving');status.querySelector('span').textContent='Salvando rascunho local…';saveTimer=setTimeout(()=>{saveDraft();status.classList.remove('is-saving');status.querySelector('span').textContent='Rascunho local · salvo neste navegador';if(qs('#create-toast')?.hidden)showToast('Rascunho salvo neste navegador.');},280);}
   function refreshStatus(){const d=data(),errors=issues(),p=progress(),completion=p.required.filter(key=>p.done[key]).length,ratio=Math.round(completion/p.required.length*100);qs('.create-progress-head strong').textContent=completion+' de '+p.required.length+' itens';qs('.create-progress-rail span').style.width=ratio+'%';qs('.create-progress-foot span').textContent=ratio+'% preparado';qs('#create-validation-summary').innerHTML=errors.length?icon('circle-help')+'<span>'+errors.length+' '+(errors.length===1?'informação':'informações')+' pendente'+(errors.length===1?'':'s')+' · pode salvar o rascunho assim mesmo</span>':icon('circle-check')+'<span>Dados gerais preparados</span>';qs('#create-date-error').hidden=!(d.start&&d.end&&(d.end<d.start||d.start>today||d.end>today));qs('#create-date-error').textContent=d.end<d.start?'A data final deve ser igual ou posterior à inicial.':'Datas futuras não são permitidas.';const duration=tripDuration(d.start,d.end),durationNode=qs('#create-trip-duration');if(durationNode)durationNode.textContent=duration==null?'Duração':duration+' '+(duration===1?'dia':'dias');const stepStatus=qs('.create-step[aria-current="step"] .create-step-text small');if(stepStatus)stepStatus.textContent=errors.length?'Em preenchimento':'Dados principais prontos';refreshAsideSummary();refreshReasonSummary();icons?.();}
   function showToast(message){const toast=qs('#create-toast');toast.textContent=message;toast.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.hidden=true,2200)}
   function openImport(trigger){dialogReturn=trigger;const dialog=qs('.create-import-dialog');dialog.showModal();dialog.querySelector('input[type=radio]')?.focus();}
@@ -849,6 +877,8 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     if(action==='stage-km'){clearTimeout(saveTimer);saveDraft();activeStep='km';renderKmStage();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
     if(action==='stage-summary'){clearTimeout(saveTimer);saveDraft();activeStep='summary';renderSummary();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
     if(action==='stage-general'){activeStep='general';render();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
+    if(action==='send'&&remote)return saveToServer('enviar');
+    if(action==='save'&&remote)return saveToServer('rascunho');
     if(action==='save'){clearTimeout(saveTimer);saveDraft();showToast('Rascunho salvo neste navegador.');if(activeStep==='general')refreshStatus();return}
     if(action==='import')return openImport(button);
     if(action==='picker-open')return openPicker(button.dataset.kind,button);
@@ -875,7 +905,8 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     addExpense(false);
   },true);document.addEventListener('click',event=>{if(!event.target.closest('.create-expense-split'))closeExpenseAddMenu()});render();installReportLiquidEffects(root);}
   return {
-    show(){init();activeStep='general';root.hidden=false;render();history.replaceState(null,'','#reports/create');root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});},
+    async show(){if(remote){try{catalog=await remote.catalog();}catch(error){root.hidden=false;root.textContent=error.message;return;}catalog.municipalities=catalog.municipalities.map(item=>({code:item.id,city:item.nome,uf:item.uf,locality:item.tipo_localidade_padrao,label:item.nome+' - '+item.uf}));setMunicipalitySearchCatalog(municipalities());draft=emptyDraft();requestId=crypto.randomUUID();}
+      init();activeStep='general';root.hidden=false;render();history.replaceState(null,'','#reports/create');root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});},
     hide(){clearTimeout(saveTimer);if(initialized){saveDraft();root.hidden=true;}},
     reset(){draft=emptyDraft();saveDraft();render();},
   };
