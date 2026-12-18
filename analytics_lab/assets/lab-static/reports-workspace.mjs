@@ -368,8 +368,16 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
       '<dl class="editorial-facts">'+Object.entries(facts).map(([key,value])=>'<div><dt>'+key+'</dt><dd>'+(value||'Não informado')+'</dd></div>').join('')+'</dl>'+
       (record.purpose?'<section class="editorial-note"><h3>Motivo da viagem</h3><p>'+esc(record.purpose)+'</p></section>':'')+
       (record.observation?'<section class="editorial-note"><h3>Observações</h3><p>'+esc(record.observation)+'</p></section>':'')+
+      (remote&&record.total!=null?'<section class="editorial-note" data-travel-items aria-live="polite"></section>':'')+
       '</div><footer class="editorial-dialog-footer"><span>'+(remote?'Homologação':'Dados fictícios')+'</span></footer>';
     showDialog('preview',trigger);
+    const items=dialog.querySelector('[data-travel-items]');
+    if(items)remote.detail(record.id).then(({items:rows})=>{
+      if(!items.isConnected||!rows.length)return;
+      items.innerHTML='<h3>Despesas e comprovantes</h3><dl class="editorial-facts">'+rows.map(item=>
+        '<div><dt>'+esc(item.description||'Despesa')+'</dt><dd>'+esc(currency(item.total))+
+        item.files.map(file=>'<div>'+esc(file.name)+' · <a href="'+esc(file.preview)+'" target="_blank" rel="noopener noreferrer">Visualizar</a> · <a href="'+esc(file.download)+'">Baixar</a></div>').join('')+'</dd></div>').join('')+'</dl>';
+    }).catch(()=>{if(items.isConnected)items.textContent='Não foi possível consultar os comprovantes.';});
     const replacement=focusAction?dialog.querySelector('[data-editorial="'+focusAction+'"]:not(:disabled)'):null;
     replacement?.focus();
   }

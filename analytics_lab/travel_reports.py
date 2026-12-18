@@ -12,6 +12,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
@@ -96,6 +97,32 @@ def serialize_report(rv, user):
 def travel_list(request):
     with snapshot_overrides_para_consulta(request.user):
         return _travel_list(request)
+
+
+@never_cache
+@require_GET
+@login_required
+@exigir_acesso_erp
+def travel_detail(request, pk):
+    rv = get_object_or_404(reports_for(request.user), pk=pk)
+    if not usuario_pode_ver_dados_financeiros_relatorio(request.user, rv):
+        return JsonResponse({"items": []})
+    items = []
+    for expense in rv.despesas.prefetch_related("anexos"):
+        files = []
+        for attachment in expense.anexos.all():
+            args = {"pk": attachment.pk}
+            files.append({"name": attachment.nome_original,
+                          "preview": reverse("relatorios:anexo_preview", kwargs=args),
+                          "download": reverse("relatorios:anexo_baixar", kwargs=args)})
+        if not files and expense.comprovante:
+            args = {"pk": expense.pk}
+            files.append({"name": "Comprovante",
+                          "preview": reverse("relatorios:despesa_comprovante_preview", kwargs=args),
+                          "download": reverse("relatorios:despesa_comprovante_baixar", kwargs=args)})
+        items.append({"description": expense.descricao, "date": expense.data,
+                      "total": cents(expense.valor), "files": files})
+    return JsonResponse({"items": items})
 
 
 def _travel_list(request):

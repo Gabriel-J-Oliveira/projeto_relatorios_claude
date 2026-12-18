@@ -7,7 +7,7 @@ import {alpha,statusPalette} from './chart-styles.mjs?v=12';
 import {createStudio} from './chart-studio.mjs?v=13';
 import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance,sidebarDefaults,globalPalettes,globalPaletteKey,sidebarFinishes,sidebarMarkerSpeed,readPagePreferences} from './identity.mjs?v=13';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
-import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=5';
+import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=6';
   import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=17';
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=1';
@@ -121,7 +121,7 @@ async function travelRequest(path='',options={}){
 }
 const reportsWorkspace=createReportsWorkspace({root:$('reports-workspace'),dialog:$('reports-dialog'),popover:$('reports-popover'),
   scroller:$('main-scroll'),getRecords:reportRecords,storage:local,esc,icon,icons,motion,onCreate:()=>showCreationMenu(),onCorporate:showCorporateRequests,
-  remote:integrated?{list:params=>travelRequest('?'+new URLSearchParams(params)),action:(id,action)=>travelRequest(id+'/'+action+'/',{method:'POST'}),edit:id=>showReportCreate(id)}:null,
+  remote:integrated?{list:params=>travelRequest('?'+new URLSearchParams(params)),action:(id,action)=>travelRequest(id+'/'+action+'/',{method:'POST'}),edit:id=>showReportCreate(id),detail:id=>travelRequest(id+'/detail/')}:null,
   onReview:(record,trigger)=>showFinancialReview(record,trigger),onConsult:(record,trigger)=>showFinancialConsultation(record,trigger)});
 const financialReview=createFinancialReview({root:$('financial-review-workspace'),getRecords:reportRecords,storage:local,icon,icons,
   motion,onBack:()=>selectWorkspace('reports'),onStatusChange:(id,status)=>reportsWorkspace.setStatus(id,status)});
