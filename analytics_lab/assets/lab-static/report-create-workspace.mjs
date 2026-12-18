@@ -1,4 +1,4 @@
-import {travelFormData} from './travel-form.mjs?v=3';
+import {travelFormData} from './travel-form.mjs?v=4';
 import {installReportLiquidEffects,setMunicipalitySearchCatalog} from './report-liquid-controls.mjs?v=5';
 
 const GROUP_COMPANIES=[['blazius_e_lorenzetti','BLAZIUS E LORENZETTI'],['controlsul','CONTROLSUL'],['fiscalmax','FISCALMAX'],['casa_chico_de_pneus','CASA CHICO DE PNEUS']];
@@ -27,6 +27,11 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     const note=qs('.summary-footer .create-expense-footer-leading');if(note)note.textContent='Homologação · Gravação no ERP isolado';
     qsa('[data-create="save"]').forEach(el=>{if(el.textContent.includes('local'))el.textContent='Salvar rascunho';});
     const badge=qs('.create-progress-foot span:last-child');if(badge?.textContent==='Sem envio ao ERP')badge.textContent='Homologação';
+    const internal=qs('#create-section-participants .create-business-note');
+    if(internal&&!qs('[name=internalPurpose]')){
+      internal.insertAdjacentHTML('afterend',generalField('Motivo da viagem','<input name="internalPurpose" value="'+esc(data().internalPurpose||'')+'">'));
+      qs('[name=internalPurpose]').addEventListener('input',event=>{data().internalPurpose=event.target.value;scheduleSave();});
+    }
   }
   if(remote)new MutationObserver(records=>{if(records.some(record=>record.target===root))syncRemoteControls()}).observe(root,{childList:true});
   const qsa=(selector,scope=root)=>[...scope.querySelectorAll(selector)];
@@ -74,7 +79,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
       return {type:typeLabels[report.tipo_relatorio]||blank.type,refund:refundLabels[report.tipo_reembolso]||blank.refund,
         responsible:entityLabel('technician',report.tecnico_responsavel),team:technicians,clients:clientsSelected,beneficiary:entityLabel('technician',report.tecnico_reembolso),
         companyGroup:groupLabel(report.empresa_grupo),start:report.data_inicio||'',end:report.data_fim||'',advance:report.valor_adiantamento||'',cities:cities.length?cities:blank.cities,reasons,
-        observation:report.observacoes||'',expenses,kmSegments,internalKm,kmMapCollapsed:ui.kmMapCollapsed!==false,selectedKmSegment:ui.selectedKmSegment||'',legacyKmTechWarning:kmSegments.some(segment=>segment.legacyTechs.length)};
+        observation:report.observacoes||'',internalPurpose:report.motivo||'',expenses,kmSegments,internalKm,kmMapCollapsed:ui.kmMapCollapsed!==false,selectedKmSegment:ui.selectedKmSegment||'',legacyKmTechWarning:kmSegments.some(segment=>segment.legacyTechs.length)};
     }
     if(!raw||typeof raw!=='object')return blank;
     const legacy={...blank,...raw,companyGroup:groupLabel(legacyGroupCode(raw.companyGroup))};
@@ -110,7 +115,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
       clientes_relatorio:value.refund==='Reembolsável'?value.clients.map(label=>entityRef('client',label)).filter(Boolean):[],
       motivos_clientes:value.refund==='Reembolsável'?Object.fromEntries(value.clients.map(label=>[entityRef('client',label),value.reasons[label]||''])):{},
       cidades:value.cities.map(city=>({id:city.dbId,municipio:city.municipalityRef||'',cidade_internacional:city.internationalId||'',cidade:city.city||'',uf:city.state||'',tipo_localidade:city.locality||'',endereco:city.address||'',ordem:value.cities.indexOf(city),observacao:city.observation||''})),
-      observacoes:value.observation||'',km_excedente_interno:value.internalKm[0]?.distance||'0',observacao_km_excedente:value.internalKm[0]?.observation||'',
+      observacoes:value.observation||'',...(remote?{motivo:value.internalPurpose||''}:{}),km_excedente_interno:value.internalKm[0]?.distance||'0',observacao_km_excedente:value.internalKm[0]?.observation||'',
       despesas:value.expenses.map((item,index)=>({
         id:item.dbId,data:item.date,tipo:item.type,descricao:item.description,valor:item.value,quem_pagou:item.payer||'tecnico',data_inicio_hospedagem:item.hotelStart||'',data_fim_hospedagem:item.hotelEnd||'',
         tipo_documento_comprovante:item.documentType||'',numero_documento_comprovante:item.documentNumber||'',observacoes:item.observation||'',

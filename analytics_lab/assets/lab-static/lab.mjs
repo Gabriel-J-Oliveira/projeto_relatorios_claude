@@ -8,7 +8,7 @@ import {createStudio} from './chart-studio.mjs?v=13';
 import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance,sidebarDefaults,globalPalettes,globalPaletteKey,sidebarFinishes,sidebarMarkerSpeed,readPagePreferences} from './identity.mjs?v=13';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
 import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=5';
-  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=16';
+  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=17';
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=1';
 import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
@@ -114,7 +114,7 @@ async function travelRequest(path='',options={}){
   const response=await fetch(window.LAB_BOOTSTRAP.travelApi+path,{...options,headers:{Accept:'application/json',...(options.method?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken}:{}),...options.headers}});
   const payload=await response.json().catch(()=>null);
   if(!response.ok||!payload){
-    const details=payload?.field_errors?.map(item=>item.mensagem).filter(Boolean).slice(0,4).join(' ');
+    const details=[...(payload?.field_errors||[]),...(payload?.summary||[])].map(item=>item.mensagem).filter(Boolean).slice(0,4).join(' ');
     throw new Error(details||payload?.error||payload?.message||(response.status===403?'Sem autorização para esta ação.':'Não foi possível consultar ou atualizar os relatórios.'));
   }
   return payload;

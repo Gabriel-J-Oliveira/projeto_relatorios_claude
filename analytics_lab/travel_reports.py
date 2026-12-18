@@ -328,7 +328,7 @@ def travel_edit_data(request, pk):
                       "cidade_internacional": rv.cidade_internacional_atendimento_id}]
     return JsonResponse({
         "revision": rv.atualizado_em.isoformat(), "data": {"schemaVersion": 2, "report": {
-            **item(rv, "tipo_relatorio tipo_reembolso empresa_grupo data_inicio data_fim valor_adiantamento observacoes km_excedente_interno observacao_km_excedente"),
+            **item(rv, "tipo_relatorio tipo_reembolso empresa_grupo data_inicio data_fim valor_adiantamento motivo observacoes km_excedente_interno observacao_km_excedente"),
             "tecnico_responsavel": rv.tecnico_responsavel_id, "tecnico_reembolso": rv.tecnico_reembolso_id,
             "tecnicos_equipe": list(rv.tecnicos_adicionais.values_list("pk", flat=True)),
             "clientes_relatorio": [c.pk for c in rv.clientes_exibicao()],

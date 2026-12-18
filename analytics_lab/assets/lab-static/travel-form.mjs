@@ -7,7 +7,7 @@ export async function travelFormData(draft, requestId, action, loadAttachment, o
   for(const [key,val] of Object.entries(general))set(key,val);
   for(const id of tecnicos_equipe)data.append('tecnicos_equipe',id);
   set('clientes_relatorio',clientes_relatorio.join(','));
-  set('motivo',Object.values(motivos_clientes).find(reason=>reason.trim())||'');
+  set('motivo',general.motivo||Object.values(motivos_clientes).find(reason=>reason.trim())||'');
   for(const [id,reason] of Object.entries(motivos_clientes))set('motivo_cliente_'+id,reason);
   const primary=cidades.find(city=>city.cidade);
   if(primary){
