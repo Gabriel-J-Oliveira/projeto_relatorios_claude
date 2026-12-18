@@ -199,6 +199,7 @@ def travel_catalog(request):
 @exigir_acesso_erp
 def travel_create(request, pk=None):
     from relatorios.views import relatorio_form_view
+    from relatorios.services.clientes_relatorio_service import resolver_cliente_empresa_grupo
 
     if pk is None and not usuario_pode_criar_relatorio(request.user):
         raise PermissionDenied
@@ -221,6 +222,12 @@ def travel_create(request, pk=None):
                 return JsonResponse({"error": "Este relatório mudou. Reabra antes de salvar."}, status=409)
             if not edit_supported(current):
                 return JsonResponse({"error": "Este relatório contém dados ainda não editáveis no RV-v2."}, status=409)
+        if request.POST.get("tipo_reembolso") == "nao_reembolsavel":
+            company = resolver_cliente_empresa_grupo(request.POST.get("empresa_grupo"))
+            if company:
+                request.POST = request.POST.copy()
+                request.POST["clientes_relatorio"] = str(company.pk)
+                request.POST[f"motivo_cliente_{company.pk}"] = request.POST.get("motivo", "")
         response = relatorio_form_view(request, pk=pk)
         if response.status_code == 302:
             match = re.search(r"/relatorios/(\d+)/$", response.url)
