@@ -113,6 +113,49 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
     if(key==='access')return permissions({...shared,flow});
     if(key==='studio')return formStudio({...shared,flow});
     if(key==='maintenance')return maintenance(shared);
+    if(key==='advances'&&integrated){
+      const base=window.LAB_BOOTSTRAP.directoryApi+'advances/';
+      let rows=[],choices={},current=1,technician='',version=0;
+      const currency=value=>Number(value).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+      const api=async(path='',body)=>{
+        const response=await fetch(base+path,{method:body?'POST':'GET',headers:{Accept:'application/json',...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken}:{})},body});
+        const data=await response.json().catch(()=>null);
+        if(!response.ok||!data)throw new Error(data?.error||Object.values(data?.errors||{}).flat().map(err=>err.message).join(' ')||'Não foi possível consultar ou salvar o adiantamento.');
+        return data;
+      };
+      const load=async()=>{
+        const box=root.querySelector('.office-results'),token=++version;
+        if(!box||page!==key||root.hidden)return;
+        box.textContent='Consultando adiantamentos…';
+        try{
+          const data=await api('?'+new URLSearchParams({tecnico:technician,page:current}));
+          if(token!==version||page!==key||root.hidden||!box.isConnected)return;
+          rows=data.items;choices=data.choices;current=data.page;
+          root.querySelector('[data-do=new]').hidden=false;
+          root.querySelector('[name=technician-filter]').innerHTML=options([{value:'',label:'Todos os técnicos'},...choices.tecnico.filter(item=>item.value)],technician);
+          box.innerHTML=`<div class="office-caption">Total no recorte: <b>${currency(data.total)}</b></div>
+            ${rows.map(item=>`<div class="office-line"><div><b>${esc(item.technician)}</b><small>${esc(item.description||item.type)}</small></div>
+              <span>${esc(item.date.split('-').reverse().join('/'))} · ${esc(item.type)}</span><b>${currency(item.amount)}</b>
+              ${btn('edit:'+item.id,'Editar','pencil')}${btn('remove:'+item.id,'Excluir','trash-2')}</div>`).join('')||'<p>Nenhum adiantamento encontrado.</p>'}
+            <footer class="office-tools">${data.page>1?btn('previous','Anterior','chevron-left'):''}<span>${data.page} / ${data.pages}</span>${data.page<data.pages?btn('next','Próxima','chevron-right'):''}</footer>`;
+          icons();
+        }catch(error){if(token===version&&box.isConnected)box.textContent=error.message;}
+      };
+      mount(heading('Adiantamentos','Registro de valores por técnico e relatório',btn('new','Novo adiantamento','plus','primary'))+
+        '<section class="office-paper"><div class="office-tools"><label>Técnico <select name="technician-filter"><option value="">Todos os técnicos</option></select></label></div><div class="office-results"></div></section>',
+      (op,id)=>{
+        if(op==='next'||op==='previous'){current+=op==='next'?1:-1;return load();}
+        const item=rows.find(r=>r.id===Number(id)),data=item?.data||{};
+        if(op==='remove'&&item)return modal('Excluir adiantamento',esc(item.technician)+' · '+currency(item.amount),async()=>{await api(id+'/',new URLSearchParams({action:'delete'}));return load();},'Excluir');
+        if((op==='edit'&&item)||op==='new')return modal(item?'Editar adiantamento':'Novo adiantamento',
+          '<div class="office-fields">'+field('tecnico','Técnico',data.tecnico,choices.tecnico,'required')+
+          field('relatorio','Relatório',data.relatorio,choices.relatorio)+field('tipo','Tipo',data.tipo,choices.tipo,'required')+
+          field('data','Data',data.data,'date','required')+field('valor','Valor',data.valor,'number','required step=".01"')+
+          field('descricao','Descrição',data.descricao,'text','required')+'</div>',async (_,form)=>{await api(item?id+'/':'',new FormData(form));return load();},'Salvar');
+      },e=>{if(e.target.name==='technician-filter'){technician=e.target.value;current=1;load();}});
+      root.querySelector('[data-do=new]').hidden=true;
+      load();return;
+    }
     const tech=page==='technicians',title=tech?'Técnicos':'Clientes';
     const reports=integrated?[]:records(),names=[...new Set(reports.flatMap(r=>tech?r.team:[...r.clients,r.company]))].sort((a,b)=>a.localeCompare(b,'pt'));
     const companies=new Set(reports.map(r=>r.company));

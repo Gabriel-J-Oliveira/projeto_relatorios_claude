@@ -31,7 +31,7 @@ ROUTES = [
     ("casual_create", "Despesas avulsas", "/analytics-lab/#reports/create/casual-food", CodigoPermissao.RELATORIOS_CRIAR_DESPESAS_AVULSAS),
     ("partners_create", "Clientes e Parceiros", "/analytics-lab/#reports/create/partners", CodigoPermissao.RELATORIOS_CRIAR_CLIENTES_PARCEIROS),
     ("legacy", "Histórico legado", "/analytics-lab/#legacy", CodigoPermissao.RELATORIOS_VISUALIZAR),
-    ("advances", "Adiantamentos", "/adiantamentos/", CodigoPermissao.CADASTROS_ADIANTAMENTOS_GERENCIAR),
+    ("advances", "Adiantamentos", "/analytics-lab/#advances", CodigoPermissao.CADASTROS_ADIANTAMENTOS_GERENCIAR),
     ("technicians", "Técnicos", "/analytics-lab/#technicians", CodigoPermissao.CADASTROS_TECNICOS_GERENCIAR),
     ("customers", "Clientes", "/analytics-lab/#customers", CodigoPermissao.CADASTROS_CLIENTES_GERENCIAR),
     ("help", "Ajuda", "/ajuda/", None),
@@ -58,7 +58,7 @@ def rv_v2_page_aliases(get_response):
         "": "overview", "/": "overview", "/dashboard/": "overview",
         "/relatorios/": "reports", "/relatorios/novo/": "reports/create",
         "/relatorios/legados/": "legacy",
-        "/clientes/": "customers", "/tecnicos/": "technicians",
+        "/clientes/": "customers", "/tecnicos/": "technicians", "/adiantamentos/": "advances",
     }
 
     def middleware(request):
@@ -69,7 +69,7 @@ def rv_v2_page_aliases(get_response):
                 legacy = re.fullmatch(r"/relatorios/legados/(\d+)/", path)
                 if legacy:
                     target = f"legacy/{legacy[1]}"
-            if target is not None and not (target in {"reports", "customers", "technicians"} and request.GET):
+            if target is not None and not (target in {"reports", "customers", "technicians", "advances"} and request.GET):
                 query = request.GET.urlencode() if target == "legacy" else ""
                 return redirect(reverse("analytics_lab_integrated") + "#" + target + ("?" + query if query else ""))
         return get_response(request)

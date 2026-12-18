@@ -4,7 +4,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Q
 from django.db import transaction
-from django.db.models import ProtectedError, RestrictedError
+from django.db.models import ProtectedError, RestrictedError, Sum
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -13,8 +13,8 @@ from django.views.decorators.http import require_http_methods
 from django.contrib.auth.decorators import login_required
 
 from relatorios import views
-from relatorios.forms import ClienteForm, TecnicoForm
-from relatorios.services.autorizacao_service import exigir_acesso_erp
+from relatorios.forms import AdiantamentoForm, ClienteForm, TecnicoForm
+from relatorios.services.autorizacao_service import exigir_acesso_erp, queryset_relatorios_visiveis
 from relatorios.services.km_financeiro_service import cliente_e_empresa_interna_grupo, filtro_empresas_internas_grupo_q
 from relatorios.services.permissoes_service import motor_central_ativo_para
 
@@ -25,6 +25,8 @@ from relatorios.services.permissoes_service import motor_central_ativo_para
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def directory(request, kind, pk=None):
+    if kind == "advances":
+        return _advances(request, pk)
     if kind not in {"technicians", "customers"}:
         return JsonResponse({"error": "Cadastro não encontrado."}, status=404)
     tech = kind == "technicians"
@@ -108,3 +110,51 @@ def _record(obj, tech, can_edit):
                     origem="Grupo" if cliente_e_empresa_interna_grupo(obj) else "API" if obj.origem_api else "Local")
     return {**data, "id": obj.pk, "edit": _editable(obj, tech, can_edit),
             "delete": not tech and not cliente_e_empresa_interna_grupo(obj)}
+
+
+def _advances(request, pk):
+    if not views.usuario_pode_gerenciar_adiantamentos(request.user):
+        raise PermissionDenied
+    listing = views.AdiantamentoListView()
+    listing.setup(request)
+
+    def advance_form(*args, **kwargs):
+        form = AdiantamentoForm(*args, **kwargs)
+        reports = form.fields["relatorio"]
+        reports.queryset = queryset_relatorios_visiveis(request.user, reports.queryset)
+        return form
+
+    if request.method == "GET" and pk is None:
+        tech = request.GET.get("tecnico")
+        if tech and not tech.isdecimal():
+            return JsonResponse({"error": "Técnico inválido."}, status=400)
+        queryset = listing.get_queryset().order_by("-data", "-pk")
+        page = Paginator(queryset, listing.paginate_by).get_page(request.GET.get("page"))
+        form = advance_form()
+        choices = {
+            name: [{"value": str(value), "label": str(label)} for value, label in form.fields[name].choices]
+            for name in ("tecnico", "relatorio", "tipo")
+        }
+        return JsonResponse({
+            "items": [{
+                "id": obj.pk, "date": obj.data, "amount": str(obj.valor), "description": obj.descricao,
+                "technician": obj.tecnico.nome, "type": obj.get_tipo_display(), "report": obj.relatorio_id,
+                "data": {"tecnico": obj.tecnico_id, "relatorio": obj.relatorio_id, "tipo": obj.tipo,
+                         "valor": str(obj.valor), "data": obj.data, "descricao": obj.descricao},
+            } for obj in page],
+            "total": str(queryset.aggregate(value=Sum("valor"))["value"] or 0),
+            "page": page.number, "pages": page.paginator.num_pages, "choices": choices,
+        })
+    if request.method != "POST":
+        return JsonResponse({"error": "Operação inválida."}, status=405)
+    queryset = AdiantamentoForm._meta.model.objects.select_for_update()
+    obj = get_object_or_404(queryset, pk=pk) if pk is not None else None
+    if request.POST.get("action") == "delete":
+        if obj is None:
+            return JsonResponse({"error": "Adiantamento não encontrado."}, status=404)
+        obj.delete()
+        return JsonResponse({"ok": True})
+    form = advance_form(request.POST, instance=obj)
+    if not form.is_valid():
+        return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
+    return JsonResponse({"ok": True, "id": form.save().pk})

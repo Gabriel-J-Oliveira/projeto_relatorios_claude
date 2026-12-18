@@ -11,7 +11,7 @@ from django.urls import resolve
 from django.utils import timezone
 
 from .integrated import routes_for, rv_v2_page_aliases
-from relatorios.models import Cliente, PerfilUsuario, PermissaoUsuarioOverride, RelatorioTecnico, Tecnico
+from relatorios.models import Adiantamento, Cliente, PerfilUsuario, PermissaoUsuarioOverride, RelatorioTecnico, Tecnico
 from relatorios.services.permissoes_service import CodigoPermissao
 
 
@@ -129,6 +129,20 @@ class IntegratedLabSessionTests(TestCase):
         technician.origem_ad = True
         technician.save(update_fields=["origem_ad"])
         self.assertEqual(self.client.post(f"{technicians}{technician.pk}/", {"nome": "Bloqueado"}).status_code, 403)
+
+    def test_advances_use_official_form_and_server_total(self):
+        self.login_test_user()
+        technician = Tecnico.objects.create(nome="Adiantamento teste", email="advance@example.invalid")
+        path = "/analytics-lab/api/directory/advances/"
+        kind = Adiantamento._meta.get_field("tipo").choices[0][0]
+        payload = {"tecnico": technician.pk, "tipo": kind, "valor": "22.35", "data": "2026-12-17", "descricao": "Teste"}
+        saved = self.client.post(path, payload)
+        self.assertEqual(saved.status_code, 200, saved.content)
+        detail = f"{path}{saved.json()['id']}/"
+        updated = self.client.post(detail, {**payload, "valor": "31.25"})
+        self.assertEqual(updated.status_code, 200, updated.content)
+        self.assertEqual(self.client.get(path, {"tecnico": technician.pk}).json()["total"], "31.25")
+        self.assertEqual(self.client.post(detail, {"action": "delete"}).status_code, 200)
 
     def test_integrated_shell_respects_url_prefix_for_assets_and_api(self):
         self.login_test_user()
