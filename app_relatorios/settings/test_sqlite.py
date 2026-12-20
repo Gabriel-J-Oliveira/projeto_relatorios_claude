@@ -22,3 +22,4 @@ CLIENTES_API_AUTO_AUTH_ENABLED = False
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 ANEXOS_ROOT = Path(tempfile.gettempdir()) / "erp-integracao-tests" / "anexos"
 HELP_IMAGES_ROOT = Path(tempfile.gettempdir()) / "erp-integracao-tests" / "help_images"
+MIGRATION_MODULES = {"relatorios": None}
