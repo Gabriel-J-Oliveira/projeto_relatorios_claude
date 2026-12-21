@@ -16,7 +16,7 @@ separa limites externos do trabalho efetivamente integrado.
 | Relatórios de viagem — listagem e ações | Integrado e validado | Consulta Django paginada, pesquisa, filtros, escopo por usuário e ações autorizadas; identificadores numéricos e identificadores locais de teste coexistem. |
 | RV — formulário, rascunho e autosave | Integrado e validado | Teste no navegador salvou rascunho, atravessou etapas, recarregou e recuperou dados do servidor. |
 | Clientes e participantes | Integrado | Catálogo Django e vínculos de clientes/técnicos usados pelo formulário; autorização e filtros exercitados pelo teste. |
-| Localidades e quilometragem | Integrado, com limite externo conhecido | Localidades nacionais/internacionais, OSRM e cálculos do servidor preservados. Autocomplete Geoapify depende de `RV_V2_GEOAPIFY_API_KEY`, ausente em homologação; preenchimento/confirmação manual permanece disponível. |
+| Localidades e quilometragem | Integrado e validado em homologação | Localidades nacionais/internacionais, autocomplete Geoapify, seleção/confirmação visual, Redis isolado e OSRM validados com sessão autenticada. A chave permanece somente em `/etc/rv-v2/rv-v2.env`; limite de homologação 100/dia. |
 | Conferência financeira | Integrado e validado no navegador | Teste real em homologação alterou valor parcial, removeu/restaurou lançamento, rejeitou rateio inconsistente sem persistir, gravou rateio válido, aprovou, conferiu snapshot e reabriu. |
 | Consulta final | Integrado e validado | Payload completo usa snapshot final quando existente, sem recalcular histórico por tarifas atuais; rota `#reports/view/:id`, beneficiário, totais, despesas, trechos, clientes e histórico. Renderização confirmada em largura desktop e 390 px. |
 | Comprovantes | Integrado e validado no navegador | Upload, autosave, persistência independente do IndexedDB, preview de imagem, download byte-a-byte, edição sem reenvio e remoção; URL removida passa a 404. |
@@ -275,3 +275,46 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
   isolado e o autocomplete Geoapify pelo navegador.
 - A implantação da homologação está no commit `08bcbab8518b2e40f9c83498c327ad8d18e25a6c`.
   Serviço `rv-v2` ativo; nenhuma alteração em produção.
+
+### DI-03D.1 — Geoapify habilitada na homologação
+
+- A configuração efetiva do ERP produtivo foi lida pelo runtime Django do
+  Gunicorn, sem imprimir ou registrar o valor do segredo. O unit
+  `app_relatorios.service` usa o projeto em `/opt/app_relatorios/projeto_relatorios_claude`
+  e `gunicorn.conf.py`; o `python-decouple` lê o `.env` privado desse projeto.
+  `GEOAPIFY_API_KEY` estava configurada e o provedor efetivo era Geoapify.
+- A chave foi copiada internamente, sem alteração no ambiente produtivo, para
+  `RV_V2_GEOAPIFY_API_KEY` em `/etc/rv-v2/rv-v2.env`. O arquivo manteve
+  proprietário, grupo e modo; o segredo não foi exibido, versionado nem enviado
+  ao navegador. `GEOAPIFY_DAILY_LIMIT=100` foi carregado pelo Django da RV-v2.
+- A configuração produtiva efetiva indica limite de 2.700 chamadas/dia. Com o
+  limite isolado de 100 para RV-v2, o teto configurado conjunto é 2.800/dia,
+  abaixo da quota pública de 3.000 créditos/dia do plano gratuito do Geoapify.
+  Isso deixa 200 créditos de margem, considerando uma chamada por crédito e
+  que ambos os Redis têm contadores independentes. Fontes: [preços e quotas
+  Geoapify](https://www.geoapify.com/pricing/) e [documentação da API de
+  geocoding](https://apidocs.geoapify.com/docs/geocoding/). A cota compartilhada
+  efetivamente contratada da conta não é observável por esta aplicação; não
+  houve chamadas de teste para esgotar limites.
+- Foi reiniciado somente `rv-v2`. O serviço permaneceu `active`; o
+  `app_relatorios.service` permaneceu ativo com o mesmo PID (`4080970`) e
+  `ActiveEnterTimestamp` (`2026-12-17 13:21:36 -03`) observado antes e depois.
+- Validação em navegador autenticado na URL de homologação: autocomplete do
+  Brasil HTTP 200 (5 resultados, município/UF e coordenadas presentes); repetição
+  da mesma consulta HTTP 200; autocomplete internacional para Assunção/Paraguai
+  HTTP 200 (1 resultado com município e coordenadas); seleção das duas sugestões
+  na etapa Quilometragem mostrou `Confirmado` para origem e destino. Nenhum
+  POST/PUT/PATCH/DELETE foi permitido pelo teste e nenhum relatório foi enviado.
+  A key não apareceu nas URLs observadas no navegador.
+- OSRM, chamado a partir dos pontos retornados pelo autocomplete, respondeu HTTP
+  200 com rota de 465,93 km e geometria GeoJSON. O Redis dedicado respondeu ao
+  `PING` e continha chaves após as consultas (DBSIZE 9), consistente com cache
+  ativo. O endpoint repetido também foi exercitado; não foi feita inspeção de
+  payload com dados pessoais além dos campos necessários à verificação.
+- Tratamento de erros autenticado: autocomplete explicitamente solicitado com
+  Nominatim e país não permitido retornaram HTTP 400 com erro controlado. A
+  suíte focal `relatorios.test_geoapify` cobre limite diário e respostas de
+  provedor/429 com HTTP simulado (**12/12** passou previamente); não foi
+  provocado esgotamento real da cota. O cap de 100 foi confirmado no runtime.
+- A API de clientes segue desabilitada (`CLIENTES_API_ENABLED=False`); não foi
+  configurada nem chamada nesta solicitação.
