@@ -15,20 +15,20 @@ separa limites externos do trabalho efetivamente integrado.
 | Dashboard | Integrado e validado no navegador | Serviços oficiais; consultas operacional/financeira separadas, resposta privada, seleção de período, cliente, técnico e status exercitada. Atualização após operações corrigida. A matriz de visualização de todos os gráficos por perfil continua coberta por testes de serviço, não por screenshots de cada combinação. |
 | Relatórios de viagem — listagem e ações | Integrado e validado | Consulta Django paginada, pesquisa, filtros, escopo por usuário e ações autorizadas; identificadores numéricos e identificadores locais de teste coexistem. |
 | RV — formulário, rascunho e autosave | Integrado e validado | Teste no navegador salvou rascunho, atravessou etapas, recarregou e recuperou dados do servidor. |
-| Clientes e participantes | Integrado | Catálogo Django e vínculos de clientes/técnicos usados pelo formulário; autorização e filtros exercitados pelo teste. |
+| Clientes e participantes | Integrado; sincronização externa validada | Catálogo Django autorizado; 565 clientes novos da API sincronizados no PostgreSQL `rv_v2_homol`; pesquisa no cadastro autenticado confirmou registro importado. Possíveis correspondências por nome permanecem sem merge automático. |
 | Localidades e quilometragem | Integrado e validado em homologação | Localidades nacionais/internacionais, autocomplete Geoapify, seleção/confirmação visual, Redis isolado e OSRM validados com sessão autenticada. A chave permanece somente em `/etc/rv-v2/rv-v2.env`; limite de homologação 100/dia. |
 | Conferência financeira | Integrado e validado no navegador | Teste real em homologação alterou valor parcial, removeu/restaurou lançamento, rejeitou rateio inconsistente sem persistir, gravou rateio válido, aprovou, conferiu snapshot e reabriu. |
 | Consulta final | Integrado e validado | Payload completo usa snapshot final quando existente, sem recalcular histórico por tarifas atuais; rota `#reports/view/:id`, beneficiário, totais, despesas, trechos, clientes e histórico. Renderização confirmada em largura desktop e 390 px. |
 | Comprovantes | Integrado e validado no navegador | Upload, autosave, persistência independente do IndexedDB, preview de imagem, download byte-a-byte, edição sem reenvio e remoção; URL removida passa a 404. |
 | PDF interno e PDF/ZIP de clientes | Integrado e validado | Consulta final devolveu links autorizados; PDF interno, PDFs por cliente e ZIP responderam `200` no fluxo de homologação após aprovação. |
 | Histórico legado | Integrado; dados financeiros legados limitados | Lista, pesquisa, paginação, detalhe operacional e autorização oficial; o adaptador não publica valores financeiros legados onde não há snapshot/fonte apropriada. |
-| Técnicos e Clientes | Integrado | Leitura, pesquisa/filtros e gravação por forms Django; cadastro AD permanece protegido. |
+| Técnicos e Clientes | Integrado | Leitura, pesquisa/filtros e gravação por forms Django; cadastro AD permanece protegido. A lista de Clientes passou a exibir 1.240 registros após a sincronização na homologação. |
 | Adiantamentos | Integrado | Filtros, total e operações via form oficial; total calculado no servidor. |
 | Usuários e Central de Permissões | Integrado | Estados efetivos, overrides, histórico, replicação com prévia assinada e controle de acesso mantidos no serviço oficial. |
 | Manutenção | Integrado em homologação | Leitura/escrita de políticas, logs e fila através dos serviços existentes; backend de e-mail continua em memória e sem envio externo. |
 | Ajuda | Integrado | Busca, categorias, leitura e edição/publicação via form oficial. |
 | Despesas avulsas / Clientes e Parceiros | Preservados da DI-02 | Rotas e permissões anteriores não foram substituídas; esta rodada não ampliou a cobertura funcional desses fluxos. |
-| Dados da homologação | Reconciliados | Importação transacional somente para `rv_v2_homol`, com mapeamento por ID/data, nomes necessários à avaliação e contas locais preservadas; sem credenciais, sessões, contatos ou arquivos pessoais de produção. |
+| Dados da homologação | Reconciliados e atualizados | Base isolada `rv_v2_homol`; importação de 565 clientes por API após dry-run, sem transferir credenciais ou tokens da produção. Contas locais preservadas. 597 possíveis pares por nome exigem reconciliação semântica antes de qualquer merge. |
 
 ## Reconciliação
 
@@ -75,12 +75,12 @@ teste.
 
 ## Limites explícitos
 
-Não se consideram comprovadas nesta rodada todas as combinações de filtros e
-visualizações do dashboard para cada perfil. O autocomplete Geoapify segue
-indisponível até que exista uma chave específica de homologação. Não há dados
-financeiros históricos inventados para linhas legadas sem snapshot/rateio
-persistido. Essas restrições não bloqueiam a integração, consulta final,
-conferência ou comprovantes demonstrados acima.
+Na avaliação inicial da DI-03C, nem todas as combinações de filtros e
+visualizações do dashboard estavam comprovadas; o autocomplete Geoapify também
+aguardava credencial própria. A validação autenticada Geoapify foi concluída na
+DI-03D.1. Continuam sem dados financeiros inventados as linhas legadas sem
+snapshot/rateio persistido. A reconciliação por nome dos clientes importados,
+descrita na conclusão DI-03D, não foi aplicada automaticamente.
 
 ## DI-03D — Homologação aprofundada (2026-12-21)
 
@@ -318,3 +318,50 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
   provocado esgotamento real da cota. O cap de 100 foi confirmado no runtime.
 - A API de clientes segue desabilitada (`CLIENTES_API_ENABLED=False`); não foi
   configurada nem chamada nesta solicitação.
+
+### DI-03D — Sincronização da API de clientes
+
+- A configuração efetiva usada pelo cron produtivo vem do script
+  `/usr/local/bin/sincronizar_clientes_app_relatorios.sh`, que carrega
+  `/etc/app_relatorios.env`; nesse contexto `CLIENTES_API_ENABLED` e
+  `CLIENTES_API_AUTO_AUTH_ENABLED` estão habilitados e usuário/senha de serviço
+  estão configurados. O Gunicorn produtivo tem contexto distinto: seu `.env`
+  privado contém token estático expirado e autoautenticação desabilitada. A
+  RV-v2 reutilizou exclusivamente as credenciais do cron, sem alterar os dois
+  arquivos, o crontab, o Gunicorn ou serviços produtivos.
+- Em `/etc/rv-v2/rv-v2.env`, modo `0640`, configurei as credenciais privadas,
+  URL de autenticação/consulta e autoautenticação. O token produtivo não foi
+  copiado. O primeiro dry-run autenticou de verdade e renovou token; a RV-v2
+  passou a guardá-lo exclusivamente em
+  `/var/lib/rv-v2/clientes_api_token.json`, modo `0600`, distinto do cache
+  produtivo `/var/lib/app_relatorios/clientes_api_token.json`. Execuções
+  seguintes reutilizaram o token cacheado, ainda válido.
+- Antes de gravar, `sincronizar_clientes_api --dry-run` recebeu 565 registros
+  válidos, previu 565 inclusões, 0 atualizações, 0 inativações e 0 erros. A
+  verificação do payload encontrou 565 CNPJs únicos e nenhuma duplicidade por
+  CNPJ; nenhum CNPJ coincidiu com os 675 cadastros existentes. Uma chamada de
+  auditoria posterior ao endpoint externo sofreu timeout, mas os dois runs de
+  sincronização já haviam concluído com resposta e dados consistentes.
+- A primeira sincronização, sem `--dry-run`, foi executada com o Django ligado
+  explicitamente a PostgreSQL `rv_v2_homol`: 565 inclusões, 0 atualizações,
+  0 inativações e 0 erros. Foram 564 ativos e 1 inativo; novos registros não
+  receberam tarifa contratual `valor_km`, conforme o contrato de integração.
+  A segunda sincronização retornou 565 sem alteração, 0 inclusões/atualizações/
+  inativações e 0 erros, confirmando idempotência.
+- O fingerprint dos 675 clientes anteriores, incluindo tarifa e metadados de
+  KM, observação, contato/e-mail e contagem de vínculos `RelatorioCliente`,
+  permaneceu idêntico. Os 127 clientes antigos com tarifa e 181 vínculos
+  históricos foram preservados. A nova consulta autorizada do cadastro retornou
+  1.240 registros, e a pesquisa autenticada encontrou um dos registros
+  sincronizados.
+- Risco de identidade registrado: a chave de sincronização é CNPJ/CPF. No
+  comparador oficial aplicado aos dados da homologação, entre os 675 cadastros
+  preexistentes há 597 correspondências únicas por nome, 2 correspondências
+  ambíguas e 76 sem correspondência; os CNPJs desses cadastros não coincidem
+  com os retornados pela API. Nenhum registro foi fundido ou removido. As 565
+  linhas novas permanecem na homologação; correspondências por nome precisam
+  de validação de negócio antes de associar históricos ou tarifas.
+- O `rv-v2` foi reiniciado para carregar a configuração; permaneceu ativo. O
+  serviço e o banco produtivos não foram reiniciados nem escritos. Nenhuma
+  operação de gravação foi enviada à API externa; houve autenticação e leitura
+  de clientes somente.
