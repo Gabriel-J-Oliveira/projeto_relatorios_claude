@@ -176,12 +176,14 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
 - A ativação foi exercitada em processo transitório com credenciais, chave e
   URL Redis descartáveis; as flags e o backend de geocoding foram reconhecidos
   sem iniciar chamadas externas. No processo do serviço, clientes e
-  autoautenticação continuam desativados, a chave Geoapify e `MAPS_REDIS_URL`
-  estão ausentes. Não foi reutilizado nem copiado o token/cache produtivo.
-- O Redis existente do host não foi usado para não compartilhar estado com o
-  ERP. A quota compartilhada da Geoapify requer um Redis isolado configurado
-  por `MAPS_REDIS_URL`; sem endpoint isolado e sem chave não foi habilitado o
-  provedor.
+  autoautenticação continuam desativados e a chave Geoapify está ausente. Não
+  foi reutilizado nem copiado o token/cache produtivo.
+- O Redis do host na porta 6379 não foi usado. Foi provisionado o serviço
+  isolado `rv-v2-geocoding-cache` em loopback `127.0.0.1:16379`, com ACL,
+  persistência AOF, limite de memória sem eviction e diretório próprio. A URL
+  autenticada fica apenas no ambiente protegido da RV-v2. `caches["geocoding"]`
+  passou teste real de round-trip; a quota Geoapify continua sem chamadas até
+  a chave ser fornecida.
 
 ### Smoke tests externos e documentos
 
@@ -217,5 +219,10 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
 - Autocomplete, confirmação de endereços e downloads PDF/ZIP no navegador
   precisam de uma sessão de homologação válida; nenhuma foi fornecida nesta
   sessão.
+- Para habilitar a sincronização real, ainda falta uma credencial de serviço
+  autorizada da API (usuário/senha para autoauth ou token de escopo mínimo).
+- Para fechar os testes de navegador e geração autenticada de PDF/ZIP, ainda
+  falta acesso seguro a uma conta de homologação. As credenciais não devem ser
+  enviadas em texto no chat.
 - Nenhuma alteração foi feita na produção. O serviço `rv-v2` permaneceu ativo,
   e a página de login respondeu HTTP 200 após a publicação.

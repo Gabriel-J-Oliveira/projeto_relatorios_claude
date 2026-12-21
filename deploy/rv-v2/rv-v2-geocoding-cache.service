@@ -1,0 +1,21 @@
+[Unit]
+Description=Controlsul RV-v2 isolated geocoding cache
+After=network.target
+
+[Service]
+Type=notify
+User=rv-v2
+Group=rv-v2
+ExecStart=/usr/bin/redis-server /etc/rv-v2/redis-geocoding.conf
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/rv-v2/geocoding-cache
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
