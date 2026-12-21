@@ -69,13 +69,19 @@ SECURE_SSL_REDIRECT = False  # TLS is terminated by the existing HTTPS proxy.
 PERMISSOES_CENTRAL_ENABLED = True
 ERP_FULL_ACCESS_USERS = ["rv-v2.tester"]
 EXTRA_ADMIN_USERS = []
-CLIENTES_API_ENABLED = False
-CLIENTES_API_AUTO_AUTH_ENABLED = False
+CLIENTES_API_ENABLED = config("CLIENTES_API_ENABLED", default=False, cast=bool)
+CLIENTES_API_AUTO_AUTH_ENABLED = config(
+    "CLIENTES_API_AUTO_AUTH_ENABLED", default=False, cast=bool
+)
+CLIENTES_API_TOKEN_CACHE_FILE = config(
+    "CLIENTES_API_TOKEN_CACHE_FILE",
+    default="/var/lib/rv-v2/clientes_api_token.json",
+)
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 AUTHENTICATION_BACKENDS = ["django.contrib.auth.backends.ModelBackend"]
 LDAP_AUTH_ENABLED = False
 MIDDLEWARE = [*MIDDLEWARE, "analytics_lab.integrated.rv_v2_page_aliases"]
-MAPS_REDIS_URL = ""
+MAPS_REDIS_URL = config("MAPS_REDIS_URL", default="")
 GEOAPIFY_API_KEY = os.environ.get("RV_V2_GEOAPIFY_API_KEY", "")
 AD_SYNC_ENABLED = False
 CACHES = {
@@ -84,6 +90,12 @@ CACHES = {
         "LOCATION": "rv-v2-isolated-cache",
     },
 }
+if MAPS_REDIS_URL:
+    CACHES["geocoding"] = {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": MAPS_REDIS_URL,
+        "TIMEOUT": 86400,
+    }
 
 for _directory in (STATIC_ROOT, MEDIA_ROOT, ANEXOS_ROOT, HELP_IMAGES_ROOT, LOG_DIR):
     _directory.mkdir(parents=True, exist_ok=True)
