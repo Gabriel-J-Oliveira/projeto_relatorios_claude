@@ -355,12 +355,13 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
   1.240 registros, e a pesquisa autenticada encontrou um dos registros
   sincronizados.
 - Risco de identidade registrado: a chave de sincronização é CNPJ/CPF. No
-  comparador oficial aplicado aos dados da homologação, entre os 675 cadastros
-  preexistentes há 597 correspondências únicas por nome, 2 correspondências
-  ambíguas e 76 sem correspondência; os CNPJs desses cadastros não coincidem
-  com os retornados pela API. Nenhum registro foi fundido ou removido. As 565
-  linhas novas permanecem na homologação; correspondências por nome precisam
-  de validação de negócio antes de associar históricos ou tarifas.
+  comparador oficial, 597 cadastros preexistentes têm um único candidato da API
+  por nome, 2 têm múltiplos candidatos e 76 não têm candidato; não houve
+  coincidência por CNPJ. Na direção inversa, 563 registros importados têm ao
+  menos um cadastro local com o mesmo nome preferencial, 34 deles têm dois
+  candidatos locais e 2 não têm candidato. Nenhum registro foi fundido ou
+  removido. As linhas novas permanecem na homologação; correspondências por
+  nome precisam de validação de negócio antes de associar históricos ou tarifas.
 - O `rv-v2` foi reiniciado para carregar a configuração; permaneceu ativo. O
   serviço e o banco produtivos não foram reiniciados nem escritos. Nenhuma
   operação de gravação foi enviada à API externa; houve autenticação e leitura
