@@ -1,3 +1,4 @@
+import json
 from io import StringIO
 from unittest.mock import Mock, patch
 
@@ -24,7 +25,7 @@ class GeoapifyTests(SimpleTestCase):
             response = view(request)
 
         self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.json()["success"])
+        self.assertTrue(json.loads(response.content)["success"])
         self.assertEqual(search.call_args.kwargs["provider"], "nominatim")
 
     @patch("relatorios.services.maps_service._reservar_cota_geoapify")
