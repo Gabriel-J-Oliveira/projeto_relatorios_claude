@@ -255,3 +255,29 @@ class ClientesApiDryRunPreservationTests(TestCase):
         self.assertEqual(cliente.nome, "Cliente local")
         self.assertEqual(cliente.valor_km, Decimal("1.87"))
         self.assertEqual(cliente.hash_dados_api, "old-hash")
+
+    def test_sync_cria_uma_vez_atualiza_por_cnpj_e_preserva_tarifa_contratual(self):
+        payload = {
+            "cnpj_cpf": "12.345.678/0001-99", "company": "Cliente API Ltda",
+            "name": "Cliente API", "cep": "85812011", "uf": "PR",
+            "city": "Cascavel", "is_active": True,
+        }
+        with patch(
+            "relatorios.services.clientes_sync_service.buscar_clientes_api",
+            return_value=[payload, payload],
+        ):
+            created = sincronizar_clientes()
+        self.assertEqual((created.criados, created.sem_alteracao, created.erros), (1, 1, 0))
+        cliente = Cliente.objects.get(cnpj_cpf="12345678000199")
+        cliente.valor_km = Decimal("1.87")
+        cliente.save(update_fields=["valor_km"])
+
+        updated_payload = {**payload, "name": "Nome atualizado"}
+        with patch(
+            "relatorios.services.clientes_sync_service.buscar_clientes_api",
+            return_value=[updated_payload],
+        ):
+            updated = sincronizar_clientes()
+        cliente.refresh_from_db()
+        self.assertEqual((updated.criados, updated.atualizados, updated.erros), (0, 1, 0))
+        self.assertEqual((cliente.nome, cliente.valor_km), ("Nome atualizado", Decimal("1.87")))

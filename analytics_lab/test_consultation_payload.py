@@ -89,13 +89,16 @@ class ConsultationPayloadTests(SimpleTestCase):
         rv = Row(
             pk=7, status=StatusRelatorio.REJEITADO, identificador="RV-7",
             get_status_display=lambda: "Rejeitado", anexos=related(), despesas=related(),
-            snapshot_financeiro=Row(payload={"totais": {"saldo_aprovado": "0.00"}},
+            snapshot_financeiro=Row(payload={
+                                   "tecnicos": [{"nome": "Participante sem designação financeira"}],
+                                   "totais": {"saldo_aprovado": "0.00"}},
                                    total_aprovado=Decimal("0.00"), total_solicitado=Decimal("22.01")),
         )
         data = build_consultation_payload(rv)["data"]
         self.assertEqual((data["approved"], data["requested"], data["balance"]), (0, 2201, 0))
         self.assertEqual(data["expenses"], [])
         self.assertIsNone(data["finalAuthor"])
+        self.assertIsNone(build_consultation_payload(rv)["record"]["beneficiary"])
         self.assertIsNone(data["kmCharges"])
 
     def test_unfinished_report_does_not_read_financial_relations(self):

@@ -6,7 +6,7 @@ from django.core.management import call_command
 
 from django.test import SimpleTestCase, override_settings
 
-from .services.maps_service import MapsServiceError, buscar_endereco
+from .services.maps_service import MapsServiceError, buscar_endereco, calcular_rota
 
 
 @override_settings(MAPS_GEOCODE_PROVIDER="geoapify", GEOAPIFY_API_KEY="chave-ficticia")
@@ -121,4 +121,29 @@ class GeoapifyTests(SimpleTestCase):
             itens = buscar_endereco("Supermercado Festval, Cascavel")
         self.assertEqual([item["municipio"] for item in itens], ["Cascavel", "Curitiba"])
         self.assertTrue(itens[1]["divergente"] and itens[1]["aproximado"])
+
+
+class OsrmRouteTests(SimpleTestCase):
+    @override_settings(MAPS_OSRM_ROUTE_URL="https://router.test/route/v1/driving")
+    @patch("relatorios.services.maps_service.requests.get")
+    def test_route_returns_distance_duration_and_geojson_and_caches(self, get):
+        get.return_value = Mock(status_code=200, json=lambda: {
+            "code": "Ok", "routes": [{"distance": 1234.5, "duration": 600,
+                                       "geometry": {"type": "LineString", "coordinates": [[-53.4, -24.9]]}}],
+        })
+        with patch("relatorios.services.maps_service.cache") as cache:
+            cache.get.return_value = None
+            result = calcular_rota("-24.9", "-53.4", "-25.4", "-54.5")
+        self.assertEqual(result["distancia_metros"], "1234.50")
+        self.assertEqual(result["duracao_segundos"], "600.00")
+        self.assertEqual(result["geometria"]["type"], "LineString")
+        cache.set.assert_called_once()
+
+    @patch("relatorios.services.maps_service.requests.get", side_effect=requests.Timeout)
+    def test_timeout_is_reported_without_returning_route_data(self, get):
+        with patch("relatorios.services.maps_service.cache") as cache:
+            cache.get.return_value = None
+            with self.assertRaisesMessage(MapsServiceError, "Tempo esgotado ao calcular rota"):
+                calcular_rota("-24.9", "-53.4", "-25.4", "-54.5")
+        get.assert_called_once()
         get.assert_called_once()

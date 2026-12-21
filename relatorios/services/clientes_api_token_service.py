@@ -39,7 +39,10 @@ def _cache_path():
 @contextmanager
 def _exclusive_lock(path):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(path.parent, 0o700)
+    # On Windows, chmod(0700) sets the directory read-only instead of applying
+    # POSIX permission bits. Keep the private-directory hardening on POSIX only.
+    if os.name != "nt":
+        os.chmod(path.parent, 0o700)
     lock_path = path.with_name(path.name + ".lock")
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
     locked = False

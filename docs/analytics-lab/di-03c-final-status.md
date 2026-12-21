@@ -81,3 +81,62 @@ indisponível até que exista uma chave específica de homologação. Não há d
 financeiros históricos inventados para linhas legadas sem snapshot/rateio
 persistido. Essas restrições não bloqueiam a integração, consulta final,
 conferência ou comprovantes demonstrados acima.
+
+## DI-03D — Homologação aprofundada (2026-12-21)
+
+### Base e estado do ambiente
+
+- A branch parte do SHA `6601f57`; `origin/main` está em `1bdf023`, já
+  incorporado pelo merge `ceb5d6b`. Não havia avanço novo da main ao iniciar a
+  DI-03D.
+- A instância isolada `rv-v2` permaneceu ativa em
+  `https://relatorios.control.local/rv-v2/`, no SHA `6601f5701b34c6005a2508f7470494d08e369771` antes desta correção.
+- Verificação somente leitura executada em contexto transitório do serviço,
+  carregando a configuração isolada sem imprimir valores de ambiente:
+  banco corresponde a `rv_v2_homol`; API de clientes e autoautenticação estão
+  desativadas; chave Geoapify não configurada.
+- Contagens atuais da base isolada: 163 RVs, 679 despesas, 231 trechos,
+  703 rateios de despesas, 234 rateios de KM, 142 snapshots, 161 eventos,
+  675 clientes e 128 técnicos. São totais da base inteira, incluindo fixtures
+  e relatórios de teste persistidos de homologações anteriores.
+- Os RVs numerados 244–258 continuam presentes (15 registros). Nenhuma escrita
+  foi executada na base durante a auditoria DI-03D.
+
+### Evidências por área
+
+| Área | Verificação DI-03D | Resultado |
+| --- | --- | --- |
+| Central de Permissões | Suíte `CentralUsuariosPermissoesViewsTests`, motor, histórico, escopo, dependências e replicação; perfis/negações do dashboard exercitados | Aprovada em SQLite isolado; alteração individual, Full Access protegido, preview/aplicação, histórico e negativas explícitas cobertos pelos testes existentes. |
+| Histórico legado | Testes de visibilidade por identidade técnica, universal, negação e adaptação do payload | Aprovados; os registros fora do escopo retornam 404 e valores financeiros não são acrescentados ao payload quando a permissão financeira falta. Rateios que não existem na origem continuam indisponíveis, não inferidos. |
+| PDF/ZIP e snapshots | Testes de estrutura do PDF interno e fidelidade de snapshot, consulta final e teste E2E anterior (3/3 na DI-03C) | Aprovados nos testes focados. O Linux da instância RV-v2 tem WeasyPrint 68.1. O novo E2E repetido no Windows local teve 2/3 casos aprovados; o caso documental recebeu HTML de redirecionamento porque WeasyPrint não está instalado nessa virtualenv Windows. Isso é limitação do runner local, não evidência de falha do PDF em RV-v2. Nenhuma mudança de layout documental foi feita. |
+| Auditoria RV-244 | Snapshot final, serviço oficial, vínculos e totais consultados na base isolada, sem nomes de clientes | 2 trechos; 905 km por cliente, total 1.810 km; cobrança R$ 1.674,26 + R$ 1.674,24 = R$ 3.348,50; reembolso R$ 1.221,76 + R$ 1.221,74 = R$ 2.443,50. Aprovado/removido/adiantamento: R$ 3.069,73 / R$ 15,28 / R$ 0,00. Os dados foram lidos do snapshot; nenhum rateio recalculado ou registro alterado. |
+| API de clientes | Cache/expiração, 401 com renovação única, 401 persistente, 403, 429, timeout, concorrência, dry-run; novo teste de criação, idempotência por CNPJ e atualização preservando tarifa contratual | Testes focados passaram. Corrigida uma incompatibilidade real de concorrência no Windows: chmod POSIX no diretório era interpretado como atributo somente leitura. A permissão restritiva do diretório agora é aplicada apenas em POSIX; o lock continua sendo usado em Windows. HTTP segue mockado. A API permanece desligada na homologação; não houve chamadas nem gravações externas. |
+| Geoapify/Nominatim/OSRM | Busca curta, resultados aproximados, rate limit/cache, Nominatim explícito sem autocomplete, diagnóstico de provedores; novos testes de OSRM para rota, cache e timeout | Testes com HTTP simulado aprovados. Nenhum endpoint público foi chamado. A Geoapify não pode ser validada ao vivo sem chave própria da homologação; Nominatim é selecionado explicitamente como provedor alternativo, sem fallback silencioso. |
+
+### Correção
+
+Foi removida a inferência que promovia o único participante de um snapshot
+esparso a beneficiário. Participação na equipe não comprova a identidade
+financeira; sem beneficiário registrado, a API entrega `null`, e a interface
+apresenta “Não informado”. O beneficiário explicitamente armazenado e o
+beneficiário retornado pelo serviço oficial para registros legados continuam
+preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
+
+### Validação complementar
+
+- Bateria final dos módulos de Lab, payload, permissões, rateio, PDF, clientes
+  e mapas: **135 testes passaram, 1 skip**. A bateria foi repetida depois da
+  correção do lock e terminou sem erros. A checagem Django reportou zero
+  problemas.
+- Navegador Chrome DevTools abriu a página de login da homologação (HTTP 200),
+  mas não havia sessão válida/credenciais de teste disponíveis nesta sessão; a
+  rota protegida com a sessão anterior respondia 403. Não foi tentado contornar
+  a autenticação.
+- O runner local em `127.0.0.1:8187` executou o E2E: shell/leitura e
+  autosave/anexos passaram; a etapa que baixa PDF interno foi bloqueada pela
+  ausência local do WeasyPrint. A instância Linux confirmou a dependência
+  WeasyPrint 68.1 instalada; a geração autenticada ao vivo não foi repetida por
+  falta de sessão nesta rodada.
+- API real de clientes e consultas públicas Geoapify/Nominatim/OSRM não foram
+  exercitadas. As chamadas externas ficam deliberadamente desligadas ou foram
+  simuladas, e nenhuma gravação ocorreu fora da base de teste isolada.

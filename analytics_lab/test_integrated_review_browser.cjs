@@ -207,7 +207,8 @@ test('review persists partial value, removal, restoration, allocation, approval 
     for (const document of consultation.data.documents) {
       const response = await page.request.get(new URL(document.url, base).href);
       assert.equal(response.status(), 200, document.label);
-      assert.match(response.headers()['content-type'], /pdf|zip/i, document.label);
+      assert.match(response.headers()['content-type'], /pdf|zip/i,
+        `${document.label}: ${document.url} -> ${response.url()} HTTP ${response.status()} ${response.headers()['content-type']}`);
     }
 
     await page.goto(url('analytics-lab/#reports/view/' + rv.id));

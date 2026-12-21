@@ -309,8 +309,10 @@ def build_consultation_payload(rv):
             "date": report.get("data_inicio"), "end": report.get("data_fim"), "km": totals.get("total_km_percorrido"),
             "tech": next((p.get("nome") for p in people if p.get("papel") == "Responsavel"), None),
             "team": _names(people), "cities": list(filter(None, cities)),
-            "beneficiary": (report.get("tecnico_reembolso") or {}).get("nome") or
-                           (people[0].get("nome") if len(people) == 1 else None),
+            # Participants are not proof of reimbursement beneficiary. Sparse
+            # historical snapshots must keep this field unavailable rather than
+            # infer a financial identity from the team list.
+            "beneficiary": (report.get("tecnico_reembolso") or {}).get("nome"),
             "purpose": report.get("motivo"), "observation": report.get("observacoes"),
         },
         "data": {
