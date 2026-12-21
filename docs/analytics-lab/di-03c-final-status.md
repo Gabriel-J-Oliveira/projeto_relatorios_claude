@@ -145,9 +145,10 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
 
 - Commit `137322c5389f56ad1bfedba3d9af4d1399014f19` publicado em
   `origin/codex/di-03b`; a branch mantém `origin/main` integrado.
-- Na homologação foi implantado somente
-  `analytics_lab/consultation_payload.py`, sobre a árvore RV-v2 existente. O
-  arquivo anterior e o marcador de revisão foram guardados em
+- Na homologação foram implantados somente
+  `analytics_lab/consultation_payload.py` e
+  `relatorios/services/clientes_api_token_service.py`, sobre a árvore RV-v2
+  existente. As versões anteriores e o marcador de revisão foram guardados em
   `/opt/rv-v2/backups/di03d-137322c/` antes da troca. Não houve substituição
   em massa da árvore nem alteração da produção.
 - Serviço `rv-v2`: ativo após restart; login RV-v2 respondeu HTTP 200; SHA-256
@@ -158,3 +159,7 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
   sessão autenticada disponível. O impedimento do runner Windows (WeasyPrint
   ausente) permanece registrado acima e não foi mascarado como geração PDF
   validada nesta rodada.
+- Um HTTP 502 transitório ocorreu na checagem imediatamente após o segundo
+  restart; após a inicialização, a repetição retornou 200 e o unit permaneceu
+  ativo. Os logs do serviço mostram apenas a sequência esperada de stop/start,
+  sem traceback de inicialização.
