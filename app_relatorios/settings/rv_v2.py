@@ -67,7 +67,11 @@ SESSION_COOKIE_AGE = 3600
 SECURE_SSL_REDIRECT = False  # TLS is terminated by the existing HTTPS proxy.
 
 PERMISSOES_CENTRAL_ENABLED = True
-ERP_FULL_ACCESS_USERS = ["rv-v2.tester"]
+ERP_FULL_ACCESS_USERS = config(
+    "ERP_FULL_ACCESS_USERS",
+    default="rv-v2.tester",
+    cast=lambda value: [item.strip() for item in str(value or "").split(",") if item.strip()],
+)
 EXTRA_ADMIN_USERS = []
 CLIENTES_API_ENABLED = config("CLIENTES_API_ENABLED", default=False, cast=bool)
 CLIENTES_API_AUTO_AUTH_ENABLED = config(
