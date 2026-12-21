@@ -11,7 +11,16 @@ from .services.maps_service import MapsServiceError, buscar_endereco, calcular_r
 from .views import mapa_buscar_endereco_json
 
 
-@override_settings(MAPS_GEOCODE_PROVIDER="geoapify", GEOAPIFY_API_KEY="chave-ficticia")
+@override_settings(
+    MAPS_GEOCODE_PROVIDER="geoapify",
+    GEOAPIFY_API_KEY="chave-ficticia",
+    CACHES={
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "geoapify-tests",
+        },
+    },
+)
 class GeoapifyTests(SimpleTestCase):
     def test_endpoint_passes_explicit_nominatim_provider(self):
         request = RequestFactory().get(
