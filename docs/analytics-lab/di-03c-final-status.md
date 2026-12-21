@@ -137,9 +137,10 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
   ausência local do WeasyPrint. A instância Linux confirmou a dependência
   WeasyPrint 68.1 instalada; a geração autenticada ao vivo não foi repetida por
   falta de sessão nesta rodada.
-- API real de clientes e consultas públicas Geoapify/Nominatim/OSRM não foram
-  exercitadas. As chamadas externas ficam deliberadamente desligadas ou foram
-  simuladas, e nenhuma gravação ocorreu fora da base de teste isolada.
+- API real de clientes e Geoapify não foram exercitadas: as credenciais e a
+  chave própria de homologação não estão configuradas. O Nominatim e o OSRM
+  tiveram smoke tests públicos diretos nesta continuação, detalhados abaixo;
+  os fluxos autenticados da aplicação ainda aguardam sessão válida.
 
 ### Publicação DI-03D
 
@@ -163,3 +164,58 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
   restart; após a inicialização, a repetição retornou 200 e o unit permaneceu
   ativo. Os logs do serviço mostram apenas a sequência esperada de stop/start,
   sem traceback de inicialização.
+
+## DI-03D.1 — Integrações externas (2026-12-21)
+
+### Configuração e isolamento
+
+- A configuração efetiva da homologação é `rv_v2_local_access`, que importa
+  `app_relatorios.settings.rv_v2`. Esta última agora lê flags opt-in de API e
+  Redis do ambiente, mantém os defaults desligados e usa por padrão o cache de
+  token próprio `/var/lib/rv-v2/clientes_api_token.json`.
+- A ativação foi exercitada em processo transitório com credenciais, chave e
+  URL Redis descartáveis; as flags e o backend de geocoding foram reconhecidos
+  sem iniciar chamadas externas. No processo do serviço, clientes e
+  autoautenticação continuam desativados, a chave Geoapify e `MAPS_REDIS_URL`
+  estão ausentes. Não foi reutilizado nem copiado o token/cache produtivo.
+- O Redis existente do host não foi usado para não compartilhar estado com o
+  ERP. A quota compartilhada da Geoapify requer um Redis isolado configurado
+  por `MAPS_REDIS_URL`; sem endpoint isolado e sem chave não foi habilitado o
+  provedor.
+
+### Smoke tests externos e documentos
+
+- Nominatim: uma consulta explícita para Assunção/Paraguai respondeu HTTP 200
+  com coordenadas; a resposta foi de região administrativa, não de endereço
+  preciso. Isto confirma conectividade do provedor, não autocomplete nem
+  confirmação no fluxo autenticado.
+- OSRM: rota pública Cascavel–Assunção respondeu `Ok`, 468.955,5 m e duração
+  estimada de 24.346,4 s. Foi uma única solicitação internacional; não alterou
+  despesas, trechos ou dados financeiros.
+- Linux RV-v2: após identificar que o logo já versionado estava ausente do
+  `MEDIA_ROOT` isolado, foi copiado somente esse asset para
+  `/var/lib/rv-v2/media/Png/`; os SHA-256 da origem e destino conferem. A suíte
+  `relatorios.test_pdf_interno_visual` passou **20/20** em Linux com o backend
+  nativo de medição Pango disponível. WeasyPrint 68.1 está instalado no
+  ambiente, mas essa suíte verifica layout/markup e não executa os endpoints
+  PDF/ZIP. O erro inicial era a ausência do asset no media root e foi resolvido
+  sem alterar o template do PDF.
+- PDFs internos/individuais e ZIP por endpoints autenticados ainda não foram
+  gerados ao vivo nesta rodada: não há credencial/sessão de teste acessível.
+  A página de login RV-v2 foi verificada no Chrome DevTools (HTTP 200), sem
+  tentar contornar a autenticação. A evidência anterior de E2E autenticado
+  continua sendo a última geração de ponta a ponta.
+
+### Estado que aguarda insumos
+
+- A API de clientes continua desligada e não há usuário/senha/token de serviço
+  disponíveis na configuração da homologação. O cache de token de produção é
+  distinto e não foi lido para executar chamadas.
+- A chave `RV_V2_GEOAPIFY_API_KEY` não está configurada. Também não há endpoint
+  Redis isolado em `MAPS_REDIS_URL`, requisito atual para preservar a quota
+  diária concorrente da Geoapify.
+- Autocomplete, confirmação de endereços e downloads PDF/ZIP no navegador
+  precisam de uma sessão de homologação válida; nenhuma foi fornecida nesta
+  sessão.
+- Nenhuma alteração foi feita na produção. O serviço `rv-v2` permaneceu ativo,
+  e a página de login respondeu HTTP 200 após a publicação.
