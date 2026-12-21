@@ -140,3 +140,21 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
 - API real de clientes e consultas públicas Geoapify/Nominatim/OSRM não foram
   exercitadas. As chamadas externas ficam deliberadamente desligadas ou foram
   simuladas, e nenhuma gravação ocorreu fora da base de teste isolada.
+
+### Publicação DI-03D
+
+- Commit `137322c5389f56ad1bfedba3d9af4d1399014f19` publicado em
+  `origin/codex/di-03b`; a branch mantém `origin/main` integrado.
+- Na homologação foi implantado somente
+  `analytics_lab/consultation_payload.py`, sobre a árvore RV-v2 existente. O
+  arquivo anterior e o marcador de revisão foram guardados em
+  `/opt/rv-v2/backups/di03d-137322c/` antes da troca. Não houve substituição
+  em massa da árvore nem alteração da produção.
+- Serviço `rv-v2`: ativo após restart; login RV-v2 respondeu HTTP 200; SHA-256
+  do arquivo servido corresponde ao arquivo validado no commit. Marcador
+  `/opt/rv-v2/REVISION` aponta para `137322c5389f56ad1bfedba3d9af4d1399014f19`.
+- `git diff --check` passou. O E2E autenticado de documentos permanece com a
+  evidência anterior 3/3; nesta rodada não foi repetido porque não havia uma
+  sessão autenticada disponível. O impedimento do runner Windows (WeasyPrint
+  ausente) permanece registrado acima e não foi mascarado como geração PDF
+  validada nesta rodada.
