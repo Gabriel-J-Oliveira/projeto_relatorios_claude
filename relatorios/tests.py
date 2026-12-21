@@ -4271,7 +4271,7 @@ class HospedagemPeriodoTests(TestCase):
 class PoliticaValorEscopoEmpresaTests(TestCase):
     def setUp(self):
         self.usuario = get_user_model().objects.create_user("politica-empresa")
-        self.tecnico = Tecnico.objects.create(nome="Tecnico Politica", usuario=self.usuario)
+        self.tecnico = Tecnico.objects.create(nome="Tecnico Politica", email="politica@example.com")
         self.cliente = Cliente.objects.create(nome="Cliente Politica")
         self.relatorio = RelatorioTecnico.objects.create(
             numero=900150,
@@ -4872,9 +4872,9 @@ class ManutencaoPoliticasViewsTests(TestCase):
 class DespesaTecnicoParticipanteTests(TestCase):
     def setUp(self):
         self.usuario = get_user_model().objects.create_user("tecnico-despesa")
-        self.tecnico_a = Tecnico.objects.create(nome="Tecnico A", usuario=self.usuario)
-        self.tecnico_b = Tecnico.objects.create(nome="Tecnico B")
-        self.tecnico_c = Tecnico.objects.create(nome="Tecnico C")
+        self.tecnico_a = Tecnico.objects.create(nome="Tecnico A", email="tecnico-a@example.com")
+        self.tecnico_b = Tecnico.objects.create(nome="Tecnico B", email="tecnico-b@example.com")
+        self.tecnico_c = Tecnico.objects.create(nome="Tecnico C", email="tecnico-c@example.com")
         self.cliente = Cliente.objects.create(nome="Cliente Tecnicos")
         self.relatorio = RelatorioTecnico.objects.create(
             numero=900102,
@@ -5033,7 +5033,7 @@ class DespesaTecnicoParticipanteTests(TestCase):
         self.criar_politica_refeicao_capital()
         tecnicos = [self.tecnico_a, self.tecnico_b]
         for indice in range(6):
-            tecnico = Tecnico.objects.create(nome=f"Tecnico Extra {indice}")
+            tecnico = Tecnico.objects.create(nome=f"Tecnico Extra {indice}", email=f"extra-{indice}@example.com")
             RelatorioTecnicoEquipe.objects.create(
                 relatorio=self.relatorio,
                 tecnico=tecnico,
