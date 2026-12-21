@@ -4,13 +4,29 @@ from unittest.mock import Mock, patch
 import requests
 from django.core.management import call_command
 
-from django.test import SimpleTestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, override_settings
 
 from .services.maps_service import MapsServiceError, buscar_endereco, calcular_rota
+from .views import mapa_buscar_endereco_json
 
 
 @override_settings(MAPS_GEOCODE_PROVIDER="geoapify", GEOAPIFY_API_KEY="chave-ficticia")
 class GeoapifyTests(SimpleTestCase):
+    def test_endpoint_passes_explicit_nominatim_provider(self):
+        request = RequestFactory().get(
+            "/mapas/buscar-endereco/",
+            {"q": "Asuncion, Paraguay", "modo": "search", "provider": "nominatim"},
+        )
+        view = mapa_buscar_endereco_json
+        while hasattr(view, "__wrapped__"):
+            view = view.__wrapped__
+        with patch("relatorios.views.buscar_endereco", return_value=[]) as search:
+            response = view(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["success"])
+        self.assertEqual(search.call_args.kwargs["provider"], "nominatim")
+
     @patch("relatorios.services.maps_service._reservar_cota_geoapify")
     @patch("relatorios.services.maps_service.requests.get")
     def test_autocomplete_parametros_e_resultado(self, get, reservar):

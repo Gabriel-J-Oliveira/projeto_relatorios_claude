@@ -5440,6 +5440,7 @@ def mapa_buscar_endereco_json(request):
             query, modo=request.GET.get("modo", "autocomplete"),
             contexto=request.GET.get("contexto") or None, localidade=request.GET.get("localidade", ""),
             pais_iso=request.GET.get("pais") or None,
+            provider=request.GET.get("provider") or None,
         )
     except MapsServiceError as exc:
         return JsonResponse({"success": False, "error": str(exc)}, status=400)
