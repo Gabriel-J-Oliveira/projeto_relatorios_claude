@@ -1,10 +1,11 @@
 # DI-03C FINAL — matriz de integração
 
 Base de retomada: `0e0138e`. A branch `codex/di-03b` incorpora `origin/main`
-em `1bdf023` pelo merge `ceb5d6b`. O candidato funcional foi publicado na
-homologação isolada em `c589263` (`/opt/rv-v2/REVISION`). Esta matriz registra
-o estado demonstrado no candidato e separa limites externos do trabalho que
-está efetivamente integrado.
+em `1bdf023` pelo merge `ceb5d6b`. O runtime funcional foi publicado na
+homologação isolada em `c589263`. A revisão final publicada acrescenta apenas
+o teste de navegador e esta matriz; não altera o runtime, as regras ou os
+assets funcionais. Esta matriz registra o estado demonstrado no candidato e
+separa limites externos do trabalho efetivamente integrado.
 
 ## Matriz
 
