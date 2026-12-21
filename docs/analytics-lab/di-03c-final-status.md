@@ -234,3 +234,44 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
 - A conta/segredo de API, chave Geoapify e credencial de login de homologação
   não foram encontrados no ambiente autorizado desta sessão; nenhum valor de
   segredo foi inspecionado ou copiado.
+
+### Retomada autenticada e evidências finais
+
+- Foi provisionada exclusivamente na homologação a conta local `di03d.browser`,
+  com Full Access pelo mecanismo `ERP_FULL_ACCESS_USERS`; AD e a conta
+  `rv-v2.tester` permanecem inalterados. A confirmação cadastral foi concluída
+  com dados fictícios. O segredo foi guardado em arquivo local protegido por
+  ACL, nunca impresso ou versionado.
+- O login por navegador autenticado e a consulta financeira/API retornaram
+  sessão e JSON válidos. A suíte `analytics_lab/test_integrated_review_browser.cjs`
+  passou **3/3**: shell/leitura, workflow de conferência (aprovação parcial,
+  remoção/restauração, rateio, aprovação, PDF interno e ZIP de clientes) e
+  autosave/anexo. Os downloads documentais autenticados retornaram HTTP 200 e
+  Content-Type PDF/ZIP.
+- A interface KM autenticada foi aberta sem envio de relatório. Com a chave
+  Geoapify ausente, o autocomplete respondeu “Busca de endereço não
+  configurada”; a confirmação manual foi exercitada no navegador e passou a
+  `Confirmado`, sem atribuir coordenadas fictícias.
+- A busca Nominatim explícita (`provider=nominatim`, modo `search`) passou pelo
+  endpoint autenticado e retornou Assunção/Paraguai (HTTP 200, 1 resultado).
+  O parâmetro de provedor foi ligado ao serviço existente e ganhou teste
+  focado. Nominatim continua sem autocomplete por contrato.
+- OSRM autenticado calculou Cascavel–Assunção (HTTP 200, **473,35 km**, geometria
+  presente). O cache de geocodificação permaneceu isolado em Redis de loopback.
+- `relatorios.test_geoapify`: **12/12** testes passaram em Linux, com cache
+  LocMem isolado para o teste. `relatorios.test_pdf_interno_visual`: **20/20**
+  passou; o E2E acima comprova adicionalmente os endpoints autenticados PDF/ZIP.
+- A configuração de credenciais está em `/etc/rv-v2/rv-v2.env` (CS-HOST-INFRA),
+  sem colocar valores no repositório: API usa `CLIENTES_API_ENABLED`,
+  `CLIENTES_API_AUTO_AUTH_ENABLED`, `CLIENTES_API_AUTH_URL`,
+  `CLIENTES_API_USERNAME` e `CLIENTES_API_PASSWORD` (ou `CLIENTES_API_TOKEN`);
+  a chave de mapas usa `RV_V2_GEOAPIFY_API_KEY`. O token cache já está isolado
+  em `/var/lib/rv-v2/clientes_api_token.json` e a quota Redis em
+  `MAPS_REDIS_URL`.
+- Continua pendente somente insumo externo autorizado: credencial de serviço
+  da API de clientes e chave Geoapify. A API permanece desligada; não houve
+  sincronização externa. Após provisionar esses valores no arquivo protegido,
+  reiniciar apenas `rv-v2` e validar a API em dry-run/importação no PostgreSQL
+  isolado e o autocomplete Geoapify pelo navegador.
+- A implantação da homologação está no commit `08bcbab8518b2e40f9c83498c327ad8d18e25a6c`.
+  Serviço `rv-v2` ativo; nenhuma alteração em produção.
