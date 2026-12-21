@@ -12,6 +12,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
   const prefix=globalThis.LAB_BOOTSTRAP?.urlPrefix||'';
   let openVersion=0;
   let flushAutosave=null;
+  let autosaveMessage='Rascunho não salvo';
   const entityOptions=kind=>kind==='client'?catalog?.clients:catalog?.technicians;
   const choice=item=>item.nome+' · #'+item.id;
   let draft=null,saveTimer=null,toastTimer=null,dialogReturn=null,pickerDraft=null,pickerReturn=null,initialized=false,activeStep='general',expensePicker=null,expenseTotalTween=null,kmPicker=null,kmPolicyRate=null,kmPolicyState='idle',kmPolicyPromise=null,kmRevealVersion=0,generalObserver=null;
@@ -22,7 +23,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
   const qs=(selector,scope=root)=>scope.querySelector(selector);
   function syncRemoteControls(){
     if(!remote)return;
-    const status=qs('#create-save-state span');if(status)status.textContent='Rascunho não salvo';
+    showAutosaveStatus(autosaveMessage);
     qsa('[data-create="import"]').forEach(el=>{el.hidden=true});
     const button=qs('.summary-footer button[disabled]');
     if(button){button.disabled=false;button.removeAttribute('aria-disabled');button.removeAttribute('title');button.dataset.create='send';button.textContent='Enviar para conferência';}
@@ -65,7 +66,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
         id:ui.expenses?.[index]?.key||'expense-restored-'+index,dbId:item.id,date:item.data||'',type:item.tipo||'',description:item.descricao||'',value:item.valor||'',payer:item.quem_pagou||'tecnico',
         clients:(item.cliente_ids||[]).map(ref=>entityLabel('client',ref)).filter(Boolean),techs:(item.tecnico_ids||[]).map(ref=>entityLabel('technician',ref)).filter(Boolean),
         documentType:item.tipo_documento_comprovante||'',documentNumber:item.numero_documento_comprovante||'',observation:item.observacoes||'',hotelStart:item.data_inicio_hospedagem||'',hotelEnd:item.data_fim_hospedagem||'',
-        attachments:[...(item.files||[]),...(ui.expenses?.[index]?.attachments||[]).filter(file=>!file.remove).map(({id,key,name,type,size,invalid})=>({id,key,name,type,size,invalid}))],collapsed:!!ui.expenses?.[index]?.collapsed,
+        attachments:[...(item.files||[]).map(file=>({...file,name:file.name.split(/[\\/]/).at(-1)})),...(ui.expenses?.[index]?.attachments||[]).filter(file=>!file.remove).map(({id,key,name,type,size,invalid})=>({id,key,name,type,size,invalid}))],collapsed:!!ui.expenses?.[index]?.collapsed,
       }));
       const kmSegments=(report.trechos||[]).map((item,index)=>({
         id:ui.kmSegments?.[index]?.key||'km-restored-'+index,dbId:item.id,date:item.data||'',origin:item.origem||'',destination:item.destino||'',
@@ -139,11 +140,20 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     }};
   }
   function saveDraft(){if(!remote)storage.set(KEY,serializeDraft(data()))}
+  function showAutosaveStatus(message){
+    autosaveMessage=message;
+    const label=qs('#create-save-state span');
+    if(label)label.textContent=message;
+  }
+  function flushDraft(){
+    clearTimeout(saveTimer);
+    flushAutosave?.();
+    saveDraft();
+  }
   async function saveToServer(action){
     if(saving)return;
     saving=true;
-    clearTimeout(saveTimer);
-    flushAutosave=null;
+    flushDraft();
     try{
       await pendingAuto;
       const body=await travelFormData(serializeDraft(),requestId,action,loadBlob,original);
@@ -884,7 +894,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
   function scheduleSave(){
     clearTimeout(saveTimer);
     if(remote){
-      const status=qs('#create-save-state span');if(status)status.textContent='Alterações não salvas';
+      showAutosaveStatus('Alterações não salvas');
       const snapshot=serializeDraft(),id=editId,session=requestId,source=revision;
       flushAutosave=()=>{
         flushAutosave=null;
@@ -892,8 +902,8 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
           if(session!==requestId)return;
           try{
             const result=await remote.autosave(id,{draft:snapshot,revision:autosaveRevision,source});
-            if(session===requestId){autosaveRevision=result.revision;const label=qs('#create-save-state span');if(label)label.textContent='Preenchimento recuperável no servidor';}
-          }catch(error){if(session===requestId){const label=qs('#create-save-state span');if(label)label.textContent=error.message;}}
+            if(session===requestId){autosaveRevision=result.revision;if(!flushAutosave)showAutosaveStatus('Preenchimento recuperável no servidor');}
+          }catch(error){if(session===requestId&&!flushAutosave)showAutosaveStatus(error.message);}
         });
       };
       saveTimer=setTimeout(()=>flushAutosave?.(),700);
@@ -920,14 +930,14 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
   function activate(event){
     const expenseButton=event.target.closest('[data-expense]');if(expenseButton)return expenseActivate(expenseButton);
     const kmButton=event.target.closest('[data-km]');if(kmButton){event.preventDefault();return kmActivate(kmButton)}
-    const summaryIssue=event.target.closest('[data-summary-go]');if(summaryIssue){const stage=summaryIssue.dataset.summaryGo,id=summaryIssue.dataset.summaryId,field=summaryIssue.dataset.summaryField;clearTimeout(saveTimer);saveDraft();if(stage==='general'){activeStep='general';render();qs('#create-validation-summary')?.scrollIntoView({behavior:motionOK()?'smooth':'instant',block:'center'});return}if(stage==='expenses'){activeStep='expenses';renderExpenseStage();if(id)focusExpenseField(id,field);root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}activeStep='km';if(id){const segment=kmSegment(id);if(segment){segment.collapsed=false;data().selectedKmSegment=id}}renderKmStage(false);if(field==='internal')qs('[data-km-internal="observation"]')?.focus();else if(id){const row=qs('[data-km-row="'+CSS.escape(id)+'"]'),target=field==='clients'?qs('[data-km="picker-open"][data-kind="client"]',row):qs('[data-km-field="'+CSS.escape(field)+'"]',row);focusField(target)}root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
+    const summaryIssue=event.target.closest('[data-summary-go]');if(summaryIssue){const stage=summaryIssue.dataset.summaryGo,id=summaryIssue.dataset.summaryId,field=summaryIssue.dataset.summaryField;flushDraft();if(stage==='general'){activeStep='general';render();qs('#create-validation-summary')?.scrollIntoView({behavior:motionOK()?'smooth':'instant',block:'center'});return}if(stage==='expenses'){activeStep='expenses';renderExpenseStage();if(id)focusExpenseField(id,field);root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}activeStep='km';if(id){const segment=kmSegment(id);if(segment){segment.collapsed=false;data().selectedKmSegment=id}}renderKmStage(false);if(field==='internal')qs('[data-km-internal="observation"]')?.focus();else if(id){const row=qs('[data-km-row="'+CSS.escape(id)+'"]'),target=field==='clients'?qs('[data-km="picker-open"][data-kind="client"]',row):qs('[data-km-field="'+CSS.escape(field)+'"]',row);focusField(target)}root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
     const button=event.target.closest('[data-create]');if(!button)return;
     const action=button.dataset.create;
     if(action==='section-go'){const section=qs('#'+CSS.escape(button.dataset.section));if(!section)return;section.scrollIntoView({behavior:motionOK()?'smooth':'instant',block:'start'});section.focus({preventScroll:true});return}
-    if(action==='back'){clearTimeout(saveTimer);flushAutosave?.();saveDraft();root.hidden=true;onBack?.();return}
-    if(action==='stage-expenses'){clearTimeout(saveTimer);saveDraft();activeStep='expenses';render();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
-    if(action==='stage-km'){clearTimeout(saveTimer);saveDraft();activeStep='km';renderKmStage();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
-    if(action==='stage-summary'){clearTimeout(saveTimer);saveDraft();activeStep='summary';renderSummary();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
+    if(action==='back'){flushDraft();root.hidden=true;onBack?.();return}
+    if(action==='stage-expenses'){flushDraft();activeStep='expenses';render();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
+    if(action==='stage-km'){flushDraft();activeStep='km';renderKmStage();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
+    if(action==='stage-summary'){flushDraft();activeStep='summary';renderSummary();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
     if(action==='stage-general'){activeStep='general';render();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
     if(action==='send'&&remote)return saveToServer('enviar');
     if(action==='save'&&remote)return saveToServer('rascunho');
@@ -961,6 +971,8 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
       const version=++openVersion;
       if(remote){
         try{
+          await pendingAuto;
+          if(version!==openVersion)return;
           const [loadedCatalog,loaded,recovered]=await Promise.all([
             remote.catalog(id),id?remote.load(id):null,remote.autosave(id),
           ]);
@@ -974,6 +986,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
             draft.kmSegments.forEach(segment=>{segment.originConfirmed=Boolean(segment.origin);segment.destinationConfirmed=Boolean(segment.destination);});
           }else draft=emptyDraft();
           autosaveRevision=recovered.revision;
+          autosaveMessage=recovered.draft?.draft?'Preenchimento recuperável no servidor':'Rascunho não salvo';
           if(recovered.draft?.draft){
             const payload=recovered.draft.draft;
             const filesByExpense=new Map(original?.report.despesas.map(item=>[item.id,item.files])||[]);
@@ -993,7 +1006,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
       init();activeStep='general';root.hidden=false;render();history.replaceState(null,'',id?'#reports/edit/'+id:'#reports/create');
       root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});
     },
-    hide(){openVersion++;clearTimeout(saveTimer);flushAutosave?.();if(initialized){saveDraft();root.hidden=true;}},
+    hide(){openVersion++;if(initialized){flushDraft();root.hidden=true;}},
     reset(){draft=emptyDraft();saveDraft();render();},
   };
 }

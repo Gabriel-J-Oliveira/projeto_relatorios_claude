@@ -1,7 +1,7 @@
 import {permissions,labUsers,labNavigation} from './access-lab.mjs';
 import {formStudio} from './form-studio.mjs';
 import {maintenance} from './maintenance-lab.mjs?v=2';
-import {integratedAdministration} from './administration.mjs';
+import {integratedAdministration} from './administration.mjs?v=2';
 
 export function directory({root,local,esc,icon,icons,records,openDestination}){
   let page,db,query='',filter='',limit=30;

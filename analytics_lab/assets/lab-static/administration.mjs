@@ -1,11 +1,11 @@
 export function integratedAdministration({root,esc,btn,heading,field,modal,mount,icons,openDestination},kind,flow){
   const prefix=window.LAB_BOOTSTRAP.urlPrefix+'/analytics-lab/api/';
   const base=prefix+(kind==='help'?'help/':'users/');
-  const api=async (path='',body)=>{
-    const response=await fetch(base+path,{method:body?'POST':'GET',body,
+  const api=async (path='',body,url=base+path)=>{
+    const response=await fetch(url,{method:body?'POST':'GET',body,
       headers:{Accept:'application/json',...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken}:{})}});
     const data=await response.json().catch(()=>null);
-    if(!response.ok||!data)throw Error(data?.error||(response.status===403?'Sem autorização para este módulo.':'Não foi possível consultar o servidor.'));
+    if(!response.ok||!data)throw Error(data?.error||Object.values(data?.errors||{}).flat().map(err=>err.message).join(' ')||(response.status===403?'Sem autorização para este módulo.':'Não foi possível consultar o servidor.'));
     return data;
   };
   const title=kind==='help'?'Ajuda':kind==='access'?'Central de permissões':'Usuários';
@@ -16,13 +16,53 @@ export function integratedAdministration({root,esc,btn,heading,field,modal,mount
   const link=(label,dest)=>`<a class="button" href="#${dest}">${esc(label)}</a>`;
   if(kind==='help'){
     const slug=flow?.slug,query=flow?.q||'',category=flow?.category||'';
+    async function edit(mode,key){
+      const anchor=root.firstElementChild;
+      try{
+        const path=mode+'/'+encodeURIComponent(key)+'/';
+        const schema=await api(path);
+        if(!anchor.isConnected||root.hidden)return;
+        const html=schema.fields.map(f=>{
+          const selected=new Set((Array.isArray(f.value)?f.value:[f.value]).map(String));
+          const options=f.choices.map(c=>'<option value="'+esc(c.value)+'" '+(selected.has(c.value)?'selected':'')+'>'+esc(c.label)+'</option>').join('');
+          if(f.type==='HiddenInput')return '<input type="hidden" name="'+esc(f.name)+'" value="'+esc(f.value)+'">';
+          if(f.type==='Textarea')return '<label>'+esc(f.label)+'<textarea name="'+esc(f.name)+'" rows="'+(f.name==='conteudo'?10:3)+'" '+(f.required?'required':'')+'>'+esc(f.value)+'</textarea></label>';
+          if(f.type==='CheckboxInput')return '<label><input type="checkbox" name="'+esc(f.name)+'" '+(f.value?'checked':'')+'> '+esc(f.label)+'</label>';
+          if(f.choices.length)return '<label>'+esc(f.label)+'<select name="'+esc(f.name)+'" '+(f.multiple?'multiple':'')+' '+(f.required?'required':'')+'>'+options+'</select></label>';
+          return field(f.name,esc(f.label),f.value,f.type==='URLInput'?'url':'text',f.required?'required':'');
+        }).join('');
+        modal(mode==='create'?'Novo artigo':'Editar artigo','<div class="office-fields">'+html+'</div><label>Inserir imagem <input type="file" data-help-image accept="image/png,image/jpeg,image/webp"></label>',async(_,form)=>{
+          const result=await api(path,new FormData(form));
+          openDestination('help/'+result.slug);
+        },'Salvar artigo');
+        const dialog=root.querySelector('dialog');
+        dialog.querySelector('[data-help-image]').onchange=async event=>{
+          const file=event.target.files[0];if(!file)return;
+          const body=new FormData();body.append('file',file);
+          try{
+            const result=await api('',body,schema.uploadUrl);
+            const content=dialog.querySelector('[name=conteudo]');
+            if(content)content.value+='\n'+(dialog.querySelector('[name=formato]').value==='markdown'?'![Imagem]('+result.url+')':'<img src="'+result.url+'" alt="Imagem">');
+          }catch(err){dialog.querySelector('output').textContent=err.message;}
+          finally{event.target.value='';}
+        };
+      }catch(err){if(anchor.isConnected)modal('Não foi possível abrir o editor','<p>'+esc(err.message)+'</p>');}
+    }
     api(slug?encodeURIComponent(slug)+'/':'?'+new URLSearchParams({q:query,category})).then(data=>{
       if(!alive())return;
       const articles=items=>items.map(item=>`<div class="office-line"><div><b>${esc(item.title)}</b><small>${esc(item.summary)}</small></div>${link('Ler artigo','help/'+encodeURIComponent(item.slug))}</div>`).join('');
       if(slug){
-        mount(heading(esc(data.article.title),esc(data.article.summary),link('Voltar à ajuda','help'))+
+        mount(heading(esc(data.article.title),esc(data.article.summary),'<div class="office-tools">'+link('Voltar à ajuda','help')+
+          (data.canEdit?btn('edit','Editar','pencil')+btn('delete','Excluir','trash-2'):'')+'</div>')+
           '<article class="office-paper office-help-content">'+data.html+'</article>'+
-          '<section class="office-paper"><h2>Artigos relacionados</h2>'+articles(data.related)+'</section>');
+          '<section class="office-paper"><h2>Artigos relacionados</h2>'+articles(data.related)+'</section>',
+        op=>{
+          if(op==='edit')return edit('edit',slug);
+          if(op==='delete')return modal('Excluir artigo',esc(data.article.title),async()=>{
+            await api('edit/'+encodeURIComponent(slug)+'/',new URLSearchParams({action:'delete'}));
+            openDestination('help');
+          },'Excluir');
+        });
         for(const anchor of root.querySelectorAll('.office-help-content a[href]')){
           const raw=anchor.getAttribute('href');
           if(raw.startsWith('#'))continue;
@@ -41,10 +81,10 @@ export function integratedAdministration({root,esc,btn,heading,field,modal,mount
         }
         return;
       }
-      mount(heading(title,'Central de ajuda do ERP')+
+      mount(heading(title,'Central de ajuda do ERP',data.canEdit&&category?btn('new','Novo artigo','plus','primary'):'')+
         '<form class="office-tools"><label>Pesquisar <input name="q" type="search" value="'+esc(query)+'"></label><button class="button">Buscar</button></form>'+
         '<div class="office-tools">'+link('Todas','help')+data.categories.map(row=>link(row.title+' · '+row.count,'help?'+new URLSearchParams({category:row.slug}))).join('')+'</div>'+
-        '<section class="office-paper">'+(articles(data.items)||'<p>Nenhum artigo encontrado.</p>')+'</section>');
+        '<section class="office-paper">'+(articles(data.items)||'<p>Nenhum artigo encontrado.</p>')+'</section>',op=>{if(op==='new')edit('create',category);});
       root.querySelector('form').onsubmit=event=>{
         event.preventDefault();
         const q=new FormData(event.currentTarget).get('q').trim();

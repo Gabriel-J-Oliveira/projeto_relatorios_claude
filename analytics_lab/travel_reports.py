@@ -35,6 +35,7 @@ from relatorios.services.consulta_relatorio_service import montar_consulta_relat
 from relatorios.services.km_financeiro_service import valor_km_reembolso_tecnico
 
 from .dashboard_rows import cents
+from .consultation_payload import build_consultation_payload
 
 
 def reports_for(user):
@@ -113,22 +114,50 @@ def travel_detail(request, pk):
         return _travel_detail(request, pk)
 
 
-def _travel_detail(request, pk):
-    rv = get_object_or_404(reports_for(request.user), pk=pk)
-    record = serialize_report(rv, request.user)
+@never_cache
+@require_GET
+@login_required
+@exigir_acesso_erp
+def travel_consultation(request, pk):
+    with snapshot_overrides_para_consulta(request.user):
+        rv = get_object_or_404(reports_for(request.user).prefetch_related(
+            "anexos", "despesas__anexos", "despesas__rateios__cliente",
+            "trechos__rateios__cliente", "historicos__usuario",
+        ), pk=pk)
+        if not usuario_pode_ver_dados_financeiros_relatorio(request.user, rv):
+            raise PermissionDenied
+        payload = build_consultation_payload(rv)
+        if payload is None:
+            return JsonResponse({"error": "O relatório ainda não foi finalizado."}, status=409)
+        payload["data"]["documents"] = _document_links(request.user, rv)
+        payload["data"]["reopen"] = usuario_pode_reabrir_relatorio(request.user, rv)
+        return JsonResponse(payload)
+
+
+def _document_links(user, rv):
+    pk = rv.pk
     documents = []
-    if usuario_pode_gerar_pdf_interno(request.user, rv):
+    if usuario_pode_gerar_pdf_interno(user, rv):
         documents.append({"label": "PDF interno", "url": reverse("relatorios:relatorio_pdf_interno", args=[pk])})
-    if rv.status == StatusRelatorio.APROVADO and usuario_pode_gerar_pdf_cliente(request.user, rv):
+    if rv.status == StatusRelatorio.APROVADO and usuario_pode_gerar_pdf_cliente(user, rv):
         documents.append({"label": "ZIP de clientes", "url": reverse("relatorios:relatorio_clientes_pdf", args=[pk])})
         documents.extend({
             "label": f"PDF · {client.nome}",
             "url": reverse("relatorios:relatorio_cliente_pdf", args=[pk, client.pk]),
         } for client in rv.clientes_exibicao())
+    return documents
+
+
+def _travel_detail(request, pk):
+    rv = get_object_or_404(reports_for(request.user), pk=pk)
+    record = serialize_report(rv, request.user)
+    documents = _document_links(request.user, rv)
     if not usuario_pode_ver_dados_financeiros_relatorio(request.user, rv):
         return JsonResponse({"record": record, "documents": documents, "items": []})
     final = None
     if rv.status in {StatusRelatorio.APROVADO, StatusRelatorio.REJEITADO}:
+        if request.GET.get("operational") == "1":
+            return JsonResponse({"record": record, "documents": documents, "items": []})
         consultation = montar_consulta_relatorio(rv)
         final = {
             "source": "snapshot" if consultation["usa_snapshot"] else "legacy",

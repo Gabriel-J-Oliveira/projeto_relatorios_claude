@@ -83,6 +83,7 @@ def rv_v2_page_aliases(get_response):
 @exigir_acesso_erp
 def integrated_legacy(request, pk=None):
     from relatorios.views import RelatorioLegadoListView, _relatorios_legados_visiveis
+    from relatorios.services.autorizacao_service import usuario_pode_acessar_financeiro
 
     def record(rv):
         return {
@@ -96,12 +97,16 @@ def integrated_legacy(request, pk=None):
             _relatorios_legados_visiveis(request.user).prefetch_related("despesas"), pk=pk
         )
         km = getattr(rv, "km_legado", None)
+        financial = usuario_pode_acessar_financeiro(request.user)
         return JsonResponse({"record": {
             **record(rv), "purpose": rv.motivo, "observation": rv.observacao_legado,
             "km": str(km.km) if km and km.km is not None else None,
+            **({"finance": {"expenses": rv.total_despesas, "km": rv.total_km_valor, "total": rv.total_geral,
+                            "advance": rv.valor_adiantamento}} if financial else {}),
             "expenses": [{
                 "date": item.data or item.data_original, "document": item.documento,
                 "description": item.descricao, "type": item.tipo_descricao or item.tipo_codigo,
+                **({"value": item.valor} if financial else {}),
             } for item in rv.despesas.all()],
         }})
     view = RelatorioLegadoListView()

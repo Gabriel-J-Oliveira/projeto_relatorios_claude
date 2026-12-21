@@ -5,6 +5,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.cache import never_cache
@@ -104,7 +105,8 @@ def help_center(request, slug=None):
         if context is None:
             return JsonResponse({"error": "Artigo não encontrado."}, status=404)
         return JsonResponse({"article": article(context["article"]), "html": context["html"],
-                             "related": [article(item) for item in context["related"]]})
+                             "related": [article(item) for item in context["related"]],
+                             "canEdit": context["can_edit_help"]})
     category = request.GET.get("category")
     context = obter_categoria(request.user, category, term) if category else contexto_central_ajuda(request.user, term)
     if context is None:
@@ -115,6 +117,58 @@ def help_center(request, slug=None):
         "items": [article(item) for item in context.get("articles", context.get("results", []))],
         "canEdit": context["can_edit_help"],
     })
+
+
+@never_cache
+@login_required
+@exigir_acesso_erp
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def help_editor(request, mode, slug):
+    if not views.usuario_pode_editar_ajuda(request.user):
+        raise PermissionDenied
+    creating = mode == "create"
+    if creating:
+        category = get_object_or_404(views.CategoriaAjuda, slug=slug, ativo=True)
+        article = views.ArtigoAjuda(categoria=category, conteudo="")
+    else:
+        context = obter_artigo(request.user, slug)
+        if not context:
+            return JsonResponse({"error": "Artigo não encontrado."}, status=404)
+        article = views.ArtigoAjuda.objects.filter(slug=slug, ativo=True).first()
+        if article is None and request.method == "POST":
+            article = views.materializar_artigo_arquivo(slug, request.user)
+        if article is None:
+            category = get_object_or_404(views.CategoriaAjuda, slug=context["article"].category, ativo=True)
+            source = context["article"]
+            article = views.ArtigoAjuda(categoria=category, titulo=source.title, resumo=source.summary,
+                                      conteudo=context["content"], formato=source.formato,
+                                      importante=source.important, link_rapido=source.quick_link,
+                                      tour_url=source.tour_url, ativo=True)
+    initial = {"categoria": article.categoria_id}
+    if not article.pk and not creating:
+        initial.update(formato=article.formato, tags_texto=", ".join(source.tags), publico_para=source.profile)
+    form = views.ArtigoAjudaForm(request.POST if request.method == "POST" else None, instance=article, initial=initial)
+    if request.method == "POST":
+        if not creating and request.POST.get("action") == "delete":
+            response = views.ajuda_artigo_excluir_view(request, slug)
+            return JsonResponse({"ok": True}) if response.status_code == 302 else response
+        if not form.is_valid():
+            return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
+        article = form.save(commit=False)
+        article.conteudo = views.sanitizar_html(article.conteudo)
+        article.atualizado_por = request.user
+        if creating:
+            article.criado_por = request.user
+        article.save()
+        form.save_m2m()
+        return JsonResponse({"slug": article.slug})
+    return JsonResponse({"fields": [
+        {"name": field.name, "label": field.label, "value": field.value(), "required": field.field.required,
+         "type": field.field.widget.__class__.__name__, "multiple": getattr(field.field.widget, "allow_multiple_selected", False),
+         "choices": [{"value": str(value), "label": str(label)} for value, label in getattr(field.field, "choices", [])]}
+        for field in form
+    ], "uploadUrl": views.reverse("relatorios:ajuda_imagem_upload")})
 
 
 @never_cache

@@ -33,7 +33,8 @@ def report_rows(rv, *, financial=True, client_names=None):
     team = [tech.nome] if tech else []
     team.extend(t.tecnico.nome for t in rv.equipe.all() if t.tecnico.nome not in team)
     common = dict(
-        report=int(rv.numero) if rv.numero else -rv.pk, trip=rv.pk, visit=rv.pk,
+        report=int(rv.numero) if str(rv.numero or "").isascii() and str(rv.numero or "").isdigit() else -rv.pk,
+        identifier=rv.identificador, trip=rv.pk, visit=rv.pk,
         date=rv.data_inicio, tech=tech.nome if tech else "Não informado", team=team,
         city=(f"{international.nome} · {international.pais_id}" if international else
               str(municipality.codigo_ibge) if municipality else rv.cidade_atendimento or "Não informado"),

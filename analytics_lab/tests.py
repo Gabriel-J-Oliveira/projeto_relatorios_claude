@@ -147,6 +147,43 @@ class IntegratedLabSessionTests(TestCase):
         final = self.client.get(f"/analytics-lab/api/travel/{report.pk}/detail/")
         self.assertEqual(final.status_code, 200, final.content)
         self.assertIn("ledger", final.json()["final"])
+        consultation = self.client.get(f"/analytics-lab/api/travel/{report.pk}/consultation/")
+        self.assertEqual(consultation.status_code, 200, consultation.content)
+        self.assertEqual(consultation.json()["data"]["source"], "legacy")
+        self.assertEqual(consultation.json()["record"]["id"], report.pk)
+
+    def test_dashboard_operational_accepts_homologation_alias(self):
+        user = self.login_test_user()
+        client = Cliente.objects.create(nome="Cliente de teste")
+        technician = Tecnico.objects.create(nome="Técnico de teste", email="alias@example.invalid")
+        report = RelatorioTecnico.objects.bulk_create([RelatorioTecnico(
+            numero="TESTE-306-246-H", criado_por=user, cliente=client, tecnico_responsavel=technician,
+            data_inicio=timezone.localdate(), data_fim=timezone.localdate(),
+        )])[0]
+        from .dashboard_rows import report_rows
+
+        row = next(report_rows(report, financial=False))
+        self.assertEqual(row["identifier"], report.numero)
+        self.assertEqual(row["report"], -report.pk)
+
+    @override_settings(PERMISSOES_CENTRAL_ENABLED=True)
+    def test_help_editor_writes_and_unpublishes_using_official_form(self):
+        from relatorios.models import ArtigoAjuda, CategoriaAjuda
+
+        self.login_test_user()
+        category = CategoriaAjuda.objects.create(slug="teste-rv-v2", titulo="Ajuda de teste", ativo=True)
+        path = "/analytics-lab/api/help/create/teste-rv-v2/"
+        form = self.client.get(path)
+        self.assertEqual(form.status_code, 200, form.content)
+        response = self.client.post(path, {"categoria": category.pk, "titulo": "Artigo RV-v2",
+            "resumo": "Texto de teste", "conteudo": "<p>Conteúdo publicado</p>", "formato": "html",
+            "ativo": "on"})
+        self.assertEqual(response.status_code, 200, response.content)
+        slug = response.json()["slug"]
+        self.assertIn("publicado", self.client.get(f"/analytics-lab/api/help/{slug}/").json()["html"])
+        deleted = self.client.post(f"/analytics-lab/api/help/edit/{slug}/", {"action": "delete"})
+        self.assertEqual(deleted.status_code, 200, deleted.content)
+        self.assertFalse(ArtigoAjuda.objects.get(slug=slug).ativo)
 
     def test_directory_persists_django_forms_and_filters(self):
         self.login_test_user()

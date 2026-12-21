@@ -1,164 +1,92 @@
-const {chromium}=require('playwright');
-const assert=require('node:assert/strict');
-const fs=require('node:fs');
-const path=require('node:path');
+const assert = require('node:assert/strict');
+const { readFile } = require('node:fs/promises');
+const { join } = require('node:path');
+const { test } = require('node:test');
+const { chromium } = require('playwright');
 
-async function run(){
-  const browser=await chromium.launch({executablePath:process.env.LAB_CHROME||undefined,headless:true});
-  try{
-    const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),errors=[];
-    page.on('pageerror',error=>errors.push(error.message));
-    const root=page.locator('#financial-consultation-workspace');
-    const row=id=>page.locator('#editorial-rows tr[data-record="'+id+'"]');
-    const action=(name,scope=root)=>scope.locator('[data-fc-action="'+name+'"]');
-    const listAction=(name,scope=page)=>scope.locator('[data-editorial="'+name+'"]');
-    const artifact=path.resolve('artifacts/playwright/financial-consultation');
-    fs.mkdirSync(artifact,{recursive:true});
-    await page.goto((process.env.LAB_TEST_URL||'http://127.0.0.1:8179/analytics-lab/')+'#reports');
-    await page.locator('#editorial-rows tr[data-record]').first().waitFor();
+const assets = join(__dirname, 'assets', 'lab-static');
+const base = 'http://127.0.0.1:8189';
+const files = new Set(['financial-consultation.mjs', 'confirmed-routes.mjs', 'financial-consultation.css']);
+const proof = '/rv-v2/anexos/19/preview/';
+const minimal = { record: { id: 5, identifier: 'RV-503', status: 'Aprovado' },
+  data: { source: 'snapshot', balance: null, histories: null, notes: null } };
 
-    await page.locator('#editorial-query').fill('RV-1475');
-    await row(1475).waitFor();
-    await listAction('open-report',row(1475)).click();
-    await root.locator('.fc-summary-panel').waitFor();
-    assert.match(page.url(),/#reports\/consult\/1475$/);
-    assert.equal(await root.locator('.fc-report-status').innerText(),'Aprovado');
-    assert.equal(await root.locator('.fc-statement-metrics article').count(),4);
-    assert.equal(await root.locator('[data-fc-action="approve"], [data-fc-action="reject"], [data-fc-action="save"]:not([data-fc-action="proof"])').count(),0);
-    assert.equal(await root.locator('.fc-client-panel h2').count(),1);
-    const moneyCents=text=>Number(text.replace(/\D/g,''));
-    const requestedGlobal=moneyCents(await root.locator('.fc-statement-deltas span:nth-child(1) b').innerText());
-    const approvedGlobal=moneyCents(await root.locator('.fc-approved-block > strong').innerText());
-    const removedGlobal=moneyCents(await root.locator('.fc-statement-deltas span:nth-child(2) b').innerText());
-    const settlementParts=await root.locator('.fc-settlement-breakdown b').evaluateAll(nodes=>nodes.map(node=>Number(node.innerText.replace(/\D/g,''))));
-    assert.equal(settlementParts[0]+settlementParts[2]-settlementParts[3],moneyCents(await root.locator('.fc-settlement > strong').innerText()));
-    const ledgerTotals=await root.locator('.fc-ledger-summary').evaluateAll(rows=>rows.map(row=>[2,3,4].map(index=>Number(row.querySelector('td:nth-child('+index+')').innerText.replace(/\D/g,'')))));
-    assert.equal(ledgerTotals.reduce((sum,line)=>sum+line[0],0),requestedGlobal);
-    assert.equal(ledgerTotals.reduce((sum,line)=>sum+line[1],0),approvedGlobal);
-    assert.equal(ledgerTotals.reduce((sum,line)=>sum+line[2],0),removedGlobal);
-    await page.screenshot({path:path.join(artifact,'approved-summary.png'),fullPage:true});
-    await page.locator('#theme').click();
-    await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
-    await page.waitForTimeout(650);
-    await page.screenshot({path:path.join(artifact,'approved-summary-dark.png'),fullPage:true});
-    await page.locator('#theme').click();
-    await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
-    await page.reload();
-    await root.locator('.fc-header h1').waitFor();
-    assert.match(await root.locator('.fc-header h1').innerText(),/Prestação de contas\s+RV-1475/);
-    const firstClient=await root.locator('.fc-client-panel h2').innerText();
-    await action('client-next').click();
-    assert.notEqual(await root.locator('.fc-client-panel h2').innerText(),firstClient);
-    await action('origins').click();
-    assert.equal(await root.locator('.fc-ledger-summary [aria-expanded=true] strong').innerText(),await root.locator('.fc-client-panel h2').innerText());
-    await action('history').first().click();
-    await root.locator('.fc-history-drawer').waitFor();
-    assert(await root.locator('.fc-history-drawer ol li').count()>=3);
-    await action('history-close').last().click();
+test('homologated consultation renders snapshot-only values, handles nulls and uses authorized links', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const width of [1440, 390]) {
+      const page = await browser.newPage({ viewport: { width, height: 920 }, reducedMotion: 'reduce' });
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await page.route('**/*', async route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== base) return route.abort();
+        const name = url.pathname.slice(1);
+        if (files.has(name)) return route.fulfill({
+          body: await readFile(join(assets, name)),
+          contentType: name.endsWith('.mjs') ? 'text/javascript' : 'text/css',
+        });
+        if (url.pathname === proof) return route.fulfill({ contentType: 'image/png',
+          body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLsQAAAAASUVORK5CYII=', 'base64') });
+        if (url.pathname !== '/') return route.abort();
+        return route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <link rel="stylesheet" href="/financial-consultation.css">
+          <main id="consultation" hidden></main>
+          <script type="module">
+            import {createFinancialConsultation} from '/financial-consultation.mjs';
+            window.consultation=createFinancialConsultation({root:document.querySelector('main'),
+              onReopen:async id=>{window.reopened=id;}});
+          </script>` });
+      });
+      await page.goto(base);
+      await page.waitForFunction(() => Boolean(window.consultation));
+      assert.equal(await page.evaluate(payload => window.consultation.showRemote(payload), minimal), true);
+      assert.match(await page.locator('.fc-settlement').innerText(), /Não informado/);
+      assert.equal(await page.getByRole('button', { name: 'Reabrir conferência' }).count(), 0);
+      assert.equal(await page.locator('article.fc-route').count(), 0);
 
-    const firstExpense=action('toggle-item').first();
-    await firstExpense.click();
-    await root.locator('.fc-item-details:visible').first().waitFor();
-    const openDetail=root.locator('.fc-item-details:visible').first();
-    assert((await openDetail.locator('.fc-nested-allocation').innerText()).includes('Rateio por cliente'));
-    assert(await openDetail.locator('.fc-attachments .fc-file').count()>0);
-    await openDetail.locator('.fc-attachments .fc-file').first().click();
-    await root.locator('[data-fc-proof][open]').waitFor();
-    assert((await root.locator('[data-fc-proof-body]').innerText()).includes('Imagem ilustrativa gerada'));
-    await page.screenshot({path:path.join(artifact,'image-proof.png')});
-    await root.locator('[data-fc-action="proof-close"]').click();
-    assert.equal(await root.locator('[data-fc-proof]').evaluate(dialog=>dialog.open),false);
-    await action('toggle-item').nth(1).click();
-    const secondDetail=root.locator('.fc-item-details:visible').first();
-    await secondDetail.locator('.fc-file').first().click();
-    await root.locator('[data-fc-proof][open] .fc-fake-document').waitFor();
-    await page.screenshot({path:path.join(artifact,'pdf-proof.png')});
-    await root.locator('[data-fc-action="proof-close"]').click();
-    await page.locator('#main-scroll').evaluate(element=>element.scrollTo(0,0));
-    await root.locator('.fc-original-items').screenshot({path:path.join(artifact,'approved-expenses.png')});
-
-    assert(await root.locator('.fc-attendance').isVisible());
-    assert(await root.locator('.fc-routes').isVisible());
-    await action('jump-routes').click();
-    await root.locator('.fc-mesh svg path').first().waitFor({state:'attached'});
-    assert(await root.locator('.fc-route-map svg').isVisible());
-    assert(await root.locator('.fc-route').count()>=2);
-    assert((await root.locator('.fc-route-map').innerText()).includes('Traçados fictícios'));
-    await root.locator('.fc-route-list [data-fc-route="route-2"]').click();
-    assert.equal(await root.locator('.fc-map-controls [aria-pressed=true]').innerText(),'Trecho 2');
-    await root.locator('.fc-map-controls button').first().click();
-    assert.equal(await root.locator('.fc-route-list [aria-pressed=true]').count(),0);
-    assert(await root.locator('.fc-original-items').isVisible());
-    await root.locator('[data-fc-action="toggle-client"]').first().click();
-    assert(await root.locator('.fc-client-detail-row:not([hidden])').count()===1);
-    await page.locator('#main-scroll').evaluate(element=>element.scrollTo(0,0));
-    await root.locator('.fc-routes').screenshot({path:path.join(artifact,'approved-routes-and-ledger.png')});
-    await root.locator('.fc-ledger').screenshot({path:path.join(artifact,'client-ledger.png')});
-    await root.locator('.fc-client-detail-row:not([hidden]) [data-origin="expense-1"]').click();
-    assert(await root.locator('#fc-expense-1').isVisible());
-    await root.locator('.fc-client-detail-row:not([hidden]) [data-origin="route-1"]').click();
-    assert(await root.locator('#fc-route-1').isVisible());
-
-    await action('back').click();
-    await page.locator('#editorial-query').fill('RV-1477');
-    await row(1477).waitFor();
-    await listAction('open-report',row(1477)).click();
-    assert(await root.locator('.fc-item-summary .fc-status.has-change').count()>=2);
-    await action('adjustments').click();
-    assert.equal(await root.locator('.fc-item-summary:visible').count(),2);
-    await action('adjustments').click();
-    assert(moneyCents(await root.locator('.fc-statement-deltas span:nth-child(2) b').innerText())>0);
-    assert(await root.locator('.fc-expense-notes').filter({hasText:'Motivo da decisão'}).count()>0);
-    await action('toggle-item').nth(1).click();
-    assert((await root.locator('.fc-item-summary').nth(1).locator('.fc-expense-notes').innerText()).includes('Redução simulada'));
-    await page.screenshot({path:path.join(artifact,'approved-with-adjustments.png'),fullPage:true});
-
-    await action('back').click();
-    await page.locator('#editorial-query').fill('RV-1469');
-    await row(1469).waitFor();
-    await listAction('open-report',row(1469)).click();
-    await root.locator('.fc-report-status.is-rejected').waitFor();
-    assert.equal(await root.locator('.fc-settlement strong').innerText(),'Sem liberação de pagamento');
-    assert((await root.innerText()).includes('não representa pagamento'));
-    assert(await root.locator('.fc-expense-notes').count()>0);
-    assert((await root.locator('.fc-expense-notes').first().innerText()).includes('Motivo da decisão'));
-    await page.screenshot({path:path.join(artifact,'rejected-report.png'),fullPage:true});
-
-    await action('back').click();
-    await page.locator('#editorial-query').fill('RV-1471');
-    await row(1471).waitFor();
-    await listAction('open-report',row(1471)).click();
-    assert((await root.locator('.fc-header-meta').innerText()).includes('Não reembolsável'));
-    assert((await root.locator('.fc-settlement .fc-kicker').innerText()).includes('CUSTO INTERNO APROVADO'));
-    const internalRequested=moneyCents(await root.locator('.fc-statement-deltas span:nth-child(1) b').innerText());
-    const internalLedger=await root.locator('.fc-ledger-summary').evaluateAll(rows=>rows.reduce((sum,row)=>sum+Number(row.querySelector('td:nth-child(2)').innerText.replace(/\D/g,'')),0));
-    assert.equal(internalLedger,internalRequested);
-    await action('jump-routes').click();
-    assert((await root.locator('.fc-route-list').innerText()).includes('Deslocamento interno'));
-    assert((await root.locator('.fc-route-list').innerText()).includes('KM excedente'));
-    assert((await root.locator('.fc-route-list').innerText()).includes('Custo KM · empresa'));
-    await root.locator('.fc-routes').screenshot({path:path.join(artifact,'internal-mileage.png')});
-
-    await action('back').click();
-    await page.locator('#editorial-query').fill('RV-1473');
-    await row(1473).waitFor();
-    await listAction('open-report',row(1473)).click();
-    assert.equal(await root.locator('.fc-item-summary').count(),24);
-    await page.setViewportSize({width:390,height:844});
-    await root.locator('.fc-header').waitFor();
-    assert(await root.locator('.fc-header h1').isVisible());
-    assert(await root.locator('.fc-summary-panel').evaluate(el=>el.getBoundingClientRect().width>0));
-    await page.screenshot({path:path.join(artifact,'volume-mobile.png'),fullPage:true});
-    await action('back').click();
-    await page.locator('#editorial-query').fill('RV-1500');
-    await row(1500).waitFor();
-    assert.equal(await row(1500).locator('.editorial-status').innerText(),'Rejeitado');
-    await listAction('open-report',row(1500)).click();
-    await root.locator('.fc-header h1').waitFor();
-    assert.match(await root.locator('.fc-header h1').innerText(),/Prestação de contas\s+RV-1500/);
-    assert(await root.locator('.fc-item-summary').count()>0);
-    assert.deepEqual(errors,[]);
-    console.log('Financial consultation browser checks passed. Screenshots:',artifact);
-  }finally{await browser.close()}
-}
-run().catch(error=>{console.error(error);process.exitCode=1});
+      await page.evaluate(({ minimal, proof }) => window.consultation.showRemote({
+        record: { ...minimal.record, refundCode: 'nao_reembolsavel', beneficiary: 'Pessoa beneficiária' },
+        data: { source: 'snapshot', requested: 10045, approved: 9030, balance: -1714, kmCharges: 4250,
+          reopen: true, documents: [{ label: 'PDF interno', url: '/rv-v2/relatorios/5/pdf-interno/' },
+            { label: 'Link externo', url: '//example.invalid/arquivo.pdf' }],
+          histories: [{ title: 'Decisão', author: null, date: null }],
+          notes: [{ title: 'Nota', text: 'Conferência concluída' }],
+          expenses: [{ id: 'expense-9', description: 'Despesa A', approved: 9030, removed: 1015,
+            allocations: null, attachments: [{ name: 'recibo.png', mime: 'image/png', preview: proof,
+              download: '/rv-v2/anexos/19/baixar/' }] }],
+          clientSummaries: [{ key: '12', client: 'Cliente A', expenses: [], routes: [] },
+                            { key: '13', client: 'Cliente B', expenses: [], routes: [] }],
+          routes: [{ id: 'route-2', ordem: 1, origin: 'Origem registrada', destination: 'Destino registrado',
+            km: '20.75', allocations: [], rota_geojson: { type: 'LineString', coordinates: [[-53, -24], [-52, -25]] } }],
+        },
+      }), { minimal, proof });
+      const main = page.locator('main');
+      assert.match(await main.innerText(), /Pessoa beneficiária/);
+      assert.match(await main.innerText(), /17,14/);
+      assert.doesNotMatch(await main.innerText(), /Dados fictícios|Sem reembolso|Invalid Date/);
+      assert.equal(await page.getByRole('img', { name: 'Geometria confirmada dos trechos' }).count(), 1);
+      const marker = page.getByRole('button', { name: 'Destacar trecho 1 no mapa' });
+      await marker.click();
+      assert.equal(await marker.getAttribute('aria-pressed'), 'true');
+      await page.getByRole('button', { name: 'Próximo cliente' }).click();
+      assert.equal(await page.locator('.fc-slide h2').innerText(), 'Cliente B');
+      await page.getByRole('button', { name: 'Rateio e comprovante' }).click();
+      await page.getByRole('button', { name: /recibo.png/ }).click();
+      assert.equal(await page.getByRole('img', { name: 'recibo.png' }).getAttribute('src'), proof);
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Histórico completo' }).click();
+      assert.match(await page.getByRole('dialog').innerText(), /Decisão/);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.getByRole('link', { name: 'PDF interno' }).getAttribute('href'), '/rv-v2/relatorios/5/pdf-interno/');
+      assert.equal(await page.getByRole('link', { name: 'Link externo' }).count(), 0);
+      await page.getByRole('button', { name: 'Reabrir conferência' }).click();
+      assert.equal(await page.evaluate(() => window.reopened), 5);
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});

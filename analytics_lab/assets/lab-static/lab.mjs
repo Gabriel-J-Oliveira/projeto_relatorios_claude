@@ -8,12 +8,11 @@ import {createStudio} from './chart-studio.mjs?v=13';
 import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance,sidebarDefaults,globalPalettes,globalPaletteKey,sidebarFinishes,sidebarMarkerSpeed,readPagePreferences} from './identity.mjs?v=13';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
 import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=8';
-  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=21';
+  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=22';
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=3';
 import {adaptReview} from './review-adapter.mjs?v=2';
-import {confirmedRoutesMarkup} from './confirmed-routes.mjs';
-import {createFinancialConsultation} from './financial-consultation.mjs?v=8';
+import {createFinancialConsultation} from './financial-consultation.mjs?v=9';
 const $=id=>document.getElementById(id);
 const integrated=window.LAB_BOOTSTRAP?.integrated===true;
 let financeReady=!integrated;
@@ -36,7 +35,7 @@ const nav={
   clients:['Clientes','building-2','Histórico operacional, custos atribuídos e deslocamentos por cliente.'],
   explorer:['Explorador','compass','Métricas, agrupamentos e registros em uma análise.'],
 };
-import {directory} from './directory.mjs?v=6';
+import {directory} from './directory.mjs?v=7';
 import {labNavigation} from './access-lab.mjs';
 const allowed=integrated
   ?Object.fromEntries((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,true]))
@@ -45,7 +44,7 @@ function workspaceURL(destination){
   const hash='#'+destination;
   if(location.hash!==hash)history[integrated&&location.hash&&!restoringRoute?'pushState':'replaceState'](null,'',hash);
 }
-let restoringRoute=false, operationalReady=false, operationalLoaded=false, reportRequest=0;
+let restoringRoute=false, operationalReady=false, operationalLoaded=false, reportRequest=0, dashboardRefreshPending=false;
 const sections=[
   ['',{dashboard:['Dashboard','layout-dashboard']}],
   ['Operações',{reports:['Relatórios','files'],legacy:['Histórico legado','archive','/relatorios/legados/'],advances:['Adiantamentos','wallet','/adiantamentos/']}],
@@ -124,6 +123,7 @@ async function travelRequest(path='',options={}){
     const details=[...(payload?.field_errors||[]),...(payload?.summary||[])].map(item=>item.mensagem).filter(Boolean).slice(0,4).join(' ');
     throw new Error(details||payload?.error||payload?.message||(response.status===403?'Sem autorização para esta ação.':'Não foi possível consultar ou atualizar os relatórios.'));
   }
+  if(options.method==='POST')dashboardRefreshPending=true;
   return payload;
 }
 const reportsWorkspace=createReportsWorkspace({root:$('reports-workspace'),dialog:$('reports-dialog'),popover:$('reports-popover'),
@@ -136,6 +136,7 @@ async function reviewRequest(url,body){
       ...(typeof body==='string'?{'Content-Type':'application/json'}:{})}:{})}});
   const data=await response.json().catch(()=>null);
   if(!response.ok||!data||data.success===false)throw Error(data?.error||data?.errors?.join(' ')||(response.status===403?'Sem autorização para esta operação.':'Falha ao consultar ou gravar a conferência.'));
+  if(body)dashboardRefreshPending=true;
   return data;
 }
 const reviewUrl=id=>window.LAB_BOOTSTRAP.urlPrefix+'/analytics-lab/api/review/'+id+'/';
@@ -152,7 +153,11 @@ const financialReview=createFinancialReview({root:$('financial-review-workspace'
   }:null,
   motion,onBack:()=>selectWorkspace('reports'),onStatusChange:(id,status)=>reportsWorkspace.setStatus(id,status)});
 const financialConsultation=createFinancialConsultation({root:$('financial-consultation-workspace'),getRecords:reportRecords,icon,icons,getMesh,getGeo:()=>geo,
-  motion,onBack:()=>selectWorkspace('reports')});
+  motion,onBack:()=>selectWorkspace('reports'),onReopen:async id=>{
+    if(!window.confirm('Reabrir o relatório para conferência?'))return;
+    await reviewRequest(reviewUrl(id),new URLSearchParams({action:'reopen'}));
+    showFinancialReview({id});
+  }});
 const reportCreationWorkspace=createReportCreationWorkspace({root:$('report-create-workspace'),storage:local,getRecords:reportRecords,
   remote:integrated?{catalog:id=>travelRequest('catalog/'+(id?'?report='+id:'')),load:id=>travelRequest(id+'/edit/'),
     removeFile:async url=>{
@@ -1125,8 +1130,8 @@ function renderOverview(){
 
   const recent=groups(current,'report','reports').sort((a,b)=>b.rows[0].date.localeCompare(a.rows[0].date)||b.name-a.name).slice(0,8);
   $('recent').innerHTML='<div class="table-wrap"><table class="data-table recent-table"><thead><tr><th>Relatório</th><th>Cliente / empresa</th><th>Técnico</th><th>Status</th><th><span class="visually-hidden">Ver relatório</span></th></tr></thead><tbody>'+
-    recent.map((g,i)=>{const r=g.rows[0];return '<tr><td><b>'+reportNo(g.name)+'</b></td><td>'+esc(r.client||r.company)+'</td><td>'+esc(r.tech)+'</td><td><span class="report-status status-'+statuses.indexOf(r.status)+'">'+esc(r.status)+'</span></td><td>'+
-      '<button class="icon-button" data-action="recent-pick" data-index="'+i+'" title="Visualizar '+reportNo(g.name)+'" aria-label="Visualizar '+reportNo(g.name)+'">'+icon('eye')+'</button></td></tr>'}).join('')+'</tbody></table></div>'+
+    recent.map((g,i)=>{const r=g.rows[0],ref=esc(r.identifier||reportNo(g.name));return '<tr><td><b>'+ref+'</b></td><td>'+esc(r.client||r.company)+'</td><td>'+esc(r.tech)+'</td><td><span class="report-status status-'+statuses.indexOf(r.status)+'">'+esc(r.status)+'</span></td><td>'+
+      '<button class="icon-button" data-action="recent-pick" data-index="'+i+'" title="Visualizar '+ref+'" aria-label="Visualizar '+ref+'">'+icon('eye')+'</button></td></tr>'}).join('')+'</tbody></table></div>'+
     (recent.length?'':'<div class="chart-empty">Nenhum relatório nesta seleção.</div>');
   action('recent-pick',el=>{const g=recent[+el.dataset.index];
     if(integrated)return showIntegratedReport(g.rows[0].trip);
@@ -2027,9 +2032,14 @@ async function showLegacy({id=null,q='',page=1}={}){
     const makeFacts=entries=>'<dl class="editorial-facts">'+entries.filter(([,value])=>value).map(([title,value])=>'<div><dt>'+title+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>';
     if(id){
       const rv=data.record;
+      const currency=value=>value==null?'—':Number(value).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
       root.innerHTML=heading+'<button type="button" class="button" data-legacy-back>'+icon('arrow-left')+' Voltar ao histórico</button>'+
         '<section class="editorial-note"><h2>Relatório #'+esc(rv.number)+'</h2>'+makeFacts([['Cliente',rv.client],['Técnico',rv.technician],['Cidade',rv.city],['Período',period(rv)],['Motivo',rv.purpose],['Observações',rv.observation],['Quilometragem',rv.km]])+'</section>'+
-        (rv.expenses.length?'<section class="editorial-note"><h3>Despesas registradas</h3>'+makeFacts(rv.expenses.map(item=>[esc(item.description||item.type||'Despesa'),[item.date,item.document].filter(Boolean).join(' · ')||'Registrada']))+'</section>':'');
+        (rv.finance?'<section class="editorial-note"><h3>Totais registrados</h3>'+makeFacts([
+          ['Despesas',currency(rv.finance.expenses)],['Quilometragem',currency(rv.finance.km)],
+          ['Adiantamento',currency(rv.finance.advance)],['Total',currency(rv.finance.total)],
+        ])+'</section>':'')+
+        (rv.expenses.length?'<section class="editorial-note"><h3>Despesas registradas</h3>'+makeFacts(rv.expenses.map(item=>[esc(item.description||item.type||'Despesa'),[item.date,item.document,item.value==null?'':currency(item.value)].filter(Boolean).join(' · ')||'Registrada']))+'</section>':'');
       root.querySelector('[data-legacy-back]').onclick=()=>list();
     }else{
       root.innerHTML=heading+'<form class="office-tools"><label>Pesquisar <input type="search" name="q" value="'+esc(q)+'"></label><button class="button">Buscar</button></form>'+
@@ -2063,43 +2073,29 @@ async function showIntegratedReport(id){
   root.innerHTML='<header class="office-head">'+back+'<p role="status">Consultando relatório…</p></header>';
   icons();
   try{
-    const {record,documents,items,final}=await travelRequest(id+'/detail/');
+    const {record,documents,items}=await travelRequest(id+'/detail/?operational=1');
     if(version!==reportRequest)return;
+    if(record.total!=null&&['Aprovado','Rejeitado'].includes(record.status)){
+      const payload=await travelRequest(id+'/consultation/');
+      if(version!==reportRequest)return;
+      $('crumb').textContent=record.identifier;
+      if(!financialConsultation.showRemote(payload))throw new Error('A consulta financeira está indisponível.');
+      root.hidden=true;
+      return;
+    }
     const money=value=>(value/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
     const facts=[['Cliente',record.clients.join(' · ')||record.client],['Empresa',record.company],
       ['Período',niceDate(record.date)+' a '+niceDate(record.end)],['Cidades',record.cities.join(' · ')],
       ['Técnico responsável',record.tech],['Equipe',record.team.join(' · ')],['Beneficiário',record.beneficiary],
       ['Tipo',record.type],['Modalidade',record.refund],['Quilometragem',number.format(record.km)+' km']];
     if(record.total!=null)facts.push(['Valor solicitado',money(record.total)]);
-    if(final)facts.push(['Finalização',final.finalizedAt]);
     $('crumb').textContent=record.identifier;
-    root.innerHTML='<header class="office-head"><div><small>'+esc(record.status)+'</small><h1>'+esc(record.identifier)+'</h1></div><div class="office-tools">'+
-      (final?.reopen?'<button type="button" class="button" data-reopen-report>'+icon('rotate-ccw')+' Reabrir conferência</button>':'')+back+'</div></header>'+
-      (final?'<section class="editorial-note"><h3>Resultado financeiro</h3><dl class="editorial-facts">'+[
-        ['Aprovado',final.approved],['Removido',final.removed],['KM · ressarcimento ao técnico',final.kmReimbursement],
-        ['KM · cobrança contratual',final.kmClientCharge],['Adiantamento',final.advance],['Saldo do beneficiário',final.beneficiaryBalance],
-      ].map(([title,amount])=>'<div><dt>'+title+'</dt><dd>'+esc(money(amount))+'</dd></div>').join('')+'</dl></section>':'')+
+    root.innerHTML='<header class="office-head"><div><small>'+esc(record.status)+'</small><h1>'+esc(record.identifier)+'</h1></div>'+back+'</header>'+
       '<dl class="editorial-facts">'+facts.map(([title,value])=>'<div><dt>'+title+'</dt><dd>'+esc(value||'Não informado')+'</dd></div>').join('')+'</dl>'+
       (documents.length?'<section class="editorial-note"><h3>Documentos oficiais</h3><div class="editorial-actions">'+documents.map(doc=>'<a class="button" href="'+esc(doc.url)+'" target="_blank" rel="noopener">'+icon('download')+esc(doc.label)+'</a>').join('')+'</div></section>':'')+
-      (final?.ledger.length?'<section class="editorial-note"><h3>Resultado consolidado por cliente</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Cliente</th><th>Lançamento</th><th>Solicitado</th><th>Aprovado</th><th>Status</th></tr></thead><tbody>'+final.ledger.map(item=>
-        '<tr><td>'+esc(item.cliente)+'</td><td>'+esc(item.tipo)+' · '+esc(item.descricao)+'</td><td>'+esc(money(Number(item.valor_solicitado)*100))+'</td><td>'+esc(money(Number(item.valor_aprovado)*100))+'</td><td>'+esc(item.status)+'</td></tr>').join('')+'</tbody></table></div></section>':'')+
-      (final?.legs.length||Number(final?.internalKm)?'<section class="editorial-note"><h3>Itinerário e quilometragem</h3><dl class="editorial-facts">'+final.legs.map(route=>
-        '<div><dt>'+esc(route.origin)+' '+icon('arrow-right')+' '+esc(route.destination)+'</dt><dd>'+esc(route.km)+' km · '+esc(money(route.approved))+' · '+esc(route.status)+(route.reason?'<p>'+esc(route.reason)+'</p>':'')+'</dd></div>').join('')+
-        (Number(final.internalKm)?'<div><dt>Deslocamento interno</dt><dd>'+esc(final.internalKm)+' km</dd></div>':'')+'</dl>'+confirmedRoutesMarkup(final.routes,esc)+'</section>':'')+
-      (final?.expenses.length?'<section class="editorial-note"><h3>Decisões por despesa</h3><dl class="editorial-facts">'+final.expenses.map(item=>
-        '<div><dt>'+esc(item.description)+' · '+esc(item.category)+'</dt><dd>'+esc(money(item.requested))+' → '+esc(money(item.approved))+' · '+esc(item.status)+(item.reason?'<p>'+esc(item.reason)+'</p>':'')+(item.policy?'<small>'+esc(item.policy)+'</small>':'')+'</dd></div>').join('')+'</dl></section>':'')+
-      (final?.notes.length?'<section class="editorial-note"><h3>Observações</h3>'+final.notes.map(([title,note])=>'<h4>'+esc(title)+'</h4><p>'+esc(note)+'</p>').join('')+'</section>':'')+
-      (final?.history.length?'<section class="editorial-note"><h3>Histórico oficial</h3><ol>'+final.history.map(item=>'<li><strong>'+esc(item.title)+'</strong><small> · '+esc(item.date)+' · '+esc(item.author)+'</small><p>'+esc(item.text)+'</p></li>').join('')+'</ol></section>':'')+
       (items.length?'<section class="editorial-note"><h3>Despesas e comprovantes</h3><dl class="editorial-facts">'+items.map(item=>
         '<div><dt>'+esc(item.description||'Despesa')+' · '+esc(niceDate(item.date))+'</dt><dd>'+esc(money(item.total))+
         item.files.map(file=>'<div>'+esc(file.name)+' · <a href="'+esc(file.preview)+'" target="_blank" rel="noopener">Visualizar</a> · <a href="'+esc(file.download)+'">Baixar</a></div>').join('')+'</dd></div>').join('')+'</dl></section>':'');
-    const reopen=root.querySelector('[data-reopen-report]');
-    if(reopen)reopen.onclick=async()=>{
-      if(!window.confirm('Reabrir o relatório para conferência?'))return;
-      reopen.disabled=true;
-      try{await reviewRequest(reviewUrl(id),new URLSearchParams({action:'reopen'}));if(version===reportRequest)showFinancialReview({id});}
-      catch(error){if(version===reportRequest){reopen.disabled=false;const message=document.createElement('p');message.setAttribute('role','alert');message.textContent=error.message;reopen.after(message);}}
-    };
     icons();
   }catch(error){
     if(version!==reportRequest)return;
@@ -2285,8 +2281,52 @@ function navigate(page){
   renderConnectedNavigation(changed);
   $('open-studio').hidden=!financeReady;
   workspaceURL(page);
+  if(integrated&&dashboardRefreshPending&&geo.length)refreshIntegratedDashboard();
   if(integrated&&!operationalReady){$('content').textContent=operationalLoaded?'Indicadores operacionais indisponíveis.':'Carregando indicadores…';return;}
   update();
+}
+
+async function dashboardRowsFor(detail){
+  const response=await fetch(window.LAB_BOOTSTRAP.apiBase+'?detail='+detail);
+  if(!response.ok)throw new Error('Dashboard HTTP '+response.status);
+  return (await response.json()).rows;
+}
+function mergeFinancialRows(financial){
+  financeReady=false;
+  if(!financial?.length||!rows.length)return;
+  const byId=new Map(financial.map(row=>[row.id,row]));
+  if(!rows.every(row=>row.reportOnly||byId.has(row.id)))return;
+  financeReady=true;
+  rows=rows.map(row=>({...row,...byId.get(row.id),...(row.reportOnly?{cents:0,approvedCents:0,removedCents:0}:{})}));
+  const grouped=new Map();
+  for(const row of rows){if(!grouped.has(row.report))grouped.set(row.report,[]);grouped.get(row.report).push(row);}
+  for(const group of grouped.values())setReportTotals(group);
+}
+function refreshDashboardFilters(){
+  datasetFilters=Object.fromEntries(Object.keys(dimensions).filter(k=>k!=='date').map(k=>[k,[...new Set(rows.map(r=>r[k]))].sort((a,b)=>label(a).localeCompare(label(b)))]));
+  if(integrated){
+    datasetFilters.client=[...new Set(rows.flatMap(r=>r.clientNames||[]))].sort();
+    datasetFilters.tech=[...new Set(rows.flatMap(r=>[r.tech,...r.team]))].sort();
+  }
+}
+let dashboardRefreshVersion=0;
+async function refreshIntegratedDashboard(){
+  const version=++dashboardRefreshVersion;
+  dashboardRefreshPending=false;
+  const [operational,financial]=await Promise.all(['operational','financial'].map(detail=>dashboardRowsFor(detail).catch(()=>null)));
+  if(version!==dashboardRefreshVersion)return;
+  if(!operational){dashboardRefreshPending=true;return;}
+  const codes=new Map(geo.map(([code,uf])=>[uf,code]));
+  rows=operational.map(row=>({...row,state:codes.get(row.uf)||'Não localizado'}));
+  operationalReady=true;
+  mergeFinancialRows(financial);
+  refreshDashboardFilters();
+  for(const [key,widget] of filterWidgets){
+    const options=filterOptions(key),allowed=new Set(options.map(option=>option.value));
+    state.filters[key]=(state.filters[key]||[]).filter(value=>allowed.has(value));
+    widget.clear(true);widget.clearOptions();widget.addOptions(options);widget.setValue(state.filters[key],true);
+  }
+  if(state.workspace==='dashboard'){$('open-studio').hidden=!financeReady;update({refresh:true});}
 }
 
 let tabTravel,tabCrown;
@@ -2782,13 +2822,8 @@ async function init(){
       restoreIntegratedRoute();
       icons();
     }
-    const loadRows=async detail=>{
-      const response=await fetch(window.LAB_BOOTSTRAP.apiBase+'?detail='+detail);
-      if(!response.ok)throw new Error('Dashboard HTTP '+response.status);
-      return (await response.json()).rows;
-    };
-    const source=integrated?loadRows('operational').catch(()=>null):null;
-    const financeSource=integrated?loadRows('financial').catch(()=>null):null;
+    const source=integrated?dashboardRowsFor('operational').catch(()=>null):null;
+    const financeSource=integrated?dashboardRowsFor('financial').catch(()=>null):null;
     const r=await fetch(geoAsset('catalog.json'));if(!r.ok)throw new Error('catálogo');
     geo=await r.json();
     if(integrated){
@@ -2809,11 +2844,7 @@ async function init(){
       ({rows,labels}=generate(geo));rows.push(...local.get(draftKey,[]));
     }
     for(const g of geo)cityByState[g[0]]=g[5];
-    datasetFilters=Object.fromEntries(Object.keys(dimensions).filter(k=>k!=='date').map(k=>[k,[...new Set(rows.map(r=>r[k]))].sort((a,b)=>label(a).localeCompare(label(b)))]));
-    if(integrated){
-      datasetFilters.client=[...new Set(rows.flatMap(r=>r.clientNames||[]))].sort();
-      datasetFilters.tech=[...new Set(rows.flatMap(r=>[r.tech,...r.team]))].sort();
-    }
+    refreshDashboardFilters();
     $('base-filters').innerHTML=baseDimensions.map(filterField).join('');
     baseDimensions.forEach(mountFilter);
     dates=Object.fromEntries(['from','to'].map((k,i)=>[k,flatpickr('#'+k,{dateFormat:'Y-m-d',minDate:START,maxDate:END,defaultDate:i?state.end:state.start,locale:'pt',disableMobile:true,appendTo:document.body})]));
@@ -2822,14 +2853,9 @@ async function init(){
     if(integrated){
       if(state.workspace==='dashboard')navigate(state.page);
       financeSource.then(financial=>{
-        if(!financial?.length||!rows.length)return;
-        const byId=new Map(financial.map(row=>[row.id,row]));
-        if(!rows.every(row=>row.reportOnly||byId.has(row.id)))return;
-        financeReady=true;
-        rows=rows.map(row=>({...row,...byId.get(row.id),...(row.reportOnly?{cents:0,approvedCents:0,removedCents:0}:{})}));
-        const grouped=new Map();
-        for(const row of rows){if(!grouped.has(row.report))grouped.set(row.report,[]);grouped.get(row.report).push(row);}
-        for(const group of grouped.values())setReportTotals(group);
+        if(dashboardRefreshVersion)return;
+        mergeFinancialRows(financial);
+        if(!financeReady)return;
         state.geo.metric='total';
         if(state.workspace==='dashboard'){$('open-studio').hidden=false;update({refresh:true});}
       });

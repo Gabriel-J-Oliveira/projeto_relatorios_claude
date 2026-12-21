@@ -1,68 +1,262 @@
-// Run only with an authenticated test session in an isolated RV-v2 instance.
+// Requires an isolated Django instance with two clients, a technician,
+// a municipality in PR, and a user allowed to create, review and reopen test RVs.
 const { chromium } = require('playwright');
 const { randomUUID } = require('node:crypto');
 const assert = require('node:assert/strict');
+const { test } = require('node:test');
 
-(async () => {
-  const base = process.env.RV_V2_TEST_URL;
-  const password = process.env.RV_V2_TEST_PASSWORD;
-  const username = process.env.RV_V2_TEST_USERNAME;
-  assert(base && new URL(base).pathname === '/rv-v2/' && password && username);
+const base = new URL(process.env.RV_V2_TEST_URL || 'http://127.0.0.1:8187/');
+const username = process.env.RV_V2_TEST_USERNAME || 'browser-fixture';
+const password = process.env.RV_V2_TEST_PASSWORD || 'local-fixture-only';
+const publishedHomol=base.href==='https://relatorios.control.local/rv-v2/'&&process.env.RV_V2_ALLOW_HOMOL_TEST_WRITES==='1';
+assert((publishedHomol||['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) &&
+  ['/', '/rv-v2/'].includes(base.pathname) && !base.username && !base.password);
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLsQAAAAASUVORK5CYII=', 'base64');
+const api = 'analytics-lab/api/';
+const url = path => new URL(path, base).href;
+
+async function login(browser) {
+  const page = await browser.newPage({ reducedMotion: 'reduce', ignoreHTTPSErrors:publishedHomol });
+  page.setDefaultTimeout(10000);
+  // Do not load external assets or follow a login redirect outside this fixture.
+  await page.route('**/*', route => new URL(route.request().url()).origin === base.origin
+    ? route.continue() : route.abort());
+  await page.goto(url('login/'));
+  await page.getByLabel(/Usu.rio/).fill(username);
+  await page.getByLabel('Senha').fill(password);
+  await page.getByRole('button', { name: 'Acessar sistema' }).click();
+  await page.waitForURL('**/#overview');
+  return page;
+}
+
+async function json(response) {
+  const data = await response.json().catch(() => null);
+  assert(response.ok() && data, response.url() + ' ' + response.status() + ' ' +
+    String(JSON.stringify(data)).slice(0, 1000));
+  return data;
+}
+
+const get = (page, path) => page.request.get(url(api + path)).then(json);
+
+function waitPost(page, path) {
+  return page.waitForResponse(response => response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === new URL(url(path)).pathname);
+}
+
+async function seedReport(page, action) {
+  const catalog = await get(page, 'travel/catalog/');
+  const city = catalog.municipalities.find(item => item.uf === 'PR');
+    const tech = catalog.technicians[0], clients = catalog.clients.filter(item=>Number(item.valor_km)>0).slice(0, 2);
+  assert(city && tech && clients.length === 2, 'Missing isolated catalog fixtures.');
+  const title = 'Browser DI-03C ' + randomUUID().slice(0, 8), day = '2025-12-16';
+  const ids = clients.map(client => client.id).join(',');
+  const csrf = await page.evaluate(() => window.LAB_BOOTSTRAP.csrfToken);
+  const response = await page.request.post(url(api + 'travel/create/'), {
+    maxRedirects: 0,
+    headers: {
+      'X-CSRFToken': csrf, 'X-Requested-With': 'XMLHttpRequest',
+      'X-Relatorio-Async-Submit': '1', Accept: 'application/json', Referer: url('analytics-lab/'),
+    },
+    multipart: {
+      request_id: randomUUID(), acao: action, tipo_relatorio: 'operacional', tipo_reembolso: 'reembolsavel',
+      cliente: String(clients[0].id), clientes_relatorio: ids,
+      ...Object.fromEntries(clients.map(client => ['motivo_cliente_' + client.id, title])),
+      tecnico_responsavel: String(tech.id), tecnico_reembolso: String(tech.id),
+      data_inicio: day, data_fim: day, motivo: title,
+      municipio_atendimento: String(city.id), cidade_atendimento: city.nome, uf_atendimento: city.uf,
+      tipo_localidade: city.tipo_localidade_padrao, 'cidades-TOTAL_FORMS': '1', 'cidades-INITIAL_FORMS': '0',
+      'cidades-0-municipio': String(city.id), 'cidades-0-cidade': city.nome, 'cidades-0-uf': city.uf,
+      'cidades-0-tipo_localidade': city.tipo_localidade_padrao,
+      'despesas-TOTAL_FORMS': '1', 'despesas-INITIAL_FORMS': '0', 'despesas-0-ordem': '1',
+      'despesas-0-data': day, 'despesas-0-tipo': 'alimentacao', 'despesas-0-descricao': title,
+      'despesas-0-valor': '25.15', 'despesas-0-quem_pagou': 'tecnico', 'despesas-0-clientes': ids,
+      'despesas-0-tipo_documento_comprovante': 'recibo',
+      'trechos-TOTAL_FORMS': '0', 'trechos-INITIAL_FORMS': '0',
+    },
+  });
+  return json(response);
+}
+
+test('review persists partial value, removal, restoration, allocation, approval and reopening', async () => {
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ignoreHTTPSErrors:true});
-    await page.goto(base+'login/');
-    await page.getByLabel(/Usu.rio/).fill(username);
-    await page.getByLabel('Senha').fill(password);
-    await page.getByRole('button',{name:'Acessar sistema'}).click();
-    await page.waitForURL('**/#overview');
-    const csrf = await page.evaluate(()=>window.LAB_BOOTSTRAP.csrfToken);
-    const get = async path => {
-      const response = await page.request.get(base+path);
-      assert(response.ok(), path+' '+response.status());
-      return response.json();
-    };
-    const post = async (path,fields,multipart=false) => {
-      const response = await page.request.post(base+path,{
-        headers:{'X-CSRFToken':csrf,'X-Requested-With':'XMLHttpRequest','X-Relatorio-Async-Submit':'1',Accept:'application/json',Referer:base+'analytics-lab/'},
-        [multipart?'multipart':'form']:fields,
-      });
-      assert(response.ok(),path+' '+response.status()+' '+(await response.text()).slice(0,800));
-      return response.json();
-    };
-    const catalog = await get('analytics-lab/api/travel/catalog/');
-    const city = catalog.municipalities.find(item=>item.uf==='PR');
-    const tech = catalog.technicians[0], client = catalog.clients.find(item=>Number(item.valor_km)>0)||catalog.clients[0];
-    const title = 'Validação DI-03C '+randomUUID().slice(0,8), day='2026-12-16';
-    const rv = await post('analytics-lab/api/travel/create/',{
-      request_id:randomUUID(),acao:'enviar',tipo_relatorio:'operacional',tipo_reembolso:'reembolsavel',
-      cliente:String(client.id),clientes_relatorio:String(client.id),['motivo_cliente_'+client.id]:title,
-      tecnico_responsavel:String(tech.id),tecnico_reembolso:String(tech.id),data_inicio:day,data_fim:day,motivo:title,
-      municipio_atendimento:String(city.id),cidade_atendimento:city.nome,uf_atendimento:city.uf,tipo_localidade:city.tipo_localidade_padrao,
-      'cidades-TOTAL_FORMS':'1','cidades-INITIAL_FORMS':'0','cidades-0-municipio':String(city.id),
-      'cidades-0-cidade':city.nome,'cidades-0-uf':city.uf,'cidades-0-tipo_localidade':city.tipo_localidade_padrao,
-      'despesas-TOTAL_FORMS':'1','despesas-INITIAL_FORMS':'0','despesas-0-ordem':'1','despesas-0-data':day,
-      'despesas-0-tipo':'alimentacao','despesas-0-descricao':title,'despesas-0-valor':'25.15',
-      'despesas-0-quem_pagou':'tecnico','despesas-0-clientes':String(client.id),
-      'trechos-TOTAL_FORMS':'0','trechos-INITIAL_FORMS':'0',
-    },true);
-    console.log('RV de teste criado:',rv.id,rv.identifier);
-    await page.goto(base+'analytics-lab/#reports/review/'+rv.id);
-    await page.locator('#financial-review-workspace .review-list-row').first().waitFor({timeout:10000});
-    await page.locator('[data-review-approved]').fill('20.15');
-    await page.locator('[data-review-action=save-partial]').click();
-    await page.getByText('Alteração confirmada pelo servidor.').waitFor({timeout:12000});
-    const after = await get('analytics-lab/api/review/'+rv.id+'/');
-    assert.equal(after.finance.despesas[0].valor_final,'20.15');
-    await page.locator('[data-review-action=reject-report]').click();
-    await page.locator('[data-review-reason-form] textarea').fill('Encerramento de cenário de validação em homologação');
-    await page.locator('[data-review-reason-form] button[type=submit]').click();
+    const page = await login(browser);
+    const rv = await seedReport(page, 'enviar');
+    const review = 'review/' + rv.id + '/', detail = 'travel/' + rv.id + '/detail/';
+    await page.goto(url('analytics-lab/#reports/review/' + rv.id));
+    const station = page.locator('#financial-review-workspace');
+    const button = action => station.locator('[data-review-action=' + action + ']');
+    const item = async () => (await get(page, review)).finance.despesas[0];
+    await station.locator('.review-list-row').first().waitFor();
+    const expensePath = 'relatorios/' + rv.id;
+    const id = (await item()).id;
+
+    async function action(path, click) {
+      const [response] = await Promise.all([waitPost(page, path), click()]);
+      await json(response);
+    }
+
+    await station.locator('[data-review-approved]').fill('20.15');
+    const valuesUrl = (await get(page, review)).urls.values;
+    await action(new URL(valuesUrl, base).href, () => button('save-partial').click());
+    await station.getByText('Alteração confirmada pelo servidor.').waitFor();
+    assert.equal((await item()).valor_final, '20.15');
+
+    await button('remove-item').click();
+    const reason = station.locator('[data-review-reason-form]');
+    await reason.locator('textarea').fill('Remoção de teste');
+    await action(expensePath + '/itens/despesa/' + id + '/rejeitar/',
+      () => reason.locator('button[type=submit]').click());
+    await button('restore-item').waitFor();
+    assert.equal((await item()).rejeitado, true);
+    assert.equal((await item()).valor_final, '0.00');
+
+    await action(expensePath + '/itens/despesa/' + id + '/restaurar/', () => button('restore-item').click());
+    await button('remove-item').waitFor();
+    const restored = await item();
+    assert.equal(restored.rejeitado, false);
+    assert.equal(restored.reason, '');
+    assert(Number(restored.valor_final) > 0);
+
+    await action(new URL(valuesUrl, base).href, () => button('approve-item').click());
+    await station.locator('[data-review-approved][value="25.15"]').waitFor();
+    assert.equal((await item()).valor_final, '25.15');
+    const allocations = station.locator('[data-review-allocation]');
+    assert.equal(await allocations.count(), 2);
+    const shares = ['9.23', '15.92'];
+    const names = await allocations.evaluateAll(inputs => inputs.map(input => input.dataset.reviewAllocation));
+    const rateioPath = expensePath + '/rateio/despesa/' + id + '/';
+    const before = (await item()).rateios;
+    await allocations.nth(0).fill(shares[0]);
+    await station.locator('[data-review-allocation-reason]').fill('Rateio manual de teste');
+    const [invalid] = await Promise.all([
+      waitPost(page, rateioPath), button('save-allocation').click(),
+    ]);
+    assert.equal(invalid.status(), 400);
+    await station.locator('[data-review-feedback].is-error').waitFor();
+    assert.deepEqual((await item()).rateios, before);
+    for (const [index, share] of shares.entries()) await allocations.nth(index).fill(share);
+    await action(rateioPath, () => button('save-allocation').click());
+    await station.locator('[data-review-allocation][value="9.23"]').waitFor();
+    assert.deepEqual(Object.fromEntries((await item()).rateios.map(row => [row.cliente, row.valor_final])),
+      Object.fromEntries(names.map((name, index) => [name, shares[index]])));
+
+    await action(api + review, () => button('approve-report').click());
     await page.waitForURL('**/#reports');
-    const final = await get('analytics-lab/api/travel/'+rv.id+'/detail/');
-    assert.equal(final.record.status,'Rejeitado');
-    assert.equal(final.final.source,'snapshot');
-    console.log('Gravação da decisão e snapshot final verificados.');
+    const approved = await get(page, detail);
+    assert.equal(approved.record.status, 'Aprovado');
+    assert.equal(approved.final.source, 'snapshot');
+    assert.equal(approved.final.approved, 2515);
+
+    await page.goto(url('analytics-lab/#reports/view/' + rv.id));
+    page.once('dialog', dialog => dialog.accept());
+    await action(api + review, () => page.locator('[data-reopen-report], [data-fc-action=reopen]').click());
+    await page.waitForURL('**/#reports/review/' + rv.id);
+    await station.locator('.review-list-row').first().waitFor();
+    assert.equal((await get(page, detail)).record.status, 'Conferência pendente');
+    assert((await get(page, review)).history.some(row => /reaberto/i.test(row.description)));
   } finally {
     await browser.close();
   }
-})().catch(error=>{console.error(error.message);process.exitCode=1;});
+});
+
+test('editor recovers autosave across steps and persists the receipt independently of IndexedDB', async () => {
+  const receiptName = 'browser-fixture-' + randomUUID().slice(0, 8) + '.png';
+  const browser = await chromium.launch();
+  try {
+    let page = await login(browser);
+    const rv = await seedReport(page, 'rascunho');
+    const edit = 'analytics-lab/#reports/edit/' + rv.id;
+    const travel = 'travel/' + rv.id + '/';
+    const openExpenses = async () => {
+      await page.goto(url(edit));
+      await page.locator('[data-create=stage-expenses]').first().click();
+    };
+    const note = 'Autosave ' + randomUUID().slice(0, 8);
+    await page.goto(url(edit));
+    await page.locator('#create-form [name=observation]').fill(note);
+    const [autosave] = await Promise.all([
+      waitPost(page, api + travel + 'autosave/'),
+      page.locator('[data-create=stage-expenses]').first().click(),
+    ]);
+    await json(autosave);
+    assert.equal((await get(page, travel + 'autosave/')).draft.draft.report.observacoes, note);
+
+    await page.reload();
+    await page.locator('#create-form [name=observation]').waitFor();
+    assert.equal(await page.locator('#create-form [name=observation]').inputValue(), note);
+    await page.locator('[data-create=stage-expenses]').first().click();
+    await page.locator('[data-expense-files]').setInputFiles({ name: receiptName, mimeType: 'image/png', buffer: png });
+    await page.getByText(receiptName, { exact: true }).waitFor();
+    const [attachmentAutosave] = await Promise.all([
+      waitPost(page, api + travel + 'autosave/'),
+      page.locator('[data-create=back]').click(),
+    ]);
+    await json(attachmentAutosave);
+    await page.waitForURL('**/#reports');
+    await openExpenses();
+    await page.getByText(receiptName, { exact: true }).waitFor();
+    const [saved] = await Promise.all([
+      waitPost(page, api + travel + 'save/'),
+      page.locator('[data-create=save]').click(),
+    ]);
+    assert.equal((await json(saved)).id, rv.id);
+
+    // New browser context: no local attachment blobs or saved draft from the first context.
+    await page.context().close();
+    page = await login(browser);
+    await openExpenses();
+    const persisted = await get(page, travel + 'edit/');
+    assert.equal(persisted.data.report.observacoes, note);
+    const expense = persisted.data.report.despesas[0];
+    assert.equal(expense.files.length, 1);
+    const [file] = expense.files;
+    assert.equal(file.name, receiptName);
+
+    await page.getByText(receiptName, { exact: true }).click();
+    const preview = page.locator('[data-expense-image-preview]:popover-open');
+    await preview.locator('img').waitFor();
+    await page.waitForFunction(() => document.querySelector('[data-expense-image-preview] img')?.naturalWidth > 0);
+    const download = preview.getByRole('link', { name: 'Baixar' });
+    const href = await download.getAttribute('href');
+    assert.equal(href, file.download);
+    const fileResponse = await page.request.get(new URL(href, base).href);
+    assert.equal(fileResponse.status(), 200);
+    assert.match(fileResponse.headers()['content-disposition'], /attachment/i);
+    assert.deepEqual(await fileResponse.body(), png);
+    await preview.getByRole('button', { name: /Fechar/ }).click();
+
+    // Saving another edit must not resend the already persisted file.
+    await page.locator('[data-expense-field=observation]').fill('Edit with an existing receipt');
+    const [resaved] = await Promise.all([
+      waitPost(page, api + travel + 'save/'),
+      page.locator('[data-create=save]').click(),
+    ]);
+    await json(resaved);
+    await page.waitForURL('**/#reports');
+    await openExpenses();
+    const resavedExpense = (await get(page, travel + 'edit/')).data.report.despesas[0];
+    assert.equal(resavedExpense.observacoes, 'Edit with an existing receipt');
+    assert.equal(resavedExpense.files.length, 1);
+    assert.equal(resavedExpense.files[0].id, file.id);
+    assert.equal(resavedExpense.files[0].download, file.download);
+    await page.getByText(receiptName, { exact: true }).waitFor();
+
+    page.once('dialog', dialog => dialog.accept());
+    const [removed] = await Promise.all([
+      waitPost(page, new URL(file.remove, base).href),
+      page.getByRole('button', { name: 'Remover ' + receiptName }).click(),
+    ]);
+    assert.equal((await json(removed)).success, true);
+    await page.getByText(receiptName, { exact: true }).waitFor({ state: 'detached' });
+    await page.reload();
+    await page.locator('[data-create=stage-expenses]').first().click();
+    const after = (await get(page, travel + 'edit/')).data.report.despesas[0];
+    assert.equal(after.id, expense.id);
+    assert.deepEqual(after.files, []);
+    assert.equal((await page.request.get(new URL(href, base).href)).status(), 404);
+  } finally {
+    await browser.close();
+  }
+});
