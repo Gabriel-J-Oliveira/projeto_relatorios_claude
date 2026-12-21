@@ -226,3 +226,11 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
   enviadas em texto no chat.
 - Nenhuma alteração foi feita na produção. O serviço `rv-v2` permaneceu ativo,
   e a página de login respondeu HTTP 200 após a publicação.
+- A configuração e a unidade Redis isolada foram publicadas pelo commit
+  `3656602d14caf11a86d888ece7ff31677a8d7649`; `/opt/rv-v2/REVISION` aponta
+  para esse SHA. O sistema e o cache estavam ativos na verificação, e o login
+  foi reaberto no Chrome DevTools: formulário de acesso restrito renderizado,
+  HTTP 200. A sessão protegida não foi acessada.
+- A conta/segredo de API, chave Geoapify e credencial de login de homologação
+  não foram encontrados no ambiente autorizado desta sessão; nenhum valor de
+  segredo foi inspecionado ou copiado.
