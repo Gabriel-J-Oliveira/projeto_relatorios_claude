@@ -1,5 +1,6 @@
 // Requires an isolated Django instance with two clients, a technician,
 // a municipality in PR, and a user allowed to create, review and reopen test RVs.
+// An optional RV_V2_TEST_CLIENT_IDS makes the client pair deterministic.
 const { chromium } = require('playwright');
 const { randomUUID } = require('node:crypto');
 const assert = require('node:assert/strict');
@@ -22,6 +23,16 @@ async function login(browser) {
   // Do not load external assets or follow a login redirect outside this fixture.
   await page.route('**/*', route => new URL(route.request().url()).origin === base.origin
     ? route.continue() : route.abort());
+  if (process.env.RV_V2_TEST_SESSION) {
+    assert(publishedHomol, 'Session injection is restricted to the explicit RV-v2 homol target.');
+    await page.context().addCookies([{
+      name: 'rv_v2_session', value: process.env.RV_V2_TEST_SESSION,
+      domain: base.hostname, path: '/rv-v2/', secure: true, httpOnly: true, sameSite: 'Lax',
+    }]);
+    await page.goto(url('analytics-lab/#overview'));
+    await page.locator('#main-scroll').waitFor();
+    return page;
+  }
   await page.goto(url('login/'));
   await page.getByLabel(/Usu.rio/).fill(username);
   await page.getByLabel('Senha').fill(password);
@@ -44,13 +55,54 @@ function waitPost(page, path) {
     new URL(response.url()).pathname === new URL(url(path)).pathname);
 }
 
+test('integrated shell and read APIs remain available under the authorized homol profile', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await login(browser);
+    const paths = [
+      'dashboard/', 'dashboard/?detail=operational', 'dashboard/?detail=financial',
+      'travel/', 'travel/catalog/', 'legacy/', 'directory/customers/',
+      'directory/technicians/', 'directory/advances/', 'users/', 'help/', 'maintenance/logs/',
+    ];
+    for (const path of paths) await get(page, path);
+    const dashboard = await get(page,
+      'dashboard/?data_inicio=2025-01-01&data_fim=2027-01-01');
+    assert(dashboard.filter_options.financial_available);
+    const clientId = dashboard.filter_options.clients[0]?.id;
+    const technicianId = dashboard.filter_options.technicians[0]?.id;
+    const status = dashboard.filter_options.statuses[0]?.value;
+    assert(clientId && technicianId && status, 'Dashboard filter options are incomplete.');
+    const filters = new URLSearchParams({
+      data_inicio: '2025-01-01', data_fim: '2027-01-01', cliente: clientId,
+      tecnico: technicianId, status,
+    });
+    await get(page, 'dashboard/?' + filters);
+    for (const route of ['overview', 'reports', 'legacy', 'advances', 'technicians',
+      'customers', 'users', 'access', 'help', 'maintenance']) {
+      await page.goto(url('analytics-lab/#' + route));
+      await page.locator('#main-scroll').waitFor();
+      assert.equal(new URL(page.url()).hash, '#' + route);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      'Integrated shell overflows horizontally at mobile width.');
+  } finally {
+    await browser.close();
+  }
+});
+
 async function seedReport(page, action) {
   const catalog = await get(page, 'travel/catalog/');
   const city = catalog.municipalities.find(item => item.uf === 'PR');
-    const tech = catalog.technicians[0], clients = catalog.clients.filter(item=>Number(item.valor_km)>0).slice(0, 2);
-  assert(city && tech && clients.length === 2, 'Missing isolated catalog fixtures.');
+  const tech = catalog.technicians[0], clients = catalog.clients.slice(0, 2);
+  const configured = new Set((process.env.RV_V2_TEST_CLIENT_IDS || '').split(',').map(id => id.trim()).filter(Boolean));
+  const selected = configured.size
+    ? catalog.clients.filter(client => configured.has(String(client.id)))
+    : clients;
+  assert(city && tech && selected.length === 2,
+    'Missing isolated catalog fixtures; check RV_V2_TEST_CLIENT_IDS.');
   const title = 'Browser DI-03C ' + randomUUID().slice(0, 8), day = '2025-12-16';
-  const ids = clients.map(client => client.id).join(',');
+  const ids = selected.map(client => client.id).join(',');
   const csrf = await page.evaluate(() => window.LAB_BOOTSTRAP.csrfToken);
   const response = await page.request.post(url(api + 'travel/create/'), {
     maxRedirects: 0,
@@ -60,8 +112,8 @@ async function seedReport(page, action) {
     },
     multipart: {
       request_id: randomUUID(), acao: action, tipo_relatorio: 'operacional', tipo_reembolso: 'reembolsavel',
-      cliente: String(clients[0].id), clientes_relatorio: ids,
-      ...Object.fromEntries(clients.map(client => ['motivo_cliente_' + client.id, title])),
+      cliente: String(selected[0].id), clientes_relatorio: ids,
+      ...Object.fromEntries(selected.map(client => ['motivo_cliente_' + client.id, title])),
       tecnico_responsavel: String(tech.id), tecnico_reembolso: String(tech.id),
       data_inicio: day, data_fim: day, motivo: title,
       municipio_atendimento: String(city.id), cidade_atendimento: city.nome, uf_atendimento: city.uf,
@@ -148,8 +200,23 @@ test('review persists partial value, removal, restoration, allocation, approval 
     assert.equal(approved.record.status, 'Aprovado');
     assert.equal(approved.final.source, 'snapshot');
     assert.equal(approved.final.approved, 2515);
+    const consultation = await get(page, 'travel/' + rv.id + '/consultation/');
+    assert.equal(consultation.data.source, 'snapshot');
+    assert(consultation.data.documents.some(file => file.label === 'PDF interno'));
+    assert(consultation.data.documents.some(file => file.label === 'ZIP de clientes'));
+    for (const document of consultation.data.documents) {
+      const response = await page.request.get(new URL(document.url, base).href);
+      assert.equal(response.status(), 200, document.label);
+      assert.match(response.headers()['content-type'], /pdf|zip/i, document.label);
+    }
 
     await page.goto(url('analytics-lab/#reports/view/' + rv.id));
+    await page.locator('#financial-consultation-title').waitFor();
+    assert.match(await page.locator('#financial-consultation-title').innerText(), /Prestação de contas/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      'Final consultation overflows horizontally at mobile width.');
+    await page.setViewportSize({ width: 1440, height: 900 });
     page.once('dialog', dialog => dialog.accept());
     await action(api + review, () => page.locator('[data-reopen-report], [data-fc-action=reopen]').click());
     await page.waitForURL('**/#reports/review/' + rv.id);
