@@ -483,3 +483,16 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
 - Nenhuma configuração, conta, registro, snapshot, migration ou serviço da
   produção foi alterado. `rv-v2` permaneceu isolado; o backup pré-unificação
   está disponível para recuperação, se necessária.
+- Publicação final da reconciliação: commit
+  `ee9f9d3f5bd67d14df66a87372f9929e532ad3a0`, enviado a
+  `origin/codex/di-03b` e implantado em `/opt/rv-v2/app`. O arquivo
+  `/opt/rv-v2/REVISION` registra o SHA completo. A migration `0068` já estava
+  aplicada; `manage.py check` passou e somente o serviço isolado `rv-v2` foi
+  reiniciado. Pós-deploy: serviço ativo; página autenticada do diretório de
+  clientes recarregada no navegador; catálogo de novos relatórios respondeu
+  HTTP 200 com os canônicos 49/666 e sem os aliases 189/814/293/888; endpoint
+  protegido de PDFs redireciona anonimamente para `/rv-v2/login/`, como
+  esperado. O asset servido `directory.mjs` respondeu HTTP 200 e seu SHA-256
+  (`be00b373c8db38c0710e3c6632ff2daffcfad352188968bb79927e5e9b2e2bba`)
+  corresponde ao arquivo publicado. A branch está limpa e sincronizada com
+  `origin/codex/di-03b`.
