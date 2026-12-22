@@ -150,6 +150,47 @@ class CorporateReportApiTests(TestCase):
                 }],
         }
 
+    def test_corporate_review_permissions_versions_and_settlement(self):
+        self.grant(self.user, CodigoPermissao.RELATORIOS_VISUALIZAR)
+        data = self.request_data()
+        doc = criar_solicitacao_corporativa(origem="despesas_avulsas", modalidade="alimentacao",
+                                             criado_por=self.user, dados_formulario=data)
+        send = reverse("relatorios:corporate_request_submit", args=[doc.pk])
+        self.assertEqual(self.client.post(send).status_code, 200)
+        path = reverse("relatorios:corporate_review", args=[doc.pk])
+        record = self.client.get(path).json()
+        def post(action, expected=200, **args):
+            response = self.client.post(path, {"action": action, "version": record["updatedAt"],
+                                                "note": "Teste", **args}, content_type="application/json")
+            self.assertEqual(response.status_code, expected, response.content[:200])
+            if expected == 200:
+                record.update(response.json())
+        post("approve", 403)
+        for code in ("financeiro.acessar", "financeiro.alterar_valores", "financeiro.alterar_itens",
+                     "relatorios.aprovar", "relatorios.rejeitar", "relatorios.reabrir", "relatorios.devolver_ajuste"):
+            self.grant(self.user, code)
+        line = record["lines"][0]["id"]
+        post("approve", 400)
+        post("partial", 400, item=line, amount="42.36")
+        post("remove", item=line)
+        post("restore", item=line)
+        post("partial", item=line, amount="32.10")
+        post("approve", 409, version="anterior")
+        post("approve")
+        self.assertEqual(record["summary"]["balance"], "32.10")
+        self.assertEqual(record["summary"]["removed"], "10.25")
+        post("accept", 403, item=line)
+        post("reopen")
+        post("adjust")
+        self.assertEqual(self.client.post(send).status_code, 200)
+        record.update(self.client.get(path).json())
+        self.assertIsNone(record["lines"][0]["decision"])
+        post("reject")
+        self.assertEqual(record["summary"]["approved"], "0.00")
+        self.assertIsNone(record["summary"]["balance"])
+        self.client.force_login(self.other)
+        self.assertIn(self.client.get(path).status_code, (403, 404))
+
     def test_draft_is_persisted_and_submission_creates_independent_request(self):
         response = self.client.post(
             reverse("relatorios:corporate_requests"),
@@ -461,6 +502,17 @@ class CorporateReportApiTests(TestCase):
         attachment = SolicitacaoCorporativa.objects.get(pk=request_id).anexos.get()
         self.addCleanup(lambda: attachment.arquivo.delete(save=False))
         self.assertEqual(attachment.chave_formulario, "stable-meal-key")
+        self.grant(self.user, CodigoPermissao.RELATORIOS_VISUALIZAR)
+        self.grant(self.user, CodigoPermissao.FINANCEIRO_ACESSAR)
+        self.grant(self.user, CodigoPermissao.RELATORIOS_DEVOLVER_AJUSTE)
+        send = reverse("relatorios:corporate_request_submit", args=[request_id])
+        result = self.client.post(send).json()
+        path = reverse("relatorios:corporate_review", args=[request_id])
+        self.assertEqual(self.client.post(path, {"action": "adjust", "version": result["updatedAt"],
+                                                "note": "Complementar"}, content_type="application/json").status_code, 200)
+        self.assertEqual(self.client.post(send).status_code, 200)
+        attachment.refresh_from_db()
+        self.assertEqual(attachment.item.chave_formulario, "stable-meal-key")
 
         preview = self.client.get(reverse(
             "relatorios:corporate_attachment_preview", args=[request_id, attachment.pk]

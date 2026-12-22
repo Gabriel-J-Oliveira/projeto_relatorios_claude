@@ -407,7 +407,7 @@ def criar_solicitacao_corporativa(*, origem, modalidade, criado_por, dados_formu
 @transaction.atomic
 def atualizar_rascunho(solicitacao, payload, *, ator):
     locked = SolicitacaoCorporativa.objects.select_for_update().get(pk=solicitacao.pk)
-    if locked.status != StatusSolicitacaoCorporativa.RASCUNHO:
+    if locked.status not in (StatusSolicitacaoCorporativa.RASCUNHO, StatusSolicitacaoCorporativa.AJUSTE):
         raise SolicitacaoCorporativaError("A solicitação não está em estado editável.")
     cleaned = limpar_campos_horario(payload)
     before = locked.dados_formulario if isinstance(locked.dados_formulario, dict) else {}
@@ -425,7 +425,7 @@ def atualizar_rascunho(solicitacao, payload, *, ator):
 @transaction.atomic
 def enviar_para_conferencia(solicitacao, *, ator=None):
     locked = SolicitacaoCorporativa.objects.select_for_update().get(pk=solicitacao.pk)
-    if locked.status != StatusSolicitacaoCorporativa.RASCUNHO:
+    if locked.status not in (StatusSolicitacaoCorporativa.RASCUNHO, StatusSolicitacaoCorporativa.AJUSTE):
         raise SolicitacaoCorporativaError("A solicitação não está em estado editável.")
     data = locked.dados_formulario
     owner, company, starts, ends, participants, items = validar_e_normalizar(data, locked.origem, locked.modalidade)
@@ -445,6 +445,10 @@ def enviar_para_conferencia(solicitacao, *, ator=None):
     locked.full_clean(exclude=["participantes"], validate_unique=False)
     locked.save()
     locked.participantes.set(participants)
+    # Rebuilding draft lines must not cascade-delete their receipts.
+    if locked.anexos.exclude(chave_formulario__in=[i["chave_formulario"] for i in items]).exists():
+        raise SolicitacaoCorporativaError("Há comprovantes sem lançamento. Revise os anexos.")
+    locked.anexos.update(item=None)
     locked.itens.all().delete()
     pending_items = [ItemSolicitacaoCorporativa(solicitacao=locked, **item) for item in items]
     for item in pending_items:
@@ -454,12 +458,13 @@ def enviar_para_conferencia(solicitacao, *, ator=None):
     for attachment in locked.anexos.all():
         attachment.item = items_by_key.get(attachment.chave_formulario)
         attachment.save(update_fields=["item"])
+    previous = locked.status
     locked.status = StatusSolicitacaoCorporativa.CONFERENCIA
     locked.enviado_em = timezone.now()
     locked.save(update_fields=["status", "enviado_em", "atualizado_em"])
     HistoricoSolicitacaoCorporativa.objects.create(
         solicitacao=locked, ator=ator, evento="enviada_para_conferencia",
-        detalhes={"status_anterior": StatusSolicitacaoCorporativa.RASCUNHO, "status_novo": locked.status,
+        detalhes={"status_anterior": previous, "status_novo": locked.status,
                   "itens": len(persisted_items), "valor_solicitado": str(sum((item.valor_solicitado for item in persisted_items), Decimal("0.00")))},
     )
     return locked

@@ -35,7 +35,7 @@ const nav={
   clients:['Clientes','building-2','Histórico operacional, custos atribuídos e deslocamentos por cliente.'],
   explorer:['Explorador','compass','Métricas, agrupamentos e registros em uma análise.'],
 };
-import {directory} from './directory.mjs?v=8';
+import {directory} from './directory.mjs?v=10';
 import {labNavigation} from './access-lab.mjs';
 const allowed=integrated
   ?Object.fromEntries((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,true]))
@@ -2230,7 +2230,7 @@ function showReportCreate(id=null){
   workspaceURL(id?'reports/edit/'+id:'reports/create');
   reportCreationWorkspace.show(id);
 }
-function showCorporateRequests(){
+function showCorporateRequests(id=''){
   reportRequest++;
   document.documentElement.classList.remove('report-create-active');
   state.workspace='reports';
@@ -2250,8 +2250,8 @@ function showCorporateRequests(){
   positionSidebarSelection();stopViewMotion();
   $('crumb').textContent='Solicitações corporativas';
   $('main-scroll').scrollTo({top:0,behavior:'instant'});
-  showOffice('corporate-requests');
-  workspaceURL('reports/corporate');
+  showOffice('corporate-requests',id);
+  workspaceURL('reports/corporate'+(id?'/'+id:''));
 }
 function showLivingReport(){
   document.documentElement.classList.remove('report-create-active');
@@ -2811,7 +2811,7 @@ function restoreIntegratedRoute(){
     else if(/^reports\/edit\/\d+$/.test(destination))showReportCreate(Number(destination.split('/').at(-1)));
     else if(/^reports\/review\/\d+$/.test(destination))showFinancialReview({id:Number(destination.split('/').at(-1))});
     else if(/^reports\/(view|consult)\/\d+$/.test(destination))showIntegratedReport(Number(destination.split('/').at(-1)));
-    else if(destination==='reports/corporate'&&route)showCorporateRequests();
+    else if(/^reports\/corporate(?:\/\d+)?$/.test(destination)&&allowed.corporate_list)showCorporateRequests(destination.split('/')[2]);
     else if(/^reports\/create\/casual-(food|hotel|parking|uber|km)$/.test(destination)&&allowed.casual_create)selectWorkspace('studio',destination.split('/').pop());
     else if(destination==='reports/create/partners'&&allowed.partners_create)selectWorkspace('studio','partners');
     else navigate(Object.hasOwn(nav,destination)?destination:'overview');

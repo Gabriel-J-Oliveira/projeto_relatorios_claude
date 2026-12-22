@@ -1,5 +1,6 @@
 import {permissions,labUsers,labNavigation} from './access-lab.mjs';
-import {formStudio} from './form-studio.mjs';
+import {formStudio} from './form-studio.mjs?v=4';
+import {corporateWorkspace} from './corporate.mjs?v=2';
 import {maintenance} from './maintenance-lab.mjs?v=3';
 import {integratedAdministration} from './administration.mjs?v=3';
 
@@ -47,55 +48,7 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
     page=key;query='';filter='';limit=30;
     const shared={root,read,save,esc,icon,icons,btn,heading,field,modal,mount,records,openDestination};
     if(integrated&&['help','users','access'].includes(key))return integratedAdministration(shared,key,flow);
-    if(key==='corporate-requests'){
-      const modalities=[['','Todas as modalidades'],['alimentacao','Alimentação'],['hotel','Hospedagem'],['estacionamento','Estacionamento'],['uber','Uber'],['quilometragem','Quilometragem'],['clientes_parceiros','Clientes e Parceiros']];
-      const statuses=[['','Todos os status'],['rascunho','Rascunho'],['conferencia_pendente','Conferência pendente'],['ajuste_pendente','Ajuste pendente'],['aprovado','Aprovado'],['rejeitado','Rejeitado']];
-      let filters={q:'',modalidade:'',inicio:'',fim:'',colaborador:'',status:''};
-      let results=[];
-      const money=value=>Number(value||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-      const labelStatus=value=>statuses.find(([key])=>key===value)?.[1]||value;
-      const draw=()=>{
-        const output=root.querySelector('.corporate-results');
-        if(!results.length){output.innerHTML='<div class="office-empty">Nenhuma solicitação corporativa encontrada neste recorte.</div>';return}
-        output.innerHTML=`<div class="office-caption">${results.length} solicitações visíveis · dados filtrados pelo servidor</div><div class="corporate-table-wrap"><table class="corporate-table"><thead><tr><th>Identificador</th><th>Modalidade</th><th>Colaborador</th><th>Atualização</th><th>Status</th><th class="numeric">Itens</th><th class="numeric">Solicitado</th><th></th></tr></thead><tbody>${results.map(item=>`<tr><td><strong>${esc(item.identifier)}</strong></td><td>${esc(item.modalityLabel)}</td><td>${esc(item.beneficiary||item.creator||'Não designado')}</td><td>${new Date(item.updatedAt).toLocaleDateString('pt-BR')}</td><td>${esc(labelStatus(item.status))}</td><td class="numeric">${item.itemCount}</td><td class="numeric">${money(item.requestedTotal)}</td><td><button type="button" class="button" data-do="detail:${item.id}">Consultar</button></td></tr>`).join('')}</tbody></table></div>`;
-      };
-      const load=async()=>{
-        const output=root.querySelector('.corporate-results');output.innerHTML='<p role="status">Consultando solicitações...</p>';
-        try{
-          const params=new URLSearchParams(Object.entries(filters).filter(([,value])=>value));
-          const response=await fetch((window.LAB_BOOTSTRAP?.urlPrefix||'')+'/relatorios/corporativas/api/?'+params,{credentials:'same-origin',headers:{Accept:'application/json'}});
-          const data=await response.json();
-          if(!response.ok||!data.ok)throw new Error(data.error||'Não foi possível consultar as solicitações.');
-          results=data.items||[];draw();
-        }catch(error){output.innerHTML=`<p role="alert">${esc(error.message||'Falha ao consultar. Entre novamente no ERP e tente de novo.')}</p>`}
-      };
-      mount(heading('Solicitações corporativas','Despesas avulsas e relatórios de Clientes e Parceiros',btn('back','Voltar aos relatórios','arrow-left'))+
-        '<section class="office-paper corporate-query"><form class="corporate-filters" aria-label="Filtros das solicitações">'+
-        '<label>Identificador ou colaborador<input name="q" type="search" placeholder="DA-0001 ou nome"></label>'+
-        '<label>Modalidade<select name="modalidade">'+modalities.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')+'</select></label>'+
-        '<label>Colaborador<input name="colaborador" type="search" placeholder="Nome ou usuário"></label>'+
-        '<label>Status<select name="status">'+statuses.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')+'</select></label>'+
-        '<label>Período inicial<input name="inicio" type="date"></label><label>Período final<input name="fim" type="date"></label>'+
-        '<div class="corporate-filter-actions"><button class="primary" type="submit">Aplicar filtros</button><button type="reset" class="button">Limpar</button></div></form><div class="corporate-results" aria-live="polite"></div></section>',
-        async(op,id)=>{
-          if(op==='back')return openDestination('reports');
-          if(op==='detail'){
-            const item=results.find(row=>row.id===Number(id));if(!item)return;
-            const lines=Array.isArray(item.data?.lines)?item.data.lines:Object.values(item.data?.categories||{}).flat();
-            const history=(item.history||[]).map(event=>`<li><b>${esc(event.event.replaceAll('_',' '))}</b><small>${new Date(event.at).toLocaleString('pt-BR')} · ${esc(event.actor)}</small></li>`).join('');
-            modal(item.identifier,`<dl><dt>Modalidade</dt><dd>${esc(item.modalityLabel)}</dd><dt>Status</dt><dd>${esc(labelStatus(item.status))}</dd><dt>Criador</dt><dd>${esc(item.creator)}</dd><dt>Beneficiário</dt><dd>${esc(item.beneficiary||'Não designado')}</dd><dt>Itens registrados</dt><dd>${item.itemCount}</dd><dt>Valor solicitado</dt><dd>${money(item.requestedTotal)}</dd></dl><h3>Histórico</h3><ul>${history||'<li>Sem eventos registrados.</li>'}</ul><h3>Itens</h3><ul>${lines.map(line=>`<li>${esc(line.category||item.modalityLabel)} · ${esc(line.why||line.place||'Lançamento')} · ${esc(line.amount||'Valor em preenchimento')}</li>`).join('')}</ul>`,null,'Fechar');
-            return;
-          }
-        });
-      const form=root.querySelector('.corporate-filters');
-      root.onsubmit=event=>{
-        if(event.target!==form)return;event.preventDefault();filters=Object.fromEntries(new FormData(form));
-        if(filters.inicio&&filters.fim&&filters.fim<filters.inicio){root.querySelector('.corporate-results').innerHTML='<p role="alert">O período final deve ser igual ou posterior ao inicial.</p>';return}
-        load();
-      };
-      form.addEventListener('reset',()=>{queueMicrotask(()=>{filters={q:'',modalidade:'',inicio:'',fim:'',colaborador:'',status:''};load()})});
-      load();return;
-    }
+    if(key==='corporate-requests')return corporateWorkspace(shared,flow);
     if(key==='users'){
       const users=labUsers(read),canManage=labNavigation(read).access;
       const draw=()=>{

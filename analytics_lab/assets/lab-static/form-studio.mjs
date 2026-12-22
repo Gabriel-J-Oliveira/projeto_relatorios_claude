@@ -35,7 +35,7 @@ const serverReferences={};
 let attachmentLimits={perFileBytes:10*1024**2,totalBytes:1024**3};
 const corporateApiRoot=(window.LAB_BOOTSTRAP?.urlPrefix||'')+'/relatorios/corporativas/api/';
 function csrfToken(){const name=(window.LAB_BOOTSTRAP?.csrfCookieName||'csrftoken')+'=';return document.cookie.split(';').map(part=>part.trim()).find(part=>part.startsWith(name))?.slice(name.length)||''}
-async function corporateApi(path='',options={}){
+export async function corporateApi(path='',options={}){
   const headers=new Headers(options.headers||{});
   if(options.body&&!headers.has('Content-Type')&&!(options.body instanceof FormData))headers.set('Content-Type','application/json');
   if(!['GET','HEAD'].includes((options.method||'GET').toUpperCase()))headers.set('X-CSRFToken',csrfToken());
@@ -66,8 +66,10 @@ async function loadCorporateDraft(flow){
     if(Array.isArray(catalog.technicians))people=catalog.technicians.map(person=>person.nome);
     if(catalog.companies?.length)companies=catalog.companies.map(company=>company.label);
     const modality=apiModality(flow);
-    const saved=await corporateApi(`?origem=${encodeURIComponent(origin)}&modalidade=${encodeURIComponent(modality)}`);
-    const latest=saved.items.find(item=>item.status==='rascunho');
+    const target=new URLSearchParams(location.hash.split('?')[1]).get('request');
+    const saved=target?{items:target==='new'?[]:[await corporateApi(Number(target)+'/')]}:await corporateApi(`?origem=${encodeURIComponent(origin)}&modalidade=${encodeURIComponent(modality)}`);
+    const latest=saved.items.find(item=>item.editable&&item.modality===modality);
+    if(target&&target!=='new'&&!latest)return {available:true,denied:true};
     if(!latest)return {available:true,data:null,kmRate:catalog.kmReimbursementRate,attachmentLimits:catalog.attachmentLimits};
     serverDraftIds[flow]=latest.id;
     serverReferences[flow]=latest.identifier;
@@ -179,7 +181,7 @@ export async function formStudio({root,esc,btn,field,icon,icons,mount,modal,open
   }
   if(apiState.attachmentLimits)attachmentLimits=apiState.attachmentLimits;
   if(!marker.isConnected)return;
-  if(!drafts[activeFlow]){
+  if(backendEnabled||!drafts[activeFlow]){
     try{
       const integrated=Boolean(window.LAB_BOOTSTRAP?.integrated);
       if(!integrated)await splitLegacyCasualDraft();

@@ -1,4 +1,7 @@
 import json
+from django.db import transaction
+from django.views.decorators.cache import never_cache
+from .services import corporate_review as review
 from pathlib import Path
 
 from django.conf import settings
@@ -88,7 +91,7 @@ def _pode_acessar_solicitacao(user, item):
         return False
     return bool(
         item.criado_por_id == user.pk
-        and item.status == StatusSolicitacaoCorporativa.RASCUNHO
+        and item.status in EDITABLE
         and item.origem in CAPACIDADE_POR_ORIGEM
         and usuario_tem_permissao(user, CAPACIDADE_POR_ORIGEM[item.origem])
     )
@@ -101,7 +104,72 @@ def _owned_request(request, pk):
     return item
 
 
-def _serialize(item):
+EDITABLE = (StatusSolicitacaoCorporativa.RASCUNHO, StatusSolicitacaoCorporativa.AJUSTE)
+
+
+@never_cache
+@login_required
+@exigir_acesso_erp
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def corporate_review(request, pk):
+    doc = get_object_or_404(SolicitacaoCorporativa.objects.select_for_update(), pk=pk)
+    user = request.user
+    if not _pode_acessar_solicitacao(user, doc):
+        raise Http404
+    if user.pk != doc.criado_por_id and not usuario_tem_permissao(user, CodigoPermissao.FINANCEIRO_ACESSAR):
+        raise PermissionDenied
+    if request.method == "POST":
+        try:
+            body = _json_body(request)
+            if body.get("version") != doc.atualizado_em.isoformat():
+                return _response_error("Solicitação alterada. Reabra antes de decidir.", 409)
+            review.decide(doc, user, body)
+        except ValueError as exc:
+            return _response_error(exc)
+    if request.GET.get("search"):
+        term = request.GET["search"].strip()
+        cities = review.Municipio.objects.filter(ativo=True, nome__istartswith=term).order_by("nome", "uf")[:20]
+        return JsonResponse({"cities": list(cities.values("nome", "uf", "codigo_ibge"))})
+    saved = review.decisions(doc)
+    record = _serialize(doc, user)
+    record["history"] = []
+    for event in doc.historico.select_related("ator").order_by("-pk"):
+        details = event.detalhes
+        decision = details.get("decisions", {}).get(details.get("item"), {})
+        record["history"].append(dict(event=details.get("action", event.evento), at=event.criado_em,
+                                      actor=str(event.ator or "Sistema"), note=details.get("note"),
+                                      item=details.get("item"), amount=decision.get("amount")))
+    lines = []
+    for line in doc.itens.order_by("ordem"):
+        entry = saved.get(str(line.pk))
+        city = request.GET.get("city", "") if request.GET.get("item") == str(line.pk) else ""
+        if doc.status in (StatusSolicitacaoCorporativa.APROVADO, StatusSolicitacaoCorporativa.REJEITADO):
+            rule = (entry or {}).get("policy")
+        elif line.data:
+            try:
+                rule = entry["policy"] if entry and not city else review.policy(doc, line, city)
+            except ValueError:
+                return _response_error("Município inválido.")
+        else:
+            rule = None
+        lines.append(dict(id=line.pk, category=line.get_categoria_display(), date=line.data,
+                          place=line.local, origin=line.origem, destination=line.destino,
+                          description=line.descricao, notes=line.observacoes, payer=line.get_pagador_display(),
+                          document=f"{line.tipo_documento} {line.numero_documento}".strip(),
+                          initial=line.hodometro_inicial, final=line.hodometro_final, km=line.km_percorrido,
+                          rate=line.tarifa_km_snapshot, driver=line.condutor, amount=line.valor_solicitado,
+                          start=line.entrada_hospedagem, end=line.saida_hospedagem,
+                          nights=(line.saida_hospedagem-line.entrada_hospedagem).days if line.entrada_hospedagem and line.saida_hospedagem else None,
+                          policy=rule, decision=entry, files=[
+                              dict(name=a.nome_original, type=a.tipo_mime,
+                                   url=reverse("relatorios:corporate_attachment_preview", args=[pk, a.pk]))
+                              for a in doc.anexos.filter(chave_formulario=line.chave_formulario)]))
+    return JsonResponse(dict(**record, lines=lines, actions=review.actions(user, doc),
+                             statusLabel=doc.get_status_display(), team=list(doc.participantes.values_list("nome", flat=True))))
+
+
+def _serialize(item, user=None):
     attachments = list(item.anexos.all())
     data = dict(item.dados_formulario or {})
     by_key = {}
@@ -133,9 +201,13 @@ def _serialize(item):
         key = str(row.get("id") or row.get("key") or f"item-{index + 1}")
         row["id"] = key
         row["files"] = by_key.get(key, [])
-    from django.db.models import Sum
-    totals = item.itens.aggregate(total=Sum("valor_solicitado"))
+    lines = list(item.itens.all())
+    finance = user and (item.criado_por_id == user.pk or usuario_tem_permissao(user, CodigoPermissao.FINANCEIRO_ACESSAR))
     return {
+        "company": item.get_empresa_grupo_display() or data.get("company"),
+        "editable": bool(user and item.criado_por_id == user.pk and item.status in EDITABLE
+                         and usuario_tem_permissao(user, CAPACIDADE_POR_ORIGEM[item.origem])),
+        "summary": review.totals(item, lines, review.decisions(item)) if finance else None,
         "id": item.pk,
         "reference": str(item),
         "identifier": item.identificador,
@@ -149,14 +221,14 @@ def _serialize(item):
         "updatedAt": item.atualizado_em.isoformat(),
         "creator": item.criado_por.get_username(),
         "beneficiary": item.beneficiario.nome if item.beneficiario_id else "",
-        "itemCount": item.itens.count(),
-        "requestedTotal": str(totals["total"] or 0),
+        "itemCount": len(lines),
+        "requestedTotal": str(sum(i.valor_solicitado for i in lines)),
         "history": [{
             "event": entry.evento,
             "at": entry.criado_em.isoformat(),
             "actor": entry.ator.get_username() if entry.ator_id else "Sistema",
-            "details": entry.detalhes,
-        } for entry in item.historico.select_related("ator").all()[:10]],
+            "details": {k: v for k, v in entry.detalhes.items() if k != "decisions"} if finance else {},
+        } for entry in item.historico.select_related("ator").order_by("-pk")[:10]],
         "data": data,
         "schemaVersion": 1,
     }
@@ -237,11 +309,9 @@ def corporate_requests(request):
                            Q(criado_por__username__icontains=termo) | Q(criado_por__first_name__icontains=termo) |
                            Q(criado_por__last_name__icontains=termo))
         visible = []
-        for item in qs.order_by("-atualizado_em", "-pk")[:250]:
+        for item in qs.order_by("-atualizado_em", "-pk").prefetch_related("itens", "anexos"):
             if _pode_acessar_solicitacao(request.user, item):
-                visible.append(_serialize(item))
-            if len(visible) >= 100:
-                break
+                visible.append(_serialize(item, request.user))
         return JsonResponse({"ok": True, "schemaVersion": 1, "items": visible})
 
     try:
@@ -271,10 +341,10 @@ def corporate_requests(request):
 def corporate_request_detail(request, pk):
     item = _owned_request(request, pk)
     if request.method == "GET":
-        return JsonResponse({"ok": True, **_serialize(item)})
+        return JsonResponse({"ok": True, **_serialize(item, request.user)})
     if item.criado_por_id != request.user.pk:
         raise PermissionDenied("Somente o criador pode editar esta solicitação.")
-    if item.status != StatusSolicitacaoCorporativa.RASCUNHO:
+    if item.status not in EDITABLE:
         return _response_error("A solicitação não está em estado editável.", 409)
     _exigir_capacidade(request.user, item.origem)
     try:
@@ -312,10 +382,11 @@ def corporate_request_submit(request, pk):
 @login_required
 @exigir_acesso_erp
 @require_POST
+@transaction.atomic
 def corporate_attachment_upload(request, pk):
-    item = get_object_or_404(SolicitacaoCorporativa, pk=pk, criado_por=request.user)
+    item = get_object_or_404(SolicitacaoCorporativa.objects.select_for_update(), pk=pk, criado_por=request.user)
     _exigir_capacidade(request.user, item.origem)
-    if item.status != StatusSolicitacaoCorporativa.RASCUNHO:
+    if item.status not in EDITABLE:
         return _response_error("Não é possível alterar anexos após o envio.", 409)
     if item.modalidade == ModalidadeSolicitacaoCorporativa.QUILOMETRAGEM:
         return _response_error("Comprovantes não são permitidos em solicitações de quilometragem.", 400)
@@ -386,10 +457,11 @@ def corporate_attachment_upload(request, pk):
 @login_required
 @exigir_acesso_erp
 @require_http_methods(["DELETE"])
+@transaction.atomic
 def corporate_attachment_delete(request, pk, attachment_pk):
-    item = get_object_or_404(SolicitacaoCorporativa, pk=pk, criado_por=request.user)
+    item = get_object_or_404(SolicitacaoCorporativa.objects.select_for_update(), pk=pk, criado_por=request.user)
     _exigir_capacidade(request.user, item.origem)
-    if item.status != StatusSolicitacaoCorporativa.RASCUNHO:
+    if item.status not in EDITABLE:
         return _response_error("Não é possível alterar anexos após o envio.", 409)
     attachment = get_object_or_404(AnexoSolicitacaoCorporativa, pk=attachment_pk, solicitacao=item)
     if attachment.arquivo:

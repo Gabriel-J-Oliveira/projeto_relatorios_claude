@@ -53,6 +53,7 @@ urlpatterns = [
     path("relatorios/corporativas/api/catalogo/", corporate_reports_views.corporate_catalog, name="corporate_catalog"),
     path("relatorios/corporativas/api/", corporate_reports_views.corporate_requests, name="corporate_requests"),
     path("relatorios/corporativas/api/<int:pk>/", corporate_reports_views.corporate_request_detail, name="corporate_request_detail"),
+    path("relatorios/corporativas/api/<int:pk>/conferencia/", corporate_reports_views.corporate_review, name="corporate_review"),
     path("relatorios/corporativas/api/<int:pk>/enviar/", corporate_reports_views.corporate_request_submit, name="corporate_request_submit"),
     path("relatorios/corporativas/api/<int:pk>/anexos/", corporate_reports_views.corporate_attachment_upload, name="corporate_attachment_upload"),
     path("relatorios/corporativas/api/<int:pk>/anexos/<int:attachment_pk>/", corporate_reports_views.corporate_attachment_delete, name="corporate_attachment_delete"),
