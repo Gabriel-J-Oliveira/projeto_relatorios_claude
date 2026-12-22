@@ -483,6 +483,24 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
 - Nenhuma configuração, conta, registro, snapshot, migration ou serviço da
   produção foi alterado. `rv-v2` permaneceu isolado; o backup pré-unificação
   está disponível para recuperação, se necessária.
+
+## Limpeza de artefatos dos testes E2E
+
+Identificados por motivo, descrição de despesa e histórico: 324–335, gerados
+por test_integrated_review_browser.cjs com marcador Browser DI-03C; e fixtures
+documentados 306 (TESTE-306-246-H, validação DI-03C.1) e 309
+(TESTE-309-247-H, integração de teste). O dump completo rv_v2_homol foi
+validado em /opt/rv-v2/backups/pre-e2e-cleanup-NYAjgHPd/rv_v2_homol.dump.
+A limpeza transacional removeu os 14 registros e objetos filhos. A contagem
+final é 151 relatórios: 134 aprovados, 11 em conferência, 1 ajuste pendente,
+3 rejeitados e 2 rascunhos. Não restam marcadores nem números de teste.
+
+A rotina limpar_relatorios_e2e exige PostgreSQL de nome exato rv_v2_homol,
+é dry-run por padrão e requer --confirmar para excluir. Para os testes novos,
+exige correspondência do marcador no motivo e em todas as descrições de
+despesa. Os dois fixtures legados são correspondidos por número e motivo
+exatos. analytics_lab/run_rv_v2_e2e.sh instala trap EXIT e executa a limpeza
+mesmo em falha do runner; testes futuros usam o marcador RV-V2-E2E.
 - Publicação final da reconciliação: commit
   `ee9f9d3f5bd67d14df66a87372f9929e532ad3a0`, enviado a
   `origin/codex/di-03b` e implantado em `/opt/rv-v2/app`. O arquivo
@@ -496,3 +514,39 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
   (`be00b373c8db38c0710e3c6632ff2daffcfad352188968bb79927e5e9b2e2bba`)
   corresponde ao arquivo publicado. A branch está limpa e sincronizada com
   `origin/codex/di-03b`.
+
+## DI-DATA — Reconciliação integral da base isolada
+
+Staging restaurado de um `pg_dump` consistente da origem produtiva, sem
+`django_session`; nenhuma escrita foi feita na origem. As migrations existentes
+foram aplicadas apenas em `rv_v2_homol_fresh`, até `relatorios.0068`.
+Comparação SQL de origem e staging: 153 relatórios, 676 clientes, 126 técnicos,
+671 despesas, 236 trechos, 238 rateios de trechos, 7 adiantamentos, 683 anexos
+e 73 relatórios legados em ambos. Status dos RVs em ambos: 147 aprovados, 2
+rejeitados, 1 em conferência, 1 ajuste pendente e 2 rascunhos.
+
+O staging contém 48 usuários: os 47 IDs produtivos e a conta piloto local
+`rv-v2.tester`. Nomes, IDs, grupos/permissões e vínculos foram preservados;
+hashes de senha de origem foram inutilizados, sessões ausentes. Contas locais
+autorizadas foram mantidas/provisionadas somente na homologação. Consulta LDAP
+foi somente leitura: o piloto `gabriel.oliveira` existe e está ativo no AD;
+contas locais de homologação não existem no AD, portanto o acesso destas segue
+restrito ao login local de piloto.
+
+Os storages foram copiados para staging isolado. SHA-256 relativo por arquivo
+conferido: 885/885 comprovantes (`/home/app_relatorios_files` para
+`/var/lib/rv-v2/attachments-di-data`) e 61/61 arquivos de mídia
+(`/opt/app_relatorios/projeto_relatorios_claude/media` para
+`/var/lib/rv-v2/media-di-data`), manifests idênticos. Foram encontrados dois
+refs de anexos já ausentes na origem, ambos do legado RV 173; não foi criada
+cópia fictícia. Backups da base anterior e da origem estão preservados em
+`/opt/rv-v2/backups/di-data-bSDr7PHr/`.
+
+Regressão executada na nova base: 25 testes de `analytics_lab.tests`,
+`analytics_lab.test_consultation_payload` e do ZIP multi-cliente, todos OK;
+`manage.py check` sem problemas. Os ZIPs reais dos RVs 244, 235 e 185 foram
+abertos e comparados por SHA-256 com todos os comprovantes aplicáveis; PDFs,
+pastas por cliente e arquivos passaram na verificação. Resultados: RV 244,
+2 clientes e 7 comprovantes por cliente; RV 235, 1 cliente/17 comprovantes;
+RV 185, 2 clientes com 5 e 7 comprovantes. Nenhum comprovante de outro cliente
+foi encontrado nas pastas conferidas.

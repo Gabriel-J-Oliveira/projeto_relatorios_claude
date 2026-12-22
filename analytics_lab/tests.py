@@ -19,6 +19,7 @@ class IntegratedLabTests(SimpleTestCase):
     def test_rv_v2_aliases_only_redirect_page_reads(self):
         factory = RequestFactory()
         handler = rv_v2_page_aliases(lambda request: HttpResponse(status=204))
+        script_prefix = getattr(settings, "FORCE_SCRIPT_NAME", "").rstrip("/")
         for path, target in (
             ("/dashboard/", "#overview"),
             ("/relatorios/", "#reports"),
@@ -28,7 +29,7 @@ class IntegratedLabTests(SimpleTestCase):
             with self.subTest(path=path):
                 response = handler(factory.get(path))
                 self.assertEqual(response.status_code, 302)
-                self.assertEqual(response.url, "/analytics-lab/" + target)
+                self.assertEqual(response.url, f"{script_prefix}/analytics-lab/" + target)
         for method, path in (
             ("post", "/relatorios/novo/"),
             ("post", "/relatorios/42/editar/"),

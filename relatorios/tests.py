@@ -5763,6 +5763,95 @@ class RelatorioTecnicoFlowTests(TestCase):
         self.assertEqual(primeiro.pk, segundo.pk)
         self.assertEqual(AnexoRelatorio.objects.filter(despesa=despesa).count(), 1)
 
+    def test_zip_cliente_inclui_anexos_legados_e_multiplos_sem_vazar_entre_clientes(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+
+        from relatorios.services import pdf_cliente_service
+
+        relatorio = self.criar_relatorio("RT-2026-ZIP-CLIENTES")
+        relatorio.status = StatusRelatorio.APROVADO
+        relatorio.save(update_fields=["status"])
+        outro_cliente = Cliente.objects.create(
+            nome="Cliente Secundario",
+            cidade="Maringa",
+            uf="PR",
+        )
+        RelatorioCliente.objects.create(
+            relatorio=relatorio,
+            cliente=self.cliente,
+            ordem=0,
+            motivo_viagem="Atendimento principal",
+        )
+        RelatorioCliente.objects.create(
+            relatorio=relatorio,
+            cliente=outro_cliente,
+            ordem=1,
+            motivo_viagem="Atendimento secundario",
+        )
+
+        despesa_a = self.criar_despesa(
+            relatorio,
+            descricao="Comprovante legado e novo",
+            valor=Decimal("20.00"),
+            valor_aprovado=Decimal("20.00"),
+        )
+        DespesaCliente.objects.create(despesa=despesa_a, cliente=self.cliente)
+        legado = self.pdf_upload("legado.pdf", b"legado-cliente-a")
+        despesa_a.comprovante = legado
+        despesa_a.save(update_fields=["comprovante"])
+        anexo_novo_a = relatorio_views._criar_anexo_comprovante_adicional(
+            relatorio,
+            self.usuario_financeiro,
+            despesa_a,
+            self.pdf_upload("novo-a.pdf", b"novo-cliente-a"),
+        )
+
+        despesa_b = self.criar_despesa(
+            relatorio,
+            ordem=1,
+            descricao="Comprovante do segundo cliente",
+            valor=Decimal("30.00"),
+            valor_aprovado=Decimal("30.00"),
+        )
+        DespesaCliente.objects.create(despesa=despesa_b, cliente=outro_cliente)
+        anexo_novo_b = relatorio_views._criar_anexo_comprovante_adicional(
+            relatorio,
+            self.usuario_financeiro,
+            despesa_b,
+            self.pdf_upload("novo-b.pdf", b"novo-cliente-b"),
+        )
+
+        raiz_anexos = despesa_a.comprovante.storage.location
+        with override_settings(ANEXOS_ROOT=raiz_anexos):
+            with patch.object(pdf_cliente_service, "_render_pdf_cliente", return_value=b"%PDF-test"):
+                conteudo, gerados, ignorados = pdf_cliente_service.gerar_zip_pdfs_clientes(relatorio)
+
+        self.assertEqual(len(gerados), 2)
+        self.assertEqual(ignorados, [])
+        with ZipFile(BytesIO(conteudo)) as arquivo_zip:
+            pasta_a = pdf_cliente_service._pasta_cliente({"nome": self.cliente.nome})
+            pasta_b = pdf_cliente_service._pasta_cliente({"nome": outro_cliente.nome})
+            nomes = arquivo_zip.namelist()
+            anexos_a = sorted(nome for nome in nomes if nome.startswith(f"{pasta_a}/comprovantes/"))
+            anexos_b = sorted(nome for nome in nomes if nome.startswith(f"{pasta_b}/comprovantes/"))
+            self.assertEqual(len(anexos_a), 2)
+            self.assertEqual(len(anexos_b), 1)
+            anexo_novo_a.arquivo.open("rb")
+            conteudo_novo_a = anexo_novo_a.arquivo.read()
+            anexo_novo_a.arquivo.close()
+            anexo_novo_b.arquivo.open("rb")
+            conteudo_novo_b = anexo_novo_b.arquivo.read()
+            anexo_novo_b.arquivo.close()
+            self.assertEqual(
+                {arquivo_zip.read(nome) for nome in anexos_a},
+                {b"%PDF-1.4\nlegado-cliente-a\n%%EOF", conteudo_novo_a},
+            )
+            self.assertEqual(
+                {arquivo_zip.read(nome) for nome in anexos_b},
+                {conteudo_novo_b},
+            )
+
     def test_hash_nao_consume_upload_e_conteudo_salvo_permanece_integro(self):
         relatorio = self.criar_relatorio("RT-2026-HASH-INTEGRO")
         despesa = self.criar_despesa(relatorio)

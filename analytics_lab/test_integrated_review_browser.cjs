@@ -101,7 +101,8 @@ async function seedReport(page, action) {
     : clients;
   assert(city && tech && selected.length === 2,
     'Missing isolated catalog fixtures; check RV_V2_TEST_CLIENT_IDS.');
-  const title = 'Browser DI-03C ' + randomUUID().slice(0, 8), day = '2025-12-16';
+  // The homol cleanup command uses this explicit marker and matching expense description.
+  const title = 'RV-V2-E2E ' + randomUUID().slice(0, 8), day = '2025-12-16';
   const ids = selected.map(client => client.id).join(',');
   const csrf = await page.evaluate(() => window.LAB_BOOTSTRAP.csrfToken);
   const response = await page.request.post(url(api + 'travel/create/'), {

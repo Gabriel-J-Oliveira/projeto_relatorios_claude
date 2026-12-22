@@ -64,8 +64,14 @@
 .fc-guide{justify-content:space-between;margin:12px 0 18px;row-gap:4px}
 .fc-guide .fc-disclaimer{margin:0}
 .fc-entries,.fc-ledger{scroll-margin-top:14px}
-.fc-book{display:grid;grid-template-columns:minmax(0,1fr) clamp(314px,29%,420px);gap:18px;align-items:start}
+.fc-book{display:grid;grid-template-columns:minmax(300px,1.15fr) minmax(220px,.85fr) minmax(260px,1fr);gap:18px;align-items:stretch}
 .fc-entries,.fc-ledger,.fc-client-panel{background:var(--surface);border-radius:10px;min-width:0;overflow:hidden}
+.fc-entries{display:flex;flex-direction:column;max-height:min(76vh,900px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 58%,transparent) transparent}
+.fc-entries::-webkit-scrollbar{width:6px}
+.fc-entries::-webkit-scrollbar-track{background:transparent}
+.fc-entries::-webkit-scrollbar-thumb{border-radius:999px;background:color-mix(in srgb,var(--muted) 58%,transparent)}
+.fc-entries>.fc-entry-head{position:sticky;top:0;z-index:1}
+.fc-entry-footer{position:sticky;bottom:0;z-index:1;display:flex;justify-content:space-between;gap:10px;margin-top:auto;padding:11px 16px;background:var(--fc-finish);border-top:1px solid var(--fc-edge);font-size:12px;color:var(--muted)}
 .fc-entry-head,.fc-client-panel header{background:var(--fc-finish);justify-content:space-between;flex-wrap:wrap;padding:10px 16px;min-height:60px}
 .fc-entry-head h2,.fc-attendance h2{font-size:16px;display:flex;gap:9px;align-items:center;flex-wrap:wrap}
 .fc-entry-head h2 span{font-size:13px;font-weight:500;color:var(--muted)}
@@ -219,7 +225,7 @@ header.fc-columns{padding:13px 18px 9px;color:var(--muted);font-size:12px;font-w
 }
 @container statement (max-width:985px){
   .fc-book{grid-template-columns:1fr}
-  .fc-margin{grid-row:1;grid-template-columns:1fr 1fr;align-items:start}
+  .fc-entries{max-height:min(76vh,900px)}
   .fc-journey{grid-template-columns:minmax(0,1fr);gap:18px}
   .fc-route-map{grid-column:1;position:relative;top:auto}
   .fc-facts-body{padding:16px}

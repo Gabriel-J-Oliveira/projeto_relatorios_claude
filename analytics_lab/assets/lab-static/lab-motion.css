@@ -1,6 +1,6 @@
 :root {
   --lab-motion-overlay: 150ms;
-  --lab-motion-reveal: 150ms;
+  --lab-motion-reveal: 1000ms;
   --lab-motion-finish: 300ms;
 }
 

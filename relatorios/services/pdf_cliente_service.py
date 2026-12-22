@@ -9,11 +9,12 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
+from django.db.models import Q
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.text import slugify
 
-from relatorios.models import StatusFinanceiroItem, StatusRelatorio
+from relatorios.models import AnexoRelatorio, StatusFinanceiroItem, StatusRelatorio
 from relatorios.services.km_financeiro_service import rateios_efetivos_trecho
 from relatorios.services.snapshot_service import SnapshotError, validar_snapshot_payload
 
@@ -483,24 +484,62 @@ def _arquivo_anexo_path(nome_storage):
     return caminho if caminho.exists() and caminho.is_file() else None
 
 
-def _adicionar_anexos_cliente(arquivo_zip, pasta_cliente, itens):
+def _adicionar_anexos_cliente(arquivo_zip, pasta_cliente, relatorio, itens):
+    ids_despesas = {
+        item.origem_id
+        for item in itens
+        if item.origem_item == "despesa" and item.origem_id
+    }
+    ids_trechos = {
+        item.origem_id
+        for item in itens
+        if item.origem_item == "trecho" and item.origem_id
+    }
+    anexos_por_item = {}
+    if ids_despesas or ids_trechos:
+        anexos = AnexoRelatorio.objects.filter(relatorio=relatorio).filter(
+            Q(despesa_id__in=ids_despesas) | Q(trecho_id__in=ids_trechos)
+        ).order_by("id")
+        for anexo in anexos:
+            chave = (
+                "despesa" if anexo.despesa_id else "trecho",
+                anexo.despesa_id or anexo.trecho_id,
+            )
+            anexos_por_item.setdefault(chave, []).append(anexo)
+
     usados = set()
+    nomes_usados = set()
     for item in itens:
-        caminho = _arquivo_anexo_path(item.comprovante_path)
-        if not caminho:
-            continue
-        nome_base = item.comprovante_nome or caminho.name
         prefixo = item.origem_item or "item"
         item_id = item.origem_id or "sem-id"
-        nome_zip = f"{pasta_cliente}/comprovantes/{prefixo}_{item_id}_{nome_base}"
-        contador = 2
-        while nome_zip in usados:
-            stem = Path(nome_base).stem
-            suffix = Path(nome_base).suffix
-            nome_zip = f"{pasta_cliente}/comprovantes/{prefixo}_{item_id}_{stem}_{contador}{suffix}"
-            contador += 1
-        arquivo_zip.write(caminho, nome_zip)
-        usados.add(nome_zip)
+        candidatos = []
+        if item.comprovante_path:
+            candidatos.append((item.comprovante_path, item.comprovante_nome, "legado"))
+        chave = (item.origem_item, item.origem_id)
+        for anexo in anexos_por_item.get(chave, ()):
+            candidatos.append((anexo.arquivo.name, anexo.nome_original, f"anexo-{anexo.pk}"))
+
+        for path, nome_original, identificador in candidatos:
+            caminho = _arquivo_anexo_path(path)
+            if not caminho:
+                continue
+            caminho_resolvido = caminho.resolve()
+            if caminho_resolvido in usados:
+                continue
+            usados.add(caminho_resolvido)
+            nome_base = Path(nome_original or caminho.name).name
+            nome_zip = f"{pasta_cliente}/comprovantes/{prefixo}_{item_id}_{identificador}_{nome_base}"
+            contador = 2
+            while nome_zip in nomes_usados:
+                stem = Path(nome_base).stem
+                suffix = Path(nome_base).suffix
+                nome_zip = (
+                    f"{pasta_cliente}/comprovantes/{prefixo}_{item_id}_"
+                    f"{identificador}_{stem}_{contador}{suffix}"
+                )
+                contador += 1
+            arquivo_zip.write(caminho, nome_zip)
+            nomes_usados.add(nome_zip)
 
 
 def gerar_pdf_cliente(relatorio, cliente_id, request=None):
@@ -532,7 +571,12 @@ def gerar_zip_pdfs_clientes(relatorio, request=None):
             pasta = _pasta_cliente(contexto["cliente"])
             caminho_pdf = f"{pasta}/{filename}"
             arquivo_zip.writestr(caminho_pdf, pdf)
-            _adicionar_anexos_cliente(arquivo_zip, pasta, contexto.get("itens") or [])
+            _adicionar_anexos_cliente(
+                arquivo_zip,
+                pasta,
+                relatorio,
+                contexto.get("itens") or [],
+            )
             gerados.append(caminho_pdf)
 
     if not gerados:

@@ -181,8 +181,9 @@ export async function formStudio({root,esc,btn,field,icon,icons,mount,modal,open
   if(!marker.isConnected)return;
   if(!drafts[activeFlow]){
     try{
-      await splitLegacyCasualDraft();
-      const localSaved=await localReport(activeFlow);
+      const integrated=Boolean(window.LAB_BOOTSTRAP?.integrated);
+      if(!integrated)await splitLegacyCasualDraft();
+      const localSaved=integrated?null:await localReport(activeFlow);
       if(!marker.isConnected)return;
       drafts[activeFlow]=apiState.data||(window.LAB_BOOTSTRAP?.integrated?null:localSaved)||fresh();
     }catch{
@@ -279,14 +280,14 @@ export async function formStudio({root,esc,btn,field,icon,icons,mount,modal,open
       const incomplete=issues.length>0;
       const pair=(label,v)=>`<div><dt>${label}</dt><dd>${v}</dd></div>`;
       const subtotals=casual&&allLines.length?pair(kinds[k],km?(tariff?money(kmReimbursement):'—'):money(allLines.reduce((sum,x)=>sum+(validNumber(x.amount)?cents(x.amount):0),0))):'';
-      root.querySelector('.fs-total').innerHTML=`<small>ACERTO SIMULADO</small><h2>${esc(d.owner||'Sem beneficiário')}</h2>
+      root.querySelector('.fs-total').innerHTML=`<small>${backendEnabled?'RESUMO DA SOLICITAÇÃO':'ACERTO SIMULADO'}</small><h2>${esc(d.owner||'Sem beneficiário')}</h2>
       <dl>${pair('Lançamentos',allLines.length)}${subtotals}
       ${hasKm?pair('Percorrido',number(km100/100)+' km')+pair('Política empresarial',tariff?numberRate(d.rate)+' / km':'Pendente'):''}
       ${partners?pair('Pago pelo colaborador',money(own))+pair('Pago pela empresa',money(paid))+pair('Custo total estimado',money(own+paid)):''}
       ${partners?pair('Adiantamento',money(advanced)):''}
       ${pair('Comprovantes',allLines.reduce((n,x)=>n+x.files.length,0))}</dl>
       <div class="fs-net"><small>${partners?(net<0?'Devolução estimada à empresa':net>0?'Repasse estimado ao beneficiário':'Sem saldo estimado'):'Reembolso estimado ao colaborador'}${incomplete?' · prévia parcial':''}</small><strong>${hasKm&&!tariff?'—':money(incomplete?net:Math.abs(net))}</strong></div>
-      <p role="status">${incomplete?(checking?'Revise: '+issues.join(' · '):'Preenchimento incompleto'):checking?'Conferido localmente. Nenhum envio realizado.':'Valores ilustrativos · sem envio'}</p>
+      <p role="status">${incomplete?(checking?'Revise: '+issues.join(' · '):'Preenchimento incompleto'):checking?(backendEnabled?'Dados prontos para conferência.':'Conferido localmente. Nenhum envio realizado.'):(backendEnabled?'Valores sujeitos à conferência financeira.':'Valores ilustrativos · sem envio')}</p>
       ${btn('review','Conferir dados','list-checks','primary')}${btn('draft','Salvar rascunho','save')}<small role="status" data-save></small>`;
       root.querySelectorAll('[data-line]').forEach(el=>{
         const x=d.lines[+el.dataset.line];if(!x)return;el.querySelector('[data-meter]').textContent=lineAmount(x);
@@ -332,7 +333,7 @@ export async function formStudio({root,esc,btn,field,icon,icons,mount,modal,open
         let serverResult=null;
         try{
           if(backendEnabled)serverResult=await persistCorporateDraft(activeFlow,d,finish);
-          try{await localReport(activeFlow,d,finish)}catch(error){if(!backendEnabled)throw error}
+          else await localReport(activeFlow,d,finish);
         }catch(error){
           notice.textContent=error.message||'Não foi possível salvar. Confira o espaço disponível e tente novamente.';
           return;
@@ -363,6 +364,21 @@ export async function formStudio({root,esc,btn,field,icon,icons,mount,modal,open
         modal('Utilização de anexos',`<p>${count} arquivo(s) · ${formatBytes(used)} utilizados · ${formatBytes(Math.max(0,attachmentLimits.totalBytes-used))} disponíveis</p><p>Limite por arquivo: ${formatBytes(attachmentLimits.perFileBytes)} · Limite total: ${formatBytes(attachmentLimits.totalBytes)}${backendEnabled?' · conforme servidor':' · somente demonstração local'}.</p>`,null,'Fechar');return;
       }
       if(op==='review'){
+        if(backendEnabled){
+          const notice=root.querySelector('[data-save]');
+          notice.textContent='Salvando rascunho no servidor…';
+          try{
+            const saved=await persistCorporateDraft(activeFlow,d);
+            if(!root.querySelector('.fs')?.isConnected)return;
+            serverReferences[activeFlow]=saved.identifier||saved.reference||serverReferences[activeFlow];
+            const reference=root.querySelector('.fs-identifier');
+            if(reference&&serverReferences[activeFlow])reference.textContent=serverReferences[activeFlow];
+            notice.textContent='Rascunho salvo no servidor.';
+          }catch(error){
+            notice.textContent=error.message||'Não foi possível salvar no servidor. A revisão não foi atualizada.';
+            return;
+          }
+        }
         const sections=Object.entries({[casual?kinds[k]:'Clientes e parceiros']:d.lines}).map(([category,items])=>{
           const amount=items.filter(x=>!isKm(x)&&validNumber(x.amount)).reduce((sum,x)=>sum+cents(x.amount),0);
           const body=items.length?items.map((x,index)=>`<div class="fs-review-row"><span><strong>${esc(isKm(x)?[x.origin,x.destination].filter(Boolean).join(' → ')||'Trecho sem rota':x.place||'Lançamento sem local')}</strong><small>${x.date?x.date.split('-').reverse().join('/'):'Sem data'} · ${esc(x.why||'Sem descrição')} · ${status(x)?'Pendente':'Completo'} · ${x.files.length} anexo(s)</small></span><b>${lineAmount(x)}</b></div>`).join(''):'<p class="fs-review-empty">Nenhum lançamento nesta categoria.</p>';

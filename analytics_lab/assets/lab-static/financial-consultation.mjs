@@ -478,9 +478,10 @@ export function createFinancialConsultation({root,getRecords,icon=iconMarkup,ico
 
   function entries(){
     const changes=data.expenses.filter(isAdjusted).length;
+    const proofs=data.expenses.reduce((total,item)=>total+(item.attachments||[]).length,0);
     return `<header class="fc-entry-head"><h2>${icon('receipt-text')} Despesas <span>${data.expenses.length}</span></h2>
       ${changes>0&&changes<data.expenses.length?`<button class="fc-adjustments" type="button" data-fc-action="adjustments" aria-pressed="${adjustmentsOnly}">${icon('list-filter')}Só ajustes (${changes})</button>`:''}
-      </header>${expensesMarkup()}`;
+      </header>${expensesMarkup()}<footer class="fc-entry-footer"><span>${countText(data.expenses.length,'lançamento','lançamentos')}</span><span>${countText(proofs,'comprovante','comprovantes')}</span></footer>`;
   }
 
   const events=()=>data.histories.map((event,i)=>`<li>
@@ -509,7 +510,8 @@ export function createFinancialConsultation({root,getRecords,icon=iconMarkup,ico
         ${reopen?`<button type="button" class="button" data-fc-action="reopen">${icon('rotate-ccw')} Reabrir conferência</button>`:''}</nav><p role="alert" data-fc-feedback hidden></p></div>`:''}
       <div class="fc-book">
         <div class="fc-entries">${entries()}</div>
-        <aside class="fc-margin">${clientMarkup()}${attendance()}</aside>
+        ${clientMarkup()}
+        ${attendance()}
       </div>
       ${routesMarkup()}
       ${clientLedgerMarkup()}
