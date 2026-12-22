@@ -76,7 +76,7 @@ def resolver_cliente_empresa_grupo(empresa_grupo):
         )
 
     candidatos = list(
-        Cliente.objects.filter(ativo=True)
+        Cliente.objects.filter(ativo=True, unificado_com__isnull=True)
         .filter(filtro)
         .distinct()
         .order_by("pk")
@@ -106,7 +106,7 @@ def mapa_clientes_empresa_grupo():
             "nome": associacao.cliente.nome_exibicao,
         }
         for associacao in EmpresaGrupoCliente.objects.select_related("cliente").filter(
-            cliente__ativo=True
+            cliente__ativo=True, cliente__unificado_com__isnull=True
         )
     }
 
@@ -188,7 +188,7 @@ def sync_clientes_relatorio(relatorio, cliente_ids, motivos_por_cliente=None):
     cliente_ids = normalizar_ids_clientes(cliente_ids)
     motivos_por_cliente = motivos_por_cliente or {}
     clientes_validos = list(
-        Cliente.objects.filter(pk__in=cliente_ids, ativo=True).order_by("nome")
+        Cliente.objects.filter(pk__in=cliente_ids, ativo=True, unificado_com__isnull=True).order_by("nome")
     )
     ids_validos = [cliente.pk for cliente in clientes_validos]
 

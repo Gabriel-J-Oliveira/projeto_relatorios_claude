@@ -1387,7 +1387,7 @@ class RelatorioFiltroForm(BootstrapMixin, forms.Form):
         empty_label="Todos os técnicos",
     )
     cliente = forms.ModelChoiceField(
-        queryset=Cliente.objects.filter(ativo=True).order_by(
+        queryset=Cliente.objects.filter(ativo=True, unificado_com__isnull=True).order_by(
             "nome_fantasia",
             "razao_social",
             "nome",

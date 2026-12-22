@@ -17,6 +17,13 @@ from relatorios.forms import AdiantamentoForm, ClienteForm, TecnicoForm
 from relatorios.services.autorizacao_service import exigir_acesso_erp, queryset_relatorios_visiveis
 from relatorios.services.km_financeiro_service import cliente_e_empresa_interna_grupo, filtro_empresas_internas_grupo_q
 from relatorios.services.permissoes_service import motor_central_ativo_para
+from relatorios.services.cliente_unificacao_service import (
+    sugerir_unificacoes,
+    unificar_cliente,
+    visualizar_unificacao,
+)
+from relatorios.services.clientes_valor_km_service import usuario_pode_configurar_valor_km
+from django.core.exceptions import ValidationError as DjangoValidationError
 
 
 @never_cache
@@ -62,6 +69,7 @@ def directory(request, kind, pk=None):
             "items": [_record(obj, tech, can_edit) for obj in page],
             "count": page.paginator.count, "page": page.number, "pages": page.paginator.num_pages,
             "create": can_create, "rate": can_rate,
+            "reconciliationUrl": reverse("lab_client_reconciliation") if not tech else None,
             "fields": list(form_class(**form_options).fields),
             "sectors": ([{"value": sector.pk, "label": str(sector)}
                          for sector in TecnicoForm().fields["setor"].queryset] if tech else []),
@@ -78,7 +86,7 @@ def directory(request, kind, pk=None):
         return JsonResponse({"record": _record(obj, tech, can_edit)})
 
     if request.POST.get("action") == "delete":
-        if tech or obj is None or cliente_e_empresa_interna_grupo(obj):
+        if tech or obj is None or obj.unificado_com_id or cliente_e_empresa_interna_grupo(obj):
             raise PermissionDenied
         try:
             with transaction.atomic():
@@ -86,7 +94,10 @@ def directory(request, kind, pk=None):
         except (ProtectedError, RestrictedError, ValidationError):
             return JsonResponse({"error": "O cliente possui vínculos que impedem a exclusão."}, status=409)
         return JsonResponse({"ok": True})
-    if (obj is None and not can_create) or (obj is not None and not _editable(obj, tech, can_edit)):
+    if (obj is None and not can_create) or (
+        obj is not None
+        and (not _editable(obj, tech, can_edit) or (not tech and obj.unificado_com_id))
+    ):
         raise PermissionDenied
     form = form_class(request.POST, instance=obj, **form_options)
     if form.is_valid() and (not tech or views._salvar_tecnico_local(form, user)):
@@ -107,9 +118,68 @@ def _record(obj, tech, can_edit):
                     origem="AD" if obj.possui_vinculo_ad else "Conta" if obj.possui_conta_acesso else "Local")
     else:
         data.update(valor_km=str(obj.valor_km) if obj.valor_km is not None else "",
-                    origem="Grupo" if cliente_e_empresa_interna_grupo(obj) else "API" if obj.origem_api else "Local")
-    return {**data, "id": obj.pk, "edit": _editable(obj, tech, can_edit),
-            "delete": not tech and not cliente_e_empresa_interna_grupo(obj)}
+                    origem=("Unificado" if obj.unificado_com_id else
+                            "Grupo" if cliente_e_empresa_interna_grupo(obj) else "API" if obj.origem_api else "Local"),
+                    unificado_com_id=obj.unificado_com_id,
+                    unificado_com_nome=obj.unificado_com.nome_exibicao if obj.unificado_com_id else "")
+    return {**data, "id": obj.pk, "edit": _editable(obj, tech, can_edit) and not getattr(obj, "unificado_com_id", None),
+            "delete": not tech and not cliente_e_empresa_interna_grupo(obj) and not getattr(obj, "unificado_com_id", None)}
+
+
+@never_cache
+@login_required
+@exigir_acesso_erp
+@require_http_methods(["GET", "POST"])
+def client_reconciliation(request):
+    if not views.usuario_pode_gerenciar_clientes(request.user):
+        raise PermissionDenied
+    if request.method == "GET" and not request.GET.get("origem"):
+        items = sugerir_unificacoes()
+        if not usuario_pode_configurar_valor_km(request.user):
+            items = [_redact_reconciliation_tariffs(item) for item in items]
+        return JsonResponse({"items": items, "count": len(items)})
+
+    origem_id = request.GET.get("origem") if request.method == "GET" else request.POST.get("origem")
+    canonico_id = request.GET.get("canonico") if request.method == "GET" else request.POST.get("canonico")
+    if not str(origem_id or "").isdecimal() or not str(canonico_id or "").isdecimal():
+        return JsonResponse({"error": "Informe os dois cadastros para comparar."}, status=400)
+    try:
+        if request.method == "GET":
+            preview = visualizar_unificacao(int(origem_id), int(canonico_id))
+            if not usuario_pode_configurar_valor_km(request.user):
+                preview = _redact_reconciliation_tariffs(preview)
+            return JsonResponse(preview)
+        if not usuario_pode_configurar_valor_km(request.user):
+            raise PermissionDenied
+        if request.POST.get("confirmacao") != "UNIFICAR":
+            return JsonResponse({"error": "Confirme explicitamente a unificação."}, status=400)
+        audit = unificar_cliente(
+            origem_id=int(origem_id),
+            canonico_id=int(canonico_id),
+            operador=request.user,
+            justificativa=request.POST.get("justificativa", ""),
+        )
+        return JsonResponse({
+            "ok": True,
+            "audit_id": audit.pk,
+            "canonical_id": audit.cliente_canonico_id,
+            "alias_id": audit.cliente_origem_id,
+            "references_transferred": audit.referencias_transferidas,
+        })
+    except DjangoValidationError as exc:
+        detail = exc.messages if hasattr(exc, "messages") else str(exc)
+        return JsonResponse({"error": detail}, status=409)
+
+
+def _redact_reconciliation_tariffs(value):
+    if isinstance(value, dict):
+        return {
+            key: (None if key in {"valor_km", "valor_km_observacao"} else _redact_reconciliation_tariffs(item))
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_reconciliation_tariffs(item) for item in value]
+    return value
 
 
 def _advances(request, pk):

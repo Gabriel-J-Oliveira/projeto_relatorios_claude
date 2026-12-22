@@ -2171,7 +2171,7 @@ def _salvar_cidades_atendimento_formset(fs_cidades, relatorio):
 
 
 def _clientes_queryset_selecao():
-    clientes = list(Cliente.objects.filter(ativo=True).order_by(
+    clientes = list(Cliente.objects.filter(ativo=True, unificado_com__isnull=True).order_by(
         "nome_fantasia",
         "razao_social",
         "nome",
@@ -6268,6 +6268,9 @@ def cliente_form_view(request, pk=None):
     from relatorios.services.permissoes_service import motor_central_ativo_para
 
     instance = get_object_or_404(Cliente, pk=pk) if pk else None
+    if instance and instance.unificado_com_id:
+        messages.info(request, "Este cadastro foi unificado e permanece disponível apenas para consulta histórica.")
+        return redirect("relatorios:cliente_list")
     central_ativo = motor_central_ativo_para(request.user)
     pode_configurar_km = usuario_pode_configurar_valor_km(request.user)
     form = ClienteForm(
@@ -6298,6 +6301,9 @@ def cliente_delete_view(request, pk):
         messages.error(request, "VocÃª nÃ£o tem permissÃ£o para gerenciar clientes.")
         return redirect("relatorios:dashboard")
     cliente = get_object_or_404(Cliente, pk=pk)
+    if cliente.unificado_com_id:
+        messages.info(request, "Cadastros unificados são preservados para histórico e não podem ser excluídos.")
+        return redirect("relatorios:cliente_list")
     if request.method == "POST":
         cliente.delete()
         messages.success(request, "Cliente removido.")

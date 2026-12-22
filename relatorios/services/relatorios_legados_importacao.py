@@ -200,7 +200,7 @@ def _resolver_cliente(nome):
         return None
     candidatos = [
         cliente
-        for cliente in Cliente.objects.filter(ativo=True).only("id", "nome", "nome_fantasia", "razao_social")
+        for cliente in Cliente.objects.filter(ativo=True, unificado_com__isnull=True).only("id", "nome", "nome_fantasia", "razao_social")
         if nome_norm
         in {
             normalizar_texto_busca(cliente.nome),

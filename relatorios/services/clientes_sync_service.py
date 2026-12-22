@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from relatorios.models import Cliente
+from relatorios.services.cliente_unificacao_service import resolver_cliente_api
 from relatorios.services.km_financeiro_service import (
     filtro_empresas_internas_grupo_q,
     valor_km_cliente_contratual,
@@ -148,7 +149,7 @@ def _campos_api_para_update():
 
 
 def criar_ou_atualizar_cliente(dados, dry_run=False, force=False):
-    cliente = Cliente.objects.filter(cnpj_cpf=dados["cnpj_cpf"]).first()
+    cliente, identidade_consolidada = resolver_cliente_api(dados["cnpj_cpf"])
     agora = timezone.now()
 
     if cliente is None:
@@ -192,10 +193,15 @@ def criar_ou_atualizar_cliente(dados, dry_run=False, force=False):
         return status, cliente
 
     for campo, valor in dados.items():
+        if identidade_consolidada and campo == "cnpj_cpf":
+            continue
         setattr(cliente, campo, valor)
     cliente.origem_api = True
     cliente.sincronizado_em = agora
-    cliente.save(update_fields=_campos_api_para_update())
+    campos_update = _campos_api_para_update()
+    if identidade_consolidada:
+        campos_update = [campo for campo in campos_update if campo != "cnpj_cpf"]
+    cliente.save(update_fields=campos_update)
     return status, cliente
 
 

@@ -684,6 +684,15 @@ class ImagemAjuda(models.Model):
 # CLIENTE
 # ─────────────────────────────────────────────────────────────────
 class Cliente(models.Model):
+    unificado_com = models.ForeignKey(
+        "self",
+        verbose_name="Cadastro canônico",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="aliases_unificados",
+        help_text="Cadastro redundante mantido para preservar a identidade histórica.",
+    )
     nome = models.CharField("Nome / Razão Social", max_length=200)
     razao_social = models.CharField(
         "Razao social",
@@ -827,6 +836,51 @@ class Cliente(models.Model):
         if self.cidade and self.uf:
             return f"{self.cidade}/{self.uf}"
         return self.cidade or self.uf or "-"
+
+
+class ClienteUnificacao(models.Model):
+    """Trilha auditável de identidade externa consolidada em cadastro local."""
+
+    cliente_origem = models.OneToOneField(
+        Cliente,
+        verbose_name="Cadastro de origem",
+        on_delete=models.PROTECT,
+        related_name="unificacao_origem",
+    )
+    cliente_canonico = models.ForeignKey(
+        Cliente,
+        verbose_name="Cadastro canônico",
+        on_delete=models.PROTECT,
+        related_name="unificacoes_recebidas",
+    )
+    documento_api_normalizado = models.CharField(
+        "Documento API normalizado",
+        max_length=14,
+        blank=True,
+        null=True,
+        unique=True,
+    )
+    operador = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="unificacoes_clientes_realizadas",
+    )
+    justificativa = models.TextField()
+    dados_origem_antes = models.JSONField(default=dict)
+    dados_canonico_antes = models.JSONField(default=dict)
+    referencias_antes = models.JSONField(default=dict)
+    referencias_transferidas = models.JSONField(default=dict)
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-criado_em", "-pk"]
+        verbose_name = "Unificação de cliente"
+        verbose_name_plural = "Unificações de clientes"
+
+    def __str__(self):
+        return f"Cliente {self.cliente_origem_id} -> {self.cliente_canonico_id}"
 
 
 class EmpresaGrupoCliente(models.Model):

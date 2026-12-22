@@ -200,6 +200,12 @@ class IntegratedLabSessionTests(TestCase):
         self.assertEqual(self.client.get(url).json()["record"]["nome"], "Cliente de Teste Editado")
         self.assertEqual(self.client.post(url, {"action": "delete"}).status_code, 200)
         self.assertFalse(Cliente.objects.filter(pk=client.pk).exists())
+        canonical = Cliente.objects.create(nome="Cliente canônico", origem_api=True)
+        alias = Cliente.objects.create(nome="Cliente legado", unificado_com=canonical, ativo=False)
+        alias_url = f"{customers}{alias.pk}/"
+        self.assertFalse(self.client.get(alias_url).json()["record"]["edit"])
+        self.assertEqual(self.client.post(alias_url, {"nome": "Edição direta"}).status_code, 403)
+        self.assertEqual(self.client.post(alias_url, {"action": "delete"}).status_code, 403)
         response = self.client.post(technicians, {"nome": "Técnico local de teste", "email": "local@example.invalid", "ativo": "on"})
         self.assertEqual(response.status_code, 200, response.content)
         technician = Tecnico.objects.get(pk=response.json()["id"])
@@ -208,6 +214,34 @@ class IntegratedLabSessionTests(TestCase):
         technician.origem_ad = True
         technician.save(update_fields=["origem_ad"])
         self.assertEqual(self.client.post(f"{technicians}{technician.pk}/", {"nome": "Bloqueado"}).status_code, 403)
+
+    def test_customer_reconciliation_requires_km_configuration_permission(self):
+        from unittest.mock import patch
+
+        self.login_test_user()
+        api = Cliente.objects.create(
+            nome="Cliente API", razao_social="Cliente Exemplo LTDA", origem_api=True,
+            valor_km="1.85",
+        )
+        local = Cliente.objects.create(nome="Cliente Exemplo LTDA", valor_km="1.85")
+        endpoint = "/analytics-lab/api/directory/customers/reconciliation/"
+        with patch("analytics_lab.directory_api.views.usuario_pode_gerenciar_clientes", return_value=True), \
+             patch("analytics_lab.directory_api.usuario_pode_configurar_valor_km", return_value=False):
+            listing = self.client.get(endpoint)
+            preview = self.client.get(endpoint, {"origem": api.pk, "canonico": local.pk})
+            confirm = self.client.post(endpoint, {
+                "origem": api.pk, "canonico": local.pk, "confirmacao": "UNIFICAR",
+                "justificativa": "Confirmada por operador autorizado.",
+            })
+        self.assertEqual(listing.status_code, 200, listing.content)
+        self.assertGreaterEqual(listing.json()["count"], 1)
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertIsNone(preview.json()["origem"]["valor_km"])
+        self.assertIsNone(preview.json()["canonico"]["valor_km"])
+        listed = next(item for item in listing.json()["items"]
+                      if item["api"]["id"] == api.pk and item["local"]["id"] == local.pk)
+        self.assertIsNone(listed["local"]["valor_km"])
+        self.assertEqual(confirm.status_code, 403)
 
     def test_advances_use_official_form_and_server_total(self):
         self.login_test_user()

@@ -366,3 +366,120 @@ preservados. Regressão adicionada em `analytics_lab.test_consultation_payload`.
   serviço e o banco produtivos não foram reiniciados nem escritos. Nenhuma
   operação de gravação foi enviada à API externa; houve autenticação e leitura
   de clientes somente.
+
+### Reconciliação assistida de cadastros de clientes
+
+- Implementada migration `0068_cliente_unificacao_assistida`: marca o alias sem
+  apagá-lo e registra origem, canônico, operador, justificativa, snapshots
+  cadastrais e de KM anteriores, referências contadas e referências movidas.
+  O admin mostra aliases e oferece histórico de unificações estritamente
+  somente leitura.
+- A prévia considera CNPJ/CPF normalizado, razão social, nome fantasia, nome,
+  município/UF, endereço, telefone, tarifa KM e multiplicidade de candidatos.
+  Nenhuma correspondência é fundida automaticamente. Confirmação requer
+  permissão de gestão de clientes e configuração de tarifa KM, justificativa,
+  a palavra `UNIFICAR` e uma prévia atual sem conflitos. Divergência de
+  documento/tarifa ou colisão de chave única bloqueia a operação para decisão
+  explícita.
+- O ID escolhido como canônico é mantido; a ficha cadastral canônica recebe os
+  campos da API. Tarifa e metadados locais prevalecem e não são somados nem
+  substituídos. Todas as FKs ao cliente são transferidas atomicamente; aliases
+  já relacionados são achatados para o canônico. Snapshots financeiros e
+  payloads documentais não são atualizados nem recalculados. O cadastro alias
+  permanece inativo, consultável e protegido contra edição/exclusão na tela
+  operacional.
+- Seletores de novos relatórios, clientes empresariais e pendências de tarifa
+  excluem aliases; vínculos históricos continuam consultáveis. A sincronização
+  futura resolve primeiro o documento API auditado e atualiza o canônico,
+  preservando os campos financeiros locais em vez de recriar a duplicidade.
+- Validação isolada SQLite: 6 testes de unificação e preservação, 16 testes de
+  autenticação/sincronização da API e 2 testes HTTP do diretório/reconciliação
+  (24/24); `manage.py check` sem erros; `makemigrations --check --dry-run`
+  sem alterações pendentes. Nenhuma fusão produtiva executada.
+- Diagnóstico produtivo somente leitura (`SET TRANSACTION READ ONLY`): 675
+  clientes (565 API, 110 locais); 80 pares candidatos pelo mesmo limiar da
+  prévia: 1 confirmado por documento normalizado, 37 prováveis, 41 ambíguos e
+  1 conflitante. A categoria provável ainda requer confirmação humana; nome
+  igual não foi tratado como prova. Os 80 candidatos têm tarifa legada e/ou
+  referências, mas a contagem de relações inclui tabelas filhas, não equivale
+  a quantidade de relatórios.
+- Evidências prioritárias: Bononi API ID 293 e local ID 666 têm CNPJ
+  normalizado idêntico; o local mantém tarifa R$ 1,85/km e 38 referências
+  relacionais (incluindo 4 RVs e seus vínculos de despesa/KM). Italianinha API
+  ID 189 e local ID 49 não compartilham CNPJ cadastrado na ficha local; o
+  nome/razão social coincide, a tarifa legada é R$ 1,85/km e há 7 vínculos
+  diretos a RVs (330, 271, 259, 197, 160, 128 e 87), portanto é provável, não
+  confirmado. O cadastro local também possui vínculos de despesas, rateios e
+  trechos; nenhum foi alterado.
+- Conflito: Pico API ID 643 vs local ID 72 apresenta tarifa R$ 1,85/km vs
+  R$ 1,38/km; o cadastro API possui referências. Há ainda um terceiro candidato
+  de mesmo nome (local ID 71, R$ 1,85/km), portanto a identidade também exige
+  análise. Ambiguidade representativa: Siviero API IDs 657/165/555 para local
+  ID 83, que tem tarifa R$ 1,85/km e referências; os registros API distinguem
+  localidades e não devem ser colapsados pelo nome-base.
+- Homologação: antes da migration `0068_cliente_unificacao_assistida` foi
+  criado backup PostgreSQL custom-format em
+  `/opt/rv-v2/backups/client-reconciliation-20261222T132643Z/rv_v2_homol.dump`
+  (3.614.843 bytes; `pg_restore --list` validado). Código e migration foram
+  aplicados somente ao banco `rv_v2_homol`; `manage.py check` passou, a rota de
+  login e o asset de Clientes responderam HTTP 200 e o SHA-256 do módulo servido
+  coincidiu com o local. Serviço reiniciado: somente `rv-v2`.
+- A prévia de homologação contém 160 pares candidatos. A interface antiga
+  limitava silenciosamente o retorno aos primeiros 100; o serviço agora retorna
+  a lista completa por padrão e mantém truncamento apenas quando o chamador
+  solicita `limite` explicitamente. A classificação do conjunto homol foi
+  159 ambíguos e 1 conflitante; nenhum foi confirmado automaticamente.
+  Prévia pode ser lida pela permissão de gestão de clientes; tarifas e
+  observações financeiras são omitidas sem a permissão de configurar KM. A
+  ação de fusão também exige essa permissão. Aliases são bloqueados também na
+  escrita direta da API, não apenas pela UI. A migration não foi aplicada à
+  produção.
+
+### Fechamento da reconciliação assistida em homologação
+
+- Backup PostgreSQL custom-format validado antes das unificações em
+  `/opt/rv-v2/backups/client-reconciliation-20261222T132643Z/rv_v2_homol_pre_merge.dump`.
+  Antes da sincronização autenticada também foi criado um ponto de recuperação
+  em `/opt/rv-v2/backups/client-reconciliation-20261222T132643Z/pre-sync-uDef5YtW/rv_v2_homol_pre_sync.dump`
+  (3.624.545 bytes, modo 0600, `pg_restore --list` validado).
+- Confirmadas e executadas **somente em `rv_v2_homol`** quatro unificações
+  assistidas: Italianinha API 189 e 814 -> canônico 49; Bononi API 293 e 888
+  -> canônico 666. As decisões foram registradas em quatro auditorias, com
+  justificativa e snapshots dos dois cadastros. IDs 49 e 666 foram mantidos por
+  possuírem o histórico dos relatórios. Os quatro aliases estão inativos,
+  apontam ao canônico e não conservam CNPJ próprio; os canônicos receberam os
+  dados cadastrais da API e mantiveram a tarifa local de R$ 1,85/km.
+- A prévia anterior à confirmação mostrou zero referências nos quatro registros
+  de origem. O exame posterior de todos os campos FK para `Cliente` também
+  encontrou **zero referências residuais** aos aliases. Assim, nenhum vínculo
+  de relatório, despesa, rateio ou trecho precisou ser transferido nesta base;
+  o histórico já estava preso aos IDs canônicos. O vínculo auditável entre
+  cada alias e canônico permanece.
+- Os IDs 49 e 666 aparecem no catálogo do formulário para novos relatórios;
+  os aliases 189, 814, 293 e 888 não aparecem. A consulta dos dez relatórios
+  históricos vinculados aos canônicos permaneceu acessível (HTTP 200), com os
+  valores solicitados/aprovados/removidos iguais aos snapshots. Os dez
+  checksums de snapshot foram conferidos antes/depois e permaneceram idênticos:
+  RVs 108, 116, 128, 136, 157, 178, 179, 198, 205 e 216. Os totais financeiros
+  não foram recalculados nem alterados.
+- Os 20 documentos dos mesmos dez relatórios (PDF interno e PDF individual por
+  cliente) foram novamente gerados pelo navegador autenticado, todos com HTTP
+  200 e `application/pdf`. A comparação financeira se baseia nos snapshots
+  imutáveis e nos totais acima; o SHA-256 binário dos PDFs emitidos em momentos
+  distintos varia, pois a emissão inclui metadados de geração. Não foi
+  interpretada como mudança financeira. Nenhum PDF/snapshot histórico foi
+  sobrescrito no banco.
+- A sincronização autenticada da API foi executada com configuração privada e
+  apontamento confirmado para `rv_v2_homol`; não houve gravação na API externa.
+  Dry-run: 566 recebidos, 565 sem alteração, 1 novo cadastro não relacionado
+  aos documentos auditados, 0 atualizações/inativações/erros. A execução
+  autorizada criou esse único cadastro externo, sem valor de KM, sem recriar
+  nenhum alias. A segunda execução retornou 566 sem alteração, 0 inclusões e
+  0 erros. Os dois documentos auditados continuam resolvendo para os canônicos
+  49 e 666.
+- Após as quatro unificações, restaram 156 candidatos: 155 ambíguos e 1
+  conflitante. O candidato conflitante Pico e as correspondências ambíguas,
+  incluindo Siviero, foram preservados sem fusão automática.
+- Nenhuma configuração, conta, registro, snapshot, migration ou serviço da
+  produção foi alterado. `rv-v2` permaneceu isolado; o backup pré-unificação
+  está disponível para recuperação, se necessária.

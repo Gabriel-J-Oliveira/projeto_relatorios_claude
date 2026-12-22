@@ -201,6 +201,7 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
         meta=payload;db=append?[...db,...meta.items]:meta.items;
         root.querySelector('[data-do=new]').hidden=!meta.create;
         const rateButton=root.querySelector('[data-do=rates]');if(rateButton)rateButton.hidden=!meta.rate;
+        const unifyButton=root.querySelector('[data-do=unify]');if(unifyButton)unifyButton.hidden=!meta.reconciliationUrl;
         draw();
       }catch(error){if(version===request&&box.isConnected)box.textContent=error.message;}
     }
@@ -218,8 +219,49 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
         ${(integrated?meta.page<meta.pages:limit<list.length)?btn('more','Mostrar mais','plus'):''}`;icons();
     }
     function persist(){save(page,db);draw()}
+    async function startUnification(){
+      const base=meta?.reconciliationUrl;if(!base)return;
+      const data=await remote('',null,base),items=data.items||[];
+      if(!items.length)return modal('Unificação assistida','Nenhuma correspondência candidata foi encontrada.');
+      const pairKey=item=>`${item.api.id}:${item.local.id}`;
+      const choices=items.map(item=>({value:pairKey(item),label:`${item.api.nome} [${item.api.id}] ↔ ${item.local.nome} [${item.local.id}] · ${item.classificacao}`}));
+      modal('Unificação assistida',`<p>Correspondências são sugestões. Nenhum cadastro é unido automaticamente.</p>
+        <label>Correspondência candidata<select name="pair">${options(choices,choices[0]?.value)}</select></label>`,async values=>{
+        const item=items.find(candidate=>pairKey(candidate)===values.pair);if(!item)return 'Selecione uma correspondência válida.';
+        const apiRefs=Object.values(item.api.referencias||{}).reduce((sum,value)=>sum+value,0);
+        const localRefs=Object.values(item.local.referencias||{}).reduce((sum,value)=>sum+value,0);
+        const preferred=item.preferir_id|| (apiRefs>localRefs?item.api.id:item.local.id);
+        const canonicalChoices=[{value:item.api.id,label:`${item.api.nome} · ID ${item.api.id} · ${apiRefs} referências`},{value:item.local.id,label:`${item.local.nome} · ID ${item.local.id} · ${localRefs} referências`}];
+        const showPreview=async canonicalId=>{
+          const sourceId=Number(canonicalId)===item.api.id?item.local.id:item.api.id;
+          const preview=await remote('',null,base+'?'+new URLSearchParams({origem:sourceId,canonico:canonicalId}));
+          const refs=value=>Object.entries(value||{}).map(([name,count])=>`<li>${esc(name)}: ${count}</li>`).join('')||'<li>Sem referências relacionais</li>';
+          const conflictHtml=(preview.conflitos||[]).map(message=>`<li>${esc(message)}</li>`).join('')||'<li>Sem bloqueios detectados.</li>';
+          const evidenceLabels={documento_igual:'CNPJ/CPF normalizado idêntico',documento_divergente:'CNPJ/CPF divergente',nome_normalizado_exato:'Nome normalizado idêntico',similaridade_nome:'Similaridade dos nomes',cidade_uf_iguais:'Município/UF coincidentes',logradouro_igual:'Logradouro coincidente',telefone_igual:'Telefone coincidente',tarifas_km_divergentes:'Tarifas contratuais de KM divergentes'};
+          const evidenceHtml=Object.entries(item.evidencias||{}).map(([key,value])=>`<li>${esc(evidenceLabels[key]||key)}: <b>${typeof value==='boolean'?(value?'Sim':'Não'):esc(value)}</b></li>`).join('')||'<li>Sem evidências comparativas.</li>';
+          modal('Conferir unificação',`<p>Revise as identidades, a tarifa e todos os vínculos antes de confirmar.</p>
+            <div class="office-fields"><div><small>Cadastro API</small><b>${esc(item.api.nome)} · ID ${item.api.id}</b><small>CNPJ/CPF: ${esc(item.api.documento||'Não informado')} · KM: ${esc(item.api.valor_km||'Não definido')}</small></div>
+            <div><small>Cadastro local</small><b>${esc(item.local.nome)} · ID ${item.local.id}</b><small>CNPJ/CPF: ${esc(item.local.documento||'Não informado')} · KM: ${esc(item.local.valor_km||'Não definido')}</small></div></div>
+            <h3>Evidências da correspondência · ${esc(item.classificacao)}</h3><ul>${evidenceHtml}</ul>
+            <h3>Referências do cadastro escolhido como origem</h3><ul>${refs(preview.referencias_origem)}</ul><h3>Referências do cadastro canônico</h3><ul>${refs(preview.referencias_canonico)}</ul>
+            <h3>Bloqueios</h3><ul>${conflictHtml}</ul><label>Manter este ID como canônico<select name="canonico">${options(canonicalChoices,canonicalId)}</select></label><small>Preferência sugerida pelo histórico: ID ${preferred}.</small>
+            <label>Justificativa<textarea name="justificativa" minlength="10" required placeholder="Registre a evidência e a decisão de cadastro"></textarea></label>
+            <label>Digite UNIFICAR para confirmar<input name="confirmacao" autocomplete="off" required></label>`,async values=>{
+            const selected=Number(values.canonico);if(![item.api.id,item.local.id].includes(selected))return 'Selecione um dos dois cadastros comparados.';
+            const selectedSource=selected===item.api.id?item.local.id:item.api.id;
+            const latest=await remote('',null,base+'?'+new URLSearchParams({origem:selectedSource,canonico:selected}));
+            if(!latest.can_apply)return (latest.conflitos||['A prévia contém bloqueios.']).join(' ');
+            if(values.confirmacao!=='UNIFICAR')return 'Digite UNIFICAR para confirmar.';
+            await remote('',new URLSearchParams({origem:selectedSource,canonico:selected,justificativa:values.justificativa,confirmacao:values.confirmacao}),base);
+            resultPage=1;await load();return;
+          },'Unificar cadastros');
+        };
+        await showPreview(preferred);
+      },'Comparar cadastros');
+    }
     function action(op,id){
       if(op==='more'){if(integrated){resultPage++;load(true);}else{limit+=30;draw();}return}
+      if(op==='unify'){startUnification().catch(error=>modal('Unificação assistida',esc(error.message)));return}
       if(op==='rates'){
         const candidates=visible.filter(r=>r.ativo&&r.origem!=='Grupo');
         if(!candidates.length)return modal('Tarifas contratuais','Nenhum cliente externo ativo na seleção.');
@@ -263,9 +305,9 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
         },integrated?'Salvar':'Salvar localmente');
     }
     mount(heading(title,tech?'Equipe, setores e vínculos de acesso':'Carteira, empresas do grupo e tarifas contratuais',btn('new',tech?'Novo técnico':'Novo cliente','plus','primary'))+
-      `<div class="office-paper"><div class="office-tools"><input type="search" placeholder="Pesquisar no cadastro" aria-label="Pesquisar"><select aria-label="Filtro"><option value="">Todos</option>${options([...groups,'Ativos','Inativos'])}</select>${tech?'':btn('rates','Tarifas por km','route')}</div><div class="office-results"></div></div>`,
+      `<div class="office-paper"><div class="office-tools"><input type="search" placeholder="Pesquisar no cadastro" aria-label="Pesquisar"><select aria-label="Filtro"><option value="">Todos</option>${options([...groups,'Ativos','Inativos'])}</select>${tech?'':btn('rates','Tarifas por km','route')}${tech?'':btn('unify','Unificar cadastros','git-compare')}</div><div class="office-results"></div></div>`,
       action,e=>{if(e.target.closest('dialog'))return;if(e.target.type==='search')query=e.target.value;else filter=e.target.value;limit=30;if(integrated){resultPage=1;clearTimeout(timer);timer=setTimeout(()=>load(),200);}else draw()});
-    if(integrated){root.querySelector('[data-do=new]').hidden=true;const rate=root.querySelector('[data-do=rates]');if(rate)rate.hidden=true;load();}
+    if(integrated){root.querySelector('[data-do=new]').hidden=true;const rate=root.querySelector('[data-do=rates]');if(rate)rate.hidden=true;const unify=root.querySelector('[data-do=unify]');if(unify)unify.hidden=true;load();}
     else draw();
   }
   return show;

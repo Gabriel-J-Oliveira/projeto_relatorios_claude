@@ -45,7 +45,7 @@ def usuario_pode_configurar_valor_km(user):
 def clientes_pendentes_valor_km(usuario=None, apenas_api_novos=False):
     if usuario is not None and not usuario_pode_configurar_valor_km(usuario):
         return Cliente.objects.none()
-    qs = Cliente.objects.filter(ativo=True).filter(
+    qs = Cliente.objects.filter(ativo=True, unificado_com__isnull=True).filter(
         Q(valor_km__isnull=True) | Q(valor_km__lte=0)
     ).exclude(
         filtro_empresas_internas_grupo_q()
@@ -173,7 +173,7 @@ def clientes_relatorio_sem_valor_km(relatorio):
         return []
 
     # Consulta nova a cada validação para refletir valor_km recém-atualizado.
-    clientes = Cliente.objects.filter(pk__in=cliente_ids, ativo=True).order_by(
+    clientes = Cliente.objects.filter(pk__in=cliente_ids, ativo=True, unificado_com__isnull=True).order_by(
         "nome_fantasia",
         "razao_social",
         "nome",

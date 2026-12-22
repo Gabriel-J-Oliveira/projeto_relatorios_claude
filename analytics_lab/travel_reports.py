@@ -292,7 +292,11 @@ def travel_catalog(request):
         technician_ids = [tech.pk for tech in rv.tecnicos_exibicao()]
     return JsonResponse({
         "kmRate": str(valor_km_reembolso_tecnico()),
-        "clients": list(Cliente.objects.filter(Q(ativo=True) | Q(pk__in=client_ids)).order_by("nome").values("id", "nome")),
+        "clients": list(
+            Cliente.objects.filter(
+                Q(ativo=True, unificado_com__isnull=True) | Q(pk__in=client_ids)
+            ).order_by("nome").values("id", "nome")
+        ),
         "technicians": list(Tecnico.objects.filter(Q(ativo=True) | Q(pk__in=technician_ids)).order_by("nome").values("id", "nome")),
         "municipalities": list(Municipio.objects.filter(ativo=True).values(
             "id", "nome", "uf", "tipo_localidade_padrao")),

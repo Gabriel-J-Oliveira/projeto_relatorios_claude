@@ -1,12 +1,14 @@
 import logging
 
 from django.contrib import admin
+from django.contrib.admin import SimpleListFilter
 from django.core.exceptions import PermissionDenied
 from django.utils.html import format_html
 from django.db.models import Sum
 from .models import (
     Tecnico,
     Cliente,
+    ClienteUnificacao,
     Municipio,
     PoliticaValor,
     PoliticaValorEmpresaGrupo,
@@ -124,6 +126,21 @@ class TecnicoAdmin(admin.ModelAdmin):
 # ─────────────────────────────────────────────
 
 
+class ClienteUnificadoFilter(SimpleListFilter):
+    title = "unificação cadastral"
+    parameter_name = "unificado"
+
+    def lookups(self, request, model_admin):
+        return (("canonical", "Cadastros canônicos"), ("alias", "Cadastros unificados"))
+
+    def queryset(self, request, queryset):
+        if self.value() == "canonical":
+            return queryset.filter(unificado_com__isnull=True)
+        if self.value() == "alias":
+            return queryset.filter(unificado_com__isnull=False)
+        return queryset
+
+
 @admin.register(Cliente)
 class ClienteAdmin(admin.ModelAdmin):
     list_display = [
@@ -132,11 +149,12 @@ class ClienteAdmin(admin.ModelAdmin):
         "cidade",
         "uf",
         "valor_km",
+        "unificado_com",
         "origem_api",
         "sincronizado_em",
         "ativo",
     ]
-    list_filter = ["ativo", "origem_api", "uf"]
+    list_filter = ["ativo", "origem_api", "uf", ClienteUnificadoFilter]
     search_fields = ["nome", "razao_social", "nome_fantasia", "cnpj_cpf", "cidade"]
     list_editable = ["ativo"]
     readonly_fields = [
@@ -151,6 +169,34 @@ class ClienteAdmin(admin.ModelAdmin):
     @admin.display(description="Cliente", ordering="nome")
     def nome_exibicao_admin(self, obj):
         return obj.nome_exibicao
+
+
+@admin.register(ClienteUnificacao)
+class ClienteUnificacaoAdmin(admin.ModelAdmin):
+    list_display = ["cliente_origem", "cliente_canonico", "operador", "justificativa_resumida", "criado_em"]
+    search_fields = ["cliente_origem__nome", "cliente_canonico__nome", "cliente_origem__cnpj_cpf"]
+    list_select_related = ["cliente_origem", "cliente_canonico", "operador"]
+    readonly_fields = [
+        "cliente_origem", "cliente_canonico", "documento_api_normalizado", "operador",
+        "justificativa", "dados_origem_antes", "dados_canonico_antes", "referencias_antes",
+        "referencias_transferidas", "criado_em",
+    ]
+
+    @admin.display(description="Justificativa")
+    def justificativa_resumida(self, obj):
+        return obj.justificativa[:100]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def has_view_permission(self, request, obj=None):
+        return super().has_view_permission(request, obj)
 
 
 # ─────────────────────────────────────────────
