@@ -550,3 +550,56 @@ pastas por cliente e arquivos passaram na verificação. Resultados: RV 244,
 2 clientes e 7 comprovantes por cliente; RV 235, 1 cliente/17 comprovantes;
 RV 185, 2 clientes com 5 e 7 comprovantes. Nenhum comprovante de outro cliente
 foi encontrado nas pastas conferidas.
+
+## DI-DATA — Cutover e verificação final da base integral
+
+O staging foi promovido para a base ativa isolada `rv_v2_homol` após validar
+migrations até `relatorios.0068`, contagens e arquivos. A base anterior foi
+renomeada para `rv_v2_homol_before_di_data_20261222T183317Z`; dump pré-cutover,
+dump de origem e cópias dos storages estão preservados em
+`/opt/rv-v2/backups/di-data-bSDr7PHr/` e
+`/var/lib/rv-v2/di-data-recovery-20261222T183317Z/`. Só a unidade `rv-v2` foi
+reiniciada; a origem produtiva, seus serviços e banco permaneceram intactos.
+
+Pós-cutover, a conta piloto local autenticou pelo navegador e o RV 244 mostrou
+dados históricos reais, os dois clientes, os valores financeiros e os trechos
+esperados. Os endpoints autenticados do PDF interno e dos dois PDFs individuais
+responderam HTTP 200 (`application/pdf`); o endpoint do ZIP respondeu HTTP 200
+(`application/zip`, 1.369.228 bytes). O conteúdo do ZIP foi aberto no servidor
+e comparado com os comprovantes associados, incluindo hashes, isolamento por
+cliente e múltiplos anexos; RVs 244, 235 e 185 passaram. O dashboard V1/V2
+também foi comparado no mesmo recorte, usuário e filtros, com payloads
+equivalentes após excluir somente `filter_options`, campo de navegação da V2.
+
+Na consulta individual, a revisão foi feita no Chrome em desktop e mobile,
+tema claro/escuro e `prefers-reduced-motion`. A 1440 px, a coluna de lançamentos
+mede 407 px, rola internamente (conteúdo 1.748 px) e as colunas de cliente e
+atendimento medem 301/354 px sem scroll interno, todas com 760 px de altura.
+Em viewport de 390 px não há overflow horizontal; a coluna de lançamentos
+permanece a única com `overflow-y:auto` (1.770 px de conteúdo), as demais não
+rolam internamente. A navegação mostra nomes reais autorizados e o console não
+apresentou erros nessa sessão.
+
+O salvamento de despesas avulsas foi exercitado pelo navegador contra a API da
+homologação. O rascunho `DA-0001` foi localizado no banco ativo, com origem,
+criador, status e marcador de teste conferidos. Em transação, foi removido
+somente esse registro e seus filhos; como não havia outras solicitações
+corporativas na cópia, a sequência local de Alimentação foi restaurada de 2
+para 1. A verificação final encontrou zero solicitações corporativas de teste.
+Isso demonstra persistência real e evita consumir numeração de teste na base
+isolada.
+
+Estado implantado: `/opt/rv-v2/REVISION` aponta para
+`17e220d125d99a714d54d0b0925d8b0167f8b2be`; `rv-v2` está ativo. Dois anexos
+do legado RV 173 continuam ausentes na própria origem produtiva e portanto na
+cópia, conforme já registrado acima; nenhum arquivo foi inventado. Os
+artefatos e a conta administrativa de piloto permanecem exclusivamente na
+homologação. Nenhuma migration, dado ou serviço produtivo foi alterado.
+
+Após reprovisionar as contas locais de piloto, a consulta pós-cutover encontrou
+127 técnicos: os 126 registros da cópia e um cadastro técnico exclusivo de
+teste (`RV-v2 Homologation`, associado ao endereço `.invalid`). Esse cadastro
+não pertence à produção. Os diretórios finais estão em
+`/var/lib/rv-v2/attachments` e `/var/lib/rv-v2/media`; os diretórios com sufixo
+`-di-data` são as cópias verificadas antes do cutover e ficaram sob a área de
+recuperação documentada acima.
