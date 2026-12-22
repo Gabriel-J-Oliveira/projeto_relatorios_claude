@@ -88,6 +88,7 @@ function integratedMaintenance({root,btn,field,heading,modal,mount,esc}){
   const api=async(path,body)=>{
     const response=await fetch(base+path,{method:body?'POST':'GET',body,headers:{Accept:'application/json',
       ...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken}:{})}});
+    if(response.redirected&&response.url.includes('/login/'))throw Error('Sessão expirada. Entre novamente.');
     const data=await response.json().catch(()=>null);
     if(!response.ok||!data)throw Error(data?.error||Object.values(data?.errors||{}).flat().map(err=>err.message).join(' ')||'Não foi possível concluir a operação.');
     return data;
@@ -102,15 +103,15 @@ function integratedMaintenance({root,btn,field,heading,modal,mount,esc}){
       items=data.items;page=data.page||1;
       const actions=tab==='policies'?btn('new','Nova política','plus','primary'):tab==='emails'?btn('test','Testar e-mail','mail')+btn('retry','Reenviar seleção','send'):'';
       mount(heading('Central de manutenção','Homologação · E-mails não saem do ambiente',actions)+
-        '<div class="office-tools">'+Object.entries(labels).filter(([key])=>key==='logs'||grants[key]).map(([key,label])=>btn('tab:'+key,label,'',tab===key?'chosen':'')).join('')+'</div>'+
-        '<section class="office-paper"><form class="office-tools">'+field('q',tab==='emails'?'Destinatário':'Pesquisar',filters.q,'search')+
+        '<div class="office-tools">'+Object.entries(labels).filter(([key])=>key==='logs'||grants[key]).map(([key,label])=>btn('tab:'+key,label,({logs:'scroll-text',emails:'mail',policies:'sliders-horizontal'})[key],tab===key?'chosen':'')).join('')+'</div>'+
+        '<section class="office-paper maintenance-list"><form class="office-tools">'+field('q',tab==='emails'?'Destinatário':'Pesquisar',filters.q,'search')+
         (tab==='logs'?field('status','Nível',filters.status,['','DEBUG','INFO','WARNING','ERROR','CRITICAL']):'')+
         (tab==='policies'?'':field('from','De',filters.from,'date')+field('until','Até',filters.until,'date'))+
         '<button class="button">Buscar</button></form><output role="status"></output>'+
-        items.map(item=>'<div class="office-line"><div><b>'+esc(item.name)+'</b><small>'+esc(item.detail||item.location)+'</small></div><span>'+esc(item.status)+' <small>'+esc(item.date)+'</small></span><div class="office-tools">'+
+        items.map(item=>'<div class="office-line"><div><b>'+esc(item.name)+'</b><small>'+esc(item.detail||item.location)+'</small></div><span><strong>'+esc(item.status)+'</strong><small>'+esc(item.date)+'</small></span><div class="office-tools">'+
           (tab==='policies'?'<b>'+esc(item.value)+'</b>'+btn('edit:'+item.id,'Editar')+btn('duplicate:'+item.id,'Duplicar')+btn('end:'+item.id,'Encerrar'):
           item.retry?'<label><input type="checkbox" data-retry value="'+item.id+'"> Selecionar</label>':'')+'</div></div>').join('')+
-        (items.length?'':'<p>Nenhum resultado.</p>')+
+        (items.length?'':'<p role="status">Nenhum resultado para estes filtros.</p>')+
         '<footer class="office-tools">'+(page>1?btn('previous','Anterior'):'')+(page<(data.pages||1)?btn('next','Próxima'):'')+'</footer></section>',action);
       root.querySelector('form').onsubmit=e=>{e.preventDefault();filters=Object.fromEntries(new FormData(e.currentTarget));page=1;refresh();};
     }catch(error){if(marker.isConnected&&!root.hidden){const message=root.querySelector('[role=status]');if(message)message.textContent=error.message;}}

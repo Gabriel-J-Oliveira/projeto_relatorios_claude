@@ -1,0 +1,83 @@
+/* Integrated workspaces only: keep the report forms and dashboard independent. */
+.office:has(.archive-head,.admin-users,.admin-articles,.admin-access,.maintenance-list,[name=technician-filter],.office-help-content) {
+  --edge:color-mix(in srgb,var(--line) 62%,transparent);
+  max-width:1460px;
+  padding:clamp(14px,2%,30px);
+  container: workspace / inline-size;
+  & .office-head {
+    align-items:center;
+    margin:0 0 20px;
+    gap:12px;
+    & h1 {font-size:26px;line-height:1.22}
+    & p {margin:4px 0 0;font-size:14px}
+    & small {font-size:11px}
+  }
+  & :is(.office-paper,.archive-list,.editorial-note) {
+    border:1px solid var(--edge);
+    border-radius:12px;
+    background:var(--panel-glow,linear-gradient(transparent,transparent)),var(--surface);
+    box-shadow:0 6px 20px color-mix(in srgb,var(--text) 4%,transparent);
+  }
+  & .office-paper>.office-tools:first-child {
+    border:0;
+    background:var(--panel-paint,var(--soft));
+    border-radius:8px;
+    padding:12px;
+    margin-bottom:12px;
+  }
+  & .office-line {border:0;border-radius:8px;min-height:62px}
+  & .office-line:hover {background:var(--accent-soft)}
+  & .office-line small {font-size:13px}
+  & .office-line b {font-size:15px}
+  & .office-tools :is(input,select) {background:var(--surface);font-size:14px;color:var(--text)}
+  & .office-tools:has([data-do="tab:logs"]) {gap:5px;margin-bottom:12px}
+  & [data-do^="tab:"]:not(.chosen) {background:transparent;border-color:transparent}
+  & :is(.admin-categories,.office-tools:has([data-do="tab:logs"])) :is(.chosen,[aria-current=page]) {box-shadow:inset 0 -2px var(--accent);border-color:var(--edge)}
+  & .maintenance-list .office-line {grid-template-columns:minmax(0,1fr) auto auto}
+  & .maintenance-list .office-line>span {text-align:right}
+  & .maintenance-list .office-line .office-tools:empty {display:none}
+  & .maintenance-list .office-line:has(.office-tools:empty) {grid-template-columns:minmax(0,1fr) auto}
+  & .advance-total {display:flex;align-items:center;gap:9px;padding:8px 12px 16px;color:var(--muted);font-weight:600}
+  & .advance-total b {font-size:22px;color:var(--text);margin-left:auto}
+  & .office-results .office-line>b {font-size:17px}
+  & .archive-search {gap:8px}
+  & .admin-search label:has(input) {margin-right:0}
+  & .maintenance-list .office-tools label:has(input[type=search]) {margin-right:0}
+  & .maintenance-list .office-line small {white-space:normal}
+  & .archive-search label {display:flex;align-items:center;gap:8px;flex:1;max-width:460px;min-width:0;background:var(--surface);padding-left:12px;border:1px solid var(--line);border-radius:8px}
+  & .archive-search input {min-width:0;background:none;border:0;font-size:14px}
+  & .archive-search span {margin-left:auto;color:var(--muted)}
+  & .archive-list table {width:100%;margin:0;border-collapse:collapse;text-align:left;font-size:14px}
+  & .archive-list :is(th,td) {padding:12px 16px;border:0;text-align:left;color:var(--text)}
+  & .archive-list thead th {background:var(--panel-paint,var(--soft));font-size:13px}
+  & .archive-list tbody tr:nth-child(even) {background:color-mix(in srgb,var(--soft) 70%,transparent)}
+  & .archive-list tbody tr:is(:hover,:focus-within) {background:var(--accent-soft)}
+  & .archive-list td:first-of-type {font-weight:650}
+  & .archive-list button {color:var(--accent);background:var(--accent-soft);min-height:34px}
+  & .archive-list+footer {justify-content:flex-end;margin-top:14px}
+  & .editorial-note {margin-top:14px;padding:18px}
+  & .editorial-facts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:16px;margin:12px 0 0;overflow-wrap:anywhere}
+  & .editorial-facts dt {font-size:12px;color:var(--muted)}
+  & .editorial-facts dd {margin:3px 0;font-weight:600}
+  & .admin-access h3 {padding:10px 12px;background:var(--accent-soft);border-radius:7px}
+  & .admin-users .office-line span {font-size:13px}
+  & :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+}
+@container workspace (max-width:880px) {
+  #office .archive-list :is(table,tbody,tr,td,th) {display:block;min-width:0;width:auto;white-space:normal;overflow-wrap:anywhere}
+  #office .archive-search label {flex-basis:65%}
+  #office .archive-search span {flex-basis:100%;text-align:right}
+  #office .archive-list thead {display:none}
+  #office .archive-list tr {padding:12px}
+  #office .archive-list :is(th,td) {padding:4px 0}
+  #office .archive-list td {display:grid;grid-template-columns:76px 1fr;gap:6px}
+  #office .archive-list td:before {content:attr(data-field);color:var(--muted);font-size:12px;font-weight:500}
+  #office .maintenance-list .office-line {display:flex;align-items:flex-start;flex-direction:column;gap:6px}
+  #office .maintenance-list .office-line>span {text-align:left}
+  #office .maintenance-list .office-tools {justify-content:start}
+  #office .advance-total {flex-wrap:wrap;padding-inline:0}
+}
+@media (prefers-reduced-motion:no-preference) {
+  [data-lab-motion=on] .office :is(.archive-list,.admin-users,.admin-access,.admin-articles,.maintenance-list,.advance-total) {animation:office-settle .19s ease-out}
+}
+@keyframes office-settle {from{opacity:.5;transform:translateY(4px)}}

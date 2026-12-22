@@ -1,0 +1,123 @@
+/* The maintenance and advances views use the shared directory renderer. */
+.office :is(.admin-users, .admin-access, .admin-articles,
+  .office-paper:has([name="technician-filter"]),
+  .office-tools:has([data-do="tab:logs"]) + .office-paper) {
+  container: admin / inline-size;
+  padding: clamp(12px, 2%, 20px);
+  overflow-wrap: anywhere;
+}
+
+@container admin (min-width: 0px) {
+  .office .office-paper > .office-tools:not(footer) {
+    align-items: end;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 8px;
+  }
+  .office .office-tools > label, .office [data-capability] label {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+    max-width: 100%;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .office .office-tools > label:has(input[type="search"], [name="technician-filter"]) {
+    flex: 1 1 18rem;
+    max-width: min(100%, 34rem);
+    margin-right: auto;
+  }
+  .office .office-tools :is(input, select) { min-width: 0; }
+  .office .office-tools label:has([data-retry]) {
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+    cursor: pointer;
+  }
+  .office .office-line {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.4fr);
+    padding: 12px;
+    gap: 12px;
+    line-height: 1.45;
+  }
+  .office .office-line > :last-child { grid-column: auto; }
+  .office .office-line:focus-within { background: var(--accent-soft); }
+  .office .admin-articles .office-line { grid-template-columns: minmax(0, 1fr) auto; }
+  .office .admin-users .office-line { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; }
+  .office .office-results .office-line {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) minmax(7rem, 1fr) auto auto;
+  }
+  .office .office-results .office-line > b { text-align: right; }
+  .office footer.office-tools {
+    justify-content: end;
+    margin: 14px 0 0;
+    font-size: 13px;
+  }
+  .office footer.office-tools:empty { display: none; }
+}
+
+.office :is(.admin-users, .admin-articles, .office-head:has(+ .admin-access)) a.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 39px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  text-decoration: none;
+  font-size: 13px;
+  white-space: normal;
+}
+.office .admin-categories a[aria-current] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.office .admin-inactive { color: var(--muted); }
+.office .admin-access h3 { margin: 20px 0 8px; }
+.office .admin-access [hidden], .office .admin-matches:empty { display: none; }
+.office .admin-access output:not(:empty) { flex-basis: 100%; color: var(--orange); }
+.office .office-help-content {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  margin-bottom: 16px;
+}
+.office .office-help-content p { font-size: 15px; line-height: 1.65; color: var(--text); max-width: 78ch; }
+.office .office-help-content img { max-width: 100%; height: auto; }
+.office .office-help-content pre { overflow: auto; padding: 12px; background: var(--soft); }
+.office dialog .office-fields:has([name="conteudo"]) label:has(textarea) { grid-column: 1 / -1; }
+.office dialog .office-fields:has([name="conteudo"]) textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  margin-top: 5px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text);
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+@container admin (max-width: 740px) {
+  .office .office-results .office-line,
+  .office .office-paper .office-line:has(> .office-tools) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .office .office-results .office-line > div,
+  .office .office-line > .office-tools { grid-column: 1 / -1; }
+  .office .office-line > .office-tools:empty { display: none; }
+}
+@container admin (max-width: 520px) {
+  .office :is(.admin-users, .admin-access, .admin-articles) .office-line {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .office .office-line > div:first-child { grid-column: 1 / -1; }
+  .office .office-line > a.button { grid-column: 1 / -1; justify-self: start; }
+  .office .office-results .office-line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .office .office-line > button { padding-inline: 5px; }
+}

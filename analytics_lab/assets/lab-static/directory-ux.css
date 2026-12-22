@@ -1,0 +1,78 @@
+.office dialog:has(.directory-unify [name=pair]) {
+  height: fit-content;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  width: min(650px, calc(100vw - 28px));
+  border-radius: 16px;
+  overflow: auto;
+}
+.office dialog:has([name=pair]) form.directory-unify { height:auto; }
+.office .pair-preview {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));
+  gap:10px;
+  color:var(--text);
+  font-size:14px;
+}
+.office .pair-preview div, .office .directory-unify .office-fields > div {
+  padding:14px;
+  border-radius:8px;
+  background:var(--soft);
+}
+.office dialog form.directory-unify {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.office .directory-unify :is(header, section, footer, label, .office-fields > div) {
+  min-width: 0;
+}
+.office .directory-unify h2 { flex: 1; }
+.office .directory-unify section { scroll-padding-block: 16px; }
+.office .directory-unify :is(select, textarea, input) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 5px;
+}
+.office .directory-unify textarea {
+  padding: 10px 13px;
+  resize: vertical;
+  color: var(--text);
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font: inherit;
+}
+.office .directory-unify :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.office .directory-unify .office-fields { margin: 16px 0; }
+.office .directory-unify strong {
+  display: block;
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+.office .directory-unify h3 { margin: 12px 0 4px; }
+.office .directory-unify ul { margin: 0; padding-inline-start: 18px; }
+.office .directory-unify .directory-blocked {
+  border-inline-start: 3px solid var(--orange);
+  padding-inline-start: 10px;
+}
+.office .directory-unify :is([aria-busy=true], button:disabled) {
+  opacity: .65;
+  cursor: progress;
+}
+.office .directory-unify output:not(:empty) {
+  flex-basis: 100%;
+  max-height: 16dvh;
+  overflow: auto;
+}
+@media (max-width: 540px), (max-height: 480px) {
+  .office dialog .directory-unify :is(header, section, footer) { padding: 10px 14px; }
+  .office .directory-unify .office-fields { grid-template-columns: minmax(0, 1fr); }
+  .office .directory-unify button { min-height: 44px; }
+  .office .directory-unify footer button { flex: 1 1 auto; }
+}

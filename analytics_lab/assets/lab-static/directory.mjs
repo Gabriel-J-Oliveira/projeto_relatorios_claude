@@ -1,7 +1,7 @@
 import {permissions,labUsers,labNavigation} from './access-lab.mjs';
 import {formStudio} from './form-studio.mjs';
-import {maintenance} from './maintenance-lab.mjs?v=2';
-import {integratedAdministration} from './administration.mjs?v=2';
+import {maintenance} from './maintenance-lab.mjs?v=3';
+import {integratedAdministration} from './administration.mjs?v=3';
 
 export function directory({root,local,esc,icon,icons,records,openDestination}){
   let page,db,query='',filter='',limit=30;
@@ -121,6 +121,7 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
       const currency=value=>Number(value).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
       const api=async(path='',body)=>{
         const response=await fetch(base+path,{method:body?'POST':'GET',headers:{Accept:'application/json',...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken}:{})},body});
+        if(response.redirected&&response.url.includes('/login/'))throw Error('Sessão expirada. Entre novamente.');
         const data=await response.json().catch(()=>null);
         if(!response.ok||!data)throw new Error(data?.error||Object.values(data?.errors||{}).flat().map(err=>err.message).join(' ')||'Não foi possível consultar ou salvar o adiantamento.');
         return data;
@@ -128,16 +129,16 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
       const load=async()=>{
         const box=root.querySelector('.office-results'),token=++version;
         if(!box||page!==key||root.hidden)return;
-        box.textContent='Consultando adiantamentos…';
+        box.setAttribute('aria-live','polite');box.textContent='Consultando adiantamentos…';
         try{
           const data=await api('?'+new URLSearchParams({tecnico:technician,page:current}));
           if(token!==version||page!==key||root.hidden||!box.isConnected)return;
           rows=data.items;choices=data.choices;current=data.page;
           root.querySelector('[data-do=new]').hidden=false;
           root.querySelector('[name=technician-filter]').innerHTML=options([{value:'',label:'Todos os técnicos'},...choices.tecnico.filter(item=>item.value)],technician);
-          box.innerHTML=`<div class="office-caption">Total no recorte: <b>${currency(data.total)}</b></div>
-            ${rows.map(item=>`<div class="office-line"><div><b>${esc(item.technician)}</b><small>${esc(item.description||item.type)}</small></div>
-              <span>${esc(item.date.split('-').reverse().join('/'))} · ${esc(item.type)}</span><b>${currency(item.amount)}</b>
+          box.innerHTML=`<div class="advance-total">${icon("wallet")} Total no recorte <b>${currency(data.total)}</b></div>
+            ${rows.map(item=>`<div class="office-line"><div><b>${esc(item.technician)}</b><small>${esc(item.description||"")}</small></div>
+              <span><time>${esc(item.date.split('-').reverse().join('/'))}</time><small>${esc(item.type)}</small></span><b>${currency(item.amount)}</b>
               ${btn('edit:'+item.id,'Editar','pencil')}${btn('remove:'+item.id,'Excluir','trash-2')}</div>`).join('')||'<p>Nenhum adiantamento encontrado.</p>'}
             <footer class="office-tools">${data.page>1?btn('previous','Anterior','chevron-left'):''}<span>${data.page} / ${data.pages}</span>${data.page<data.pages?btn('next','Próxima','chevron-right'):''}</footer>`;
           icons();
@@ -185,6 +186,7 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
     let visible=[],meta=null,resultPage=1,request=0,timer;
     const remote=async (suffix='',body,url=window.LAB_BOOTSTRAP?.directoryApi+key+'/'+suffix)=>{
       const response=await fetch(url,{method:body?'POST':'GET',headers:{Accept:'application/json',...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken,...(typeof body==='string'?{'Content-Type':'application/json'}:{})}:{})},body});
+      if(response.redirected&&response.url.includes('/login/'))throw Error('Sessão expirada. Entre novamente.');
       const payload=await response.json().catch(()=>null);
       if(!response.ok||!payload)throw new Error(payload?.error||Object.values(payload?.errors||{}).flat().map(error=>error.message).join(' ')||(response.status===403?'Sem permissão para esta operação.':'Não foi possível consultar ou salvar o cadastro.'));
       return payload;
@@ -219,45 +221,115 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
         ${(integrated?meta.page<meta.pages:limit<list.length)?btn('more','Mostrar mais','plus'):''}`;icons();
     }
     function persist(){save(page,db);draw()}
+    function unifyModal(...args){
+      modal(...args);
+      const form=root.querySelector('dialog form');
+      form.classList.add('directory-unify');
+      const title=form.querySelector('h2');
+      title.tabIndex=-1;
+      const dialog=form.closest('dialog');
+      dialog.setAttribute('aria-label',title.textContent);
+      dialog.addEventListener('close',event=>event.target.removeAttribute('aria-label'),{once:true});
+      (form.elements.namedItem('pair')||title).focus();
+      return form;
+    }
     async function startUnification(){
       const base=meta?.reconciliationUrl;if(!base)return;
       const data=await remote('',null,base),items=data.items||[];
-      if(!items.length)return modal('Unificação assistida','Nenhuma correspondência candidata foi encontrada.');
+      if(!items.length)return unifyModal('Unificação assistida','Nenhuma correspondência candidata foi encontrada.');
       const pairKey=item=>`${item.api.id}:${item.local.id}`;
       const choices=items.map(item=>({value:pairKey(item),label:`${item.api.nome} [${item.api.id}] ↔ ${item.local.nome} [${item.local.id}] · ${item.classificacao}`}));
-      modal('Unificação assistida',`<p>Correspondências são sugestões. Nenhum cadastro é unido automaticamente.</p>
-        <label>Correspondência candidata<select name="pair">${options(choices,choices[0]?.value)}</select></label>`,async values=>{
+      const picker=unifyModal('Unificação assistida',`<p>Correspondências são sugestões. Nenhum cadastro é unido automaticamente.</p>
+        <label>Correspondência candidata<select name="pair">${options(choices,choices[0]?.value)}</select></label>`,async (values,pickerForm)=>{
         const item=items.find(candidate=>pairKey(candidate)===values.pair);if(!item)return 'Selecione uma correspondência válida.';
         const apiRefs=Object.values(item.api.referencias||{}).reduce((sum,value)=>sum+value,0);
         const localRefs=Object.values(item.local.referencias||{}).reduce((sum,value)=>sum+value,0);
         const preferred=item.preferir_id|| (apiRefs>localRefs?item.api.id:item.local.id);
         const canonicalChoices=[{value:item.api.id,label:`${item.api.nome} · ID ${item.api.id} · ${apiRefs} referências`},{value:item.local.id,label:`${item.local.nome} · ID ${item.local.id} · ${localRefs} referências`}];
-        const showPreview=async canonicalId=>{
+        const getPreview=canonicalId=>{
           const sourceId=Number(canonicalId)===item.api.id?item.local.id:item.api.id;
-          const preview=await remote('',null,base+'?'+new URLSearchParams({origem:sourceId,canonico:canonicalId}));
-          const refs=value=>Object.entries(value||{}).map(([name,count])=>`<li>${esc(name)}: ${count}</li>`).join('')||'<li>Sem referências relacionais</li>';
-          const conflictHtml=(preview.conflitos||[]).map(message=>`<li>${esc(message)}</li>`).join('')||'<li>Sem bloqueios detectados.</li>';
-          const evidenceLabels={documento_igual:'CNPJ/CPF normalizado idêntico',documento_divergente:'CNPJ/CPF divergente',nome_normalizado_exato:'Nome normalizado idêntico',similaridade_nome:'Similaridade dos nomes',cidade_uf_iguais:'Município/UF coincidentes',logradouro_igual:'Logradouro coincidente',telefone_igual:'Telefone coincidente',tarifas_km_divergentes:'Tarifas contratuais de KM divergentes'};
-          const evidenceHtml=Object.entries(item.evidencias||{}).map(([key,value])=>`<li>${esc(evidenceLabels[key]||key)}: <b>${typeof value==='boolean'?(value?'Sim':'Não'):esc(value)}</b></li>`).join('')||'<li>Sem evidências comparativas.</li>';
-          modal('Conferir unificação',`<p>Revise as identidades, a tarifa e todos os vínculos antes de confirmar.</p>
-            <div class="office-fields"><div><small>Cadastro API</small><b>${esc(item.api.nome)} · ID ${item.api.id}</b><small>CNPJ/CPF: ${esc(item.api.documento||'Não informado')} · KM: ${esc(item.api.valor_km||'Não definido')}</small></div>
-            <div><small>Cadastro local</small><b>${esc(item.local.nome)} · ID ${item.local.id}</b><small>CNPJ/CPF: ${esc(item.local.documento||'Não informado')} · KM: ${esc(item.local.valor_km||'Não definido')}</small></div></div>
+          return remote('',null,base+'?'+new URLSearchParams({origem:sourceId,canonico:canonicalId}));
+        };
+        let canonicalId=preferred;
+        const preview=await getPreview(canonicalId);
+        if(!pickerForm.isConnected||!pickerForm.closest('dialog').open)return;
+        if(pickerForm.elements.pair.value!==values.pair){
+          pickerForm.elements.pair.focus();
+          return 'A correspondência mudou. Compare o par selecionado.';
+        }
+        const refs=value=>Object.entries(value||{}).map(([name,count])=>`<li>${esc(name)}: ${esc(count)}</li>`).join('')||'<li>Sem referências relacionais</li>';
+        const renderImpact=(preview,id)=>{
+          const conflictHtml=(preview.conflitos||[]).map(message=>`<li>${esc(message)}</li>`).join('')||
+            (preview.can_apply?'<li>Sem bloqueios detectados.</li>':'<li>A prévia contém bloqueios.</li>');
+          const apiCanonical=Number(id)===item.api.id;
+          const identity=(record,label,canonical)=>`<div>
+            <strong>${canonical?'Canônico':'Origem'} · ${label}</strong>
+            <b>${esc(record.nome)} · ID ${esc(record.id)}</b>
+            <small>CNPJ/CPF: ${esc(record.documento||'Não informado')}</small>
+            <small>KM: ${esc(record.valor_km??'Não definido')}</small>
+            <h3>Referências</h3><ul>${refs(canonical?preview.referencias_canonico:preview.referencias_origem)}</ul>
+          </div>`;
+          return `<div class="office-fields">${identity(item.api,'API',apiCanonical)}${identity(item.local,'Local',!apiCanonical)}</div>
+            <div class="${preview.can_apply?'':'directory-blocked'}"><h3>Bloqueios</h3><ul>${conflictHtml}</ul></div>`;
+        };
+        const evidenceLabels={documento_igual:'CNPJ/CPF normalizado idêntico',documento_divergente:'CNPJ/CPF divergente',nome_normalizado_exato:'Nome normalizado idêntico',similaridade_nome:'Similaridade dos nomes',cidade_uf_iguais:'Município/UF coincidentes',logradouro_igual:'Logradouro coincidente',telefone_igual:'Telefone coincidente',tarifas_km_divergentes:'Tarifas contratuais de KM divergentes'};
+        const evidenceHtml=Object.entries(item.evidencias||{}).map(([key,value])=>`<li>${esc(evidenceLabels[key]||key)}: <b>${typeof value==='boolean'?(value?'Sim':'Não'):esc(value)}</b></li>`).join('')||'<li>Sem evidências comparativas.</li>';
+        const review=unifyModal('Conferir unificação',`<p>Revise as identidades, a tarifa e todos os vínculos antes de confirmar.</p>
+            <label>Manter este ID como canônico<select name="canonico" aria-describedby="directory-preferred">${options(canonicalChoices,canonicalId)}</select></label>
+            <small id="directory-preferred">Preferência sugerida pelo histórico: ID ${preferred}.</small>
+            <div data-impact>${renderImpact(preview,canonicalId)}</div>
             <h3>Evidências da correspondência · ${esc(item.classificacao)}</h3><ul>${evidenceHtml}</ul>
-            <h3>Referências do cadastro escolhido como origem</h3><ul>${refs(preview.referencias_origem)}</ul><h3>Referências do cadastro canônico</h3><ul>${refs(preview.referencias_canonico)}</ul>
-            <h3>Bloqueios</h3><ul>${conflictHtml}</ul><label>Manter este ID como canônico<select name="canonico">${options(canonicalChoices,canonicalId)}</select></label><small>Preferência sugerida pelo histórico: ID ${preferred}.</small>
-            <label>Justificativa<textarea name="justificativa" minlength="10" required placeholder="Registre a evidência e a decisão de cadastro"></textarea></label>
+            <label>Justificativa<textarea name="justificativa" rows="3" minlength="10" required placeholder="Registre a evidência e a decisão de cadastro"></textarea></label>
             <label>Digite UNIFICAR para confirmar<input name="confirmacao" autocomplete="off" required></label>`,async values=>{
             const selected=Number(values.canonico);if(![item.api.id,item.local.id].includes(selected))return 'Selecione um dos dois cadastros comparados.';
             const selectedSource=selected===item.api.id?item.local.id:item.api.id;
-            const latest=await remote('',null,base+'?'+new URLSearchParams({origem:selectedSource,canonico:selected}));
-            if(!latest.can_apply)return (latest.conflitos||['A prévia contém bloqueios.']).join(' ');
-            if(values.confirmacao!=='UNIFICAR')return 'Digite UNIFICAR para confirmar.';
+            const latest=await getPreview(selected);
+            if(!review.isConnected||!review.closest('dialog').open||Number(review.elements.canonico.value)!==selected)return 'Revise o cadastro selecionado.';
+            review.querySelector('[data-impact]').innerHTML=renderImpact(latest,selected);
+            if(!latest.can_apply)return (latest.conflitos||[]).join(' ')||'A prévia contém bloqueios.';
+            if(values.confirmacao!=='UNIFICAR'){
+              review.elements.confirmacao.focus();
+              return 'Digite UNIFICAR para confirmar.';
+            }
             await remote('',new URLSearchParams({origem:selectedSource,canonico:selected,justificativa:values.justificativa,confirmacao:values.confirmacao}),base);
             resultPage=1;await load();return;
           },'Unificar cadastros');
+        const select=review.elements.canonico;
+        const submit=review.querySelector('.primary');
+        const output=review.querySelector('output');
+        const impact=review.querySelector('[data-impact]');
+        select.onchange=async ()=>{
+          if(submit.disabled){select.value=canonicalId;return;}
+          submit.disabled=true;
+          impact.setAttribute('aria-busy','true');
+          output.textContent='Atualizando vínculos…';
+          const next=select.value;
+          try{
+            const updated=await getPreview(next);
+            impact.innerHTML=renderImpact(updated,next);
+            canonicalId=next;
+            review.elements.confirmacao.value='';
+            output.textContent='';
+          }catch(error){
+            output.textContent=error.message;
+          }finally{
+            select.value=canonicalId;
+            impact.removeAttribute('aria-busy');
+            submit.disabled=false;
+          }
         };
-        await showPreview(preferred);
       },'Comparar cadastros');
+      const pair=picker.elements.pair;
+      const summary=document.createElement('p');
+      summary.setAttribute('role','status');
+      pair.closest('label').after(summary);
+      pair.onchange=()=>{
+        const item=items[pair.selectedIndex];
+        const preview=(record,label)=>`<div><strong>${label} · ID ${esc(record.id)}</strong><b>${esc(record.nome)}</b><small>${esc(record.documento||'Documento não informado')}</small></div>`;
+        summary.innerHTML=preview(item.api,'API')+preview(item.local,'ERP');
+        summary.classList.add('pair-preview');
+      };
+      pair.onchange();
     }
     function action(op,id){
       if(op==='more'){if(integrated){resultPage++;load(true);}else{limit+=30;draw();}return}

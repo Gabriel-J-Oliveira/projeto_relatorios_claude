@@ -4,6 +4,7 @@ export function integratedAdministration({root,esc,btn,heading,field,modal,mount
   const api=async (path='',body,url=base+path)=>{
     const response=await fetch(url,{method:body?'POST':'GET',body,
       headers:{Accept:'application/json',...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken}:{})}});
+    if(response.redirected&&response.url.includes('/login/'))throw Error('Sessão expirada. Entre novamente.');
     const data=await response.json().catch(()=>null);
     if(!response.ok||!data)throw Error(data?.error||Object.values(data?.errors||{}).flat().map(err=>err.message).join(' ')||(response.status===403?'Sem autorização para este módulo.':'Não foi possível consultar o servidor.'));
     return data;
@@ -13,7 +14,10 @@ export function integratedAdministration({root,esc,btn,heading,field,modal,mount
   const marker=root.firstElementChild;
   const alive=()=>marker.isConnected&&!root.hidden;
   const error=err=>{if(alive())root.querySelector('[role=status]').textContent=err.message;};
-  const link=(label,dest)=>`<a class="button" href="#${dest}">${esc(label)}</a>`;
+  const link=(label,dest,current=false)=>`<a class="button" href="#${esc(dest)}"${current?' aria-current="page"':''}>${esc(label)}</a>`;
+  const searchForm=(label,value,reset)=>`<form class="office-tools admin-search" role="search">
+    <label>${label}<input name="q" type="search" value="${esc(value)}"></label>
+    <button class="button">Buscar</button>${value?link('Limpar',reset):''}</form>`;
   if(kind==='help'){
     const slug=flow?.slug,query=flow?.q||'',category=flow?.category||'';
     async function edit(mode,key){
@@ -55,7 +59,7 @@ export function integratedAdministration({root,esc,btn,heading,field,modal,mount
         mount(heading(esc(data.article.title),esc(data.article.summary),'<div class="office-tools">'+link('Voltar à ajuda','help')+
           (data.canEdit?btn('edit','Editar','pencil')+btn('delete','Excluir','trash-2'):'')+'</div>')+
           '<article class="office-paper office-help-content">'+data.html+'</article>'+
-          '<section class="office-paper"><h2>Artigos relacionados</h2>'+articles(data.related)+'</section>',
+          (data.related.length?'<section class="office-paper admin-articles"><h2>Artigos relacionados</h2>'+articles(data.related)+'</section>':''),
         op=>{
           if(op==='edit')return edit('edit',slug);
           if(op==='delete')return modal('Excluir artigo',esc(data.article.title),async()=>{
@@ -81,14 +85,16 @@ export function integratedAdministration({root,esc,btn,heading,field,modal,mount
         }
         return;
       }
+      const helpRoute=(category,q)=>'help?'+new URLSearchParams({category,q});
       mount(heading(title,'Central de ajuda do ERP',data.canEdit&&category?btn('new','Novo artigo','plus','primary'):'')+
-        '<form class="office-tools"><label>Pesquisar <input name="q" type="search" value="'+esc(query)+'"></label><button class="button">Buscar</button></form>'+
-        '<div class="office-tools">'+link('Todas','help')+data.categories.map(row=>link(row.title+' · '+row.count,'help?'+new URLSearchParams({category:row.slug}))).join('')+'</div>'+
-        '<section class="office-paper">'+(articles(data.items)||'<p>Nenhum artigo encontrado.</p>')+'</section>',op=>{if(op==='new')edit('create',category);});
+        '<section class="office-paper admin-articles">'+searchForm('Pesquisar artigos',query,helpRoute(category,''))+
+        '<nav class="office-tools admin-categories" aria-label="Categorias">'+link('Todas',helpRoute('',query),!category)+
+        data.categories.map(row=>link(row.title+' · '+row.count,helpRoute(row.slug,query),row.slug===category)).join('')+'</nav>'+
+        (articles(data.items)||'<p role="status">Nenhum artigo encontrado.</p>')+'</section>',op=>{if(op==='new')edit('create',category);});
       root.querySelector('form').onsubmit=event=>{
         event.preventDefault();
         const q=new FormData(event.currentTarget).get('q').trim();
-        openDestination('help?'+new URLSearchParams({q,category}));
+        openDestination(helpRoute(category,q));
       };
     }).catch(error);
     return;
@@ -98,10 +104,13 @@ export function integratedAdministration({root,esc,btn,heading,field,modal,mount
   if(!id){
     api('?'+new URLSearchParams({q,page})).then(data=>{
       if(!alive())return;
-      mount(heading(title,data.count+' contas')+
-        '<section class="office-paper"><form class="office-tools"><label>Pesquisar <input name="q" type="search" value="'+esc(q)+'"></label><button class="button">Buscar</button></form>'+
-        data.items.map(user=>`<div class="office-line"><div><b>${esc(user.name)}</b><small>${esc(user.group||user.origin)}</small></div><span>${user.active?'Ativo':'Inativo'}${user.full?' · Full Access':''}</span>${data.manage?link('Permissões','access/'+user.id):''}</div>`).join('')+
-        '<footer class="office-tools">'+(data.page>1?link('Anterior',search(data.page-1)):'')+(data.page<data.pages?link('Próxima',search(data.page+1)):'')+'</footer></section>');
+      mount(heading(title,data.count===1?'1 conta':data.count+' contas')+
+        '<section class="office-paper admin-users">'+searchForm('Pesquisar usuários',q,kind)+
+        (data.items.map(user=>`<div class="office-line"><div><b>${esc(user.name)}</b><small>${esc(user.group||user.origin)}</small></div>
+          <span><b class="${user.active?'ok':'admin-inactive'}">${user.active?'Ativo':'Inativo'}</b>${user.full?' · Full Access':''}</span>
+          ${data.manage?link('Permissões','access/'+user.id):''}</div>`).join('')||'<p role="status">Nenhum usuário encontrado.</p>')+
+        (data.pages>1?'<footer class="office-tools">'+(data.page>1?link('Anterior',search(data.page-1)):'')+
+          'Página '+data.page+' de '+data.pages+(data.page<data.pages?link('Próxima',search(data.page+1)):'')+'</footer>':'')+'</section>');
       root.querySelector('form').onsubmit=event=>{event.preventDefault();openDestination(kind+'?'+new URLSearchParams({q:new FormData(event.currentTarget).get('q').trim()}));};
     }).catch(error);
     return;
@@ -112,12 +121,12 @@ export function integratedAdministration({root,esc,btn,heading,field,modal,mount
       const {person,groups,history,targets,replication}=data;
       const states=[{value:'herdar',label:'Herdar'},{value:'permitir',label:'Permitir'},{value:'negar',label:'Negar'}];
       mount(heading(title,esc(person.name)+' · '+esc(person.group)+(person.full?' · Full Access protegido':''),link('Voltar ao diretório','access'))+
-        '<section class="office-paper"><div class="office-tools">'+btn('history','Histórico','history')+
+        '<section class="office-paper admin-access"><div class="office-tools"><label>Buscar capacidade <input type="search" name="permission-search"></label>'+btn('history','Histórico','history')+
         (!person.full&&targets.length&&replication.length?btn('replicate','Replicar','copy','primary'):'')+
-        '<label>Buscar capacidade <input type="search" name="permission-search"></label><output role="status"></output></div>'+
+        '<output role="alert"></output></div><p role="status" class="admin-matches">'+(groups.some(group=>group.items.length)?'':'Nenhuma capacidade disponível.')+'</p>'+
         '<div class="matrix">'+groups.map(group=>'<section><h3>'+esc(group.label)+'</h3>'+group.items.map(item=>
           `<div class="office-line" data-capability><div><b>${esc(item.title)}</b><small>${esc(item.code)} · ${esc(item.origin)}</small></div>
-           ${field(item.code,item.title,item.override,states,item.readOnly?'disabled':'')}<span>${esc(item.effective)}</span></div>`).join('')+'</section>').join('')+'</div></section>',
+           ${field(esc(item.code),'Regra',item.override,states,`aria-label="Regra: ${esc(item.title)}" ${item.readOnly?'disabled':''}`)}<span><small>Acesso efetivo</small>${esc(item.effective)}</span></div>`).join('')+'</section>').join('')+'</div></section>',
       op=>{
         if(op==='history')return modal('Histórico · '+person.name,history.map(row=>'<p>'+esc(row.name)+' · '+esc(row.before)+' → '+esc(row.after)+' · '+esc(new Date(row.date).toLocaleString('pt-BR'))+'</p>').join('')||'Sem alterações registradas.');
         if(op!=='replicate')return;
@@ -135,7 +144,20 @@ export function integratedAdministration({root,esc,btn,heading,field,modal,mount
       },async event=>{
         const input=event.target;if(input.closest('dialog'))return;
         if(input.name==='permission-search'){
-          for(const row of root.querySelectorAll('[data-capability]'))row.hidden=!row.textContent.toLocaleLowerCase().includes(input.value.toLocaleLowerCase());
+          const normalize=value=>value.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase().trim();
+          const term=normalize(input.value);
+          let count=0;
+          for(const section of root.querySelectorAll('.matrix > section')){
+            const before=count;
+            const group=section.querySelector('h3').textContent;
+            for(const row of section.querySelectorAll('[data-capability]')){
+              const text=[group,row.firstElementChild.textContent,row.querySelector('select').selectedOptions[0]?.textContent,row.lastElementChild.textContent];
+              row.hidden=!normalize(text.join(' ')).includes(term);
+              if(!row.hidden)count++;
+            }
+            section.hidden=count===before;
+          }
+          root.querySelector('.admin-matches').textContent=!count?'Nenhuma capacidade encontrada.':term?count+(count===1?' capacidade':' capacidades'):'';
           return;
         }
         if(input.tagName!=='SELECT')return;

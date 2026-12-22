@@ -1,0 +1,25 @@
+/* Keep both levels in the dialog's scroll area when neither side fits. */
+.draft-dialog.creation-menu.editorial-inline-menu {
+  max-height: min(560px, calc(100dvh - 24px));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.editorial-inline-menu .creation-flyout {
+  position: static;
+  width: auto !important;
+  max-height: none;
+  margin-top: 8px;
+  overflow: visible;
+  box-shadow: none;
+  animation: none;
+}
+
+.creation-options button[aria-expanded="true"] {
+  background: var(--accent-soft);
+  border-color: var(--line);
+}
+
+.editorial-inline-menu .creation-options [aria-haspopup="menu"] svg {
+  transform: rotate(90deg);
+}

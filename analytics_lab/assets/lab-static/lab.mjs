@@ -7,7 +7,7 @@ import {alpha,statusPalette} from './chart-styles.mjs?v=12';
 import {createStudio} from './chart-studio.mjs?v=13';
 import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance,sidebarDefaults,globalPalettes,globalPaletteKey,sidebarFinishes,sidebarMarkerSpeed,readPagePreferences} from './identity.mjs?v=13';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
-import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=8';
+import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=9';
   import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=22';
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=3';
@@ -35,7 +35,7 @@ const nav={
   clients:['Clientes','building-2','Histórico operacional, custos atribuídos e deslocamentos por cliente.'],
   explorer:['Explorador','compass','Métricas, agrupamentos e registros em uma análise.'],
 };
-import {directory} from './directory.mjs?v=7';
+import {directory} from './directory.mjs?v=8';
 import {labNavigation} from './access-lab.mjs';
 const allowed=integrated
   ?Object.fromEntries((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,true]))
@@ -127,7 +127,7 @@ async function travelRequest(path='',options={}){
   return payload;
 }
 const reportsWorkspace=createReportsWorkspace({root:$('reports-workspace'),dialog:$('reports-dialog'),popover:$('reports-popover'),
-  scroller:$('main-scroll'),getRecords:reportRecords,storage:local,esc,icon,icons,motion,onCreate:()=>showCreationMenu(),onCorporate:showCorporateRequests,
+  scroller:$('main-scroll'),getRecords:reportRecords,storage:local,esc,icon,icons,motion,onCreate:trigger=>showCreationMenu(false,trigger),onCorporate:showCorporateRequests,
   remote:integrated?{list:params=>travelRequest('?'+new URLSearchParams(params)),action:(id,action)=>travelRequest(id+'/'+action+'/',{method:'POST'}),edit:id=>showReportCreate(id),detail:id=>travelRequest(id+'/detail/'),open:record=>record.total!=null&&['Conferência pendente','Ajuste pendente'].includes(record.status)?showFinancialReview(record):showIntegratedReport(record.id)}:null,
   onReview:(record,trigger)=>showFinancialReview(record,trigger),onConsult:(record,trigger)=>showFinancialConsultation(record,trigger)});
 async function reviewRequest(url,body){
@@ -2020,11 +2020,12 @@ async function showLegacy({id=null,q='',page=1}={}){
   if(q)search.set('q',q);
   if(page>1)search.set('page',page);
   workspaceURL(id?'legacy/'+id:'legacy'+(search.size?'?'+search:''));
-  const heading='<header class="office-head"><div><h1>Histórico legado</h1></div></header>';
+  const heading='<header class="office-head archive-head"><div><small>ACERVO · SOMENTE LEITURA</small><h1>Histórico legado</h1></div></header>';
   root.innerHTML=heading+'<p role="status">Consultando histórico…</p>';
   const list=(query=q,p=1)=>showLegacy({q:query,page:p});
   try{
     const response=await fetch(window.LAB_BOOTSTRAP.legacyApi+(id?id+'/':'?'+search),{headers:{Accept:'application/json'}});
+    if(response.redirected&&response.url.includes('/login/'))throw new Error('Sessão expirada. Entre novamente para consultar o histórico.');
     if(!response.ok)throw new Error('Não foi possível consultar o histórico.');
     const data=await response.json();
     if(version!==reportRequest)return;
@@ -2042,9 +2043,9 @@ async function showLegacy({id=null,q='',page=1}={}){
         (rv.expenses.length?'<section class="editorial-note"><h3>Despesas registradas</h3>'+makeFacts(rv.expenses.map(item=>[esc(item.description||item.type||'Despesa'),[item.date,item.document,item.value==null?'':currency(item.value)].filter(Boolean).join(' · ')||'Registrada']))+'</section>':'');
       root.querySelector('[data-legacy-back]').onclick=()=>list();
     }else{
-      root.innerHTML=heading+'<form class="office-tools"><label>Pesquisar <input type="search" name="q" value="'+esc(q)+'"></label><button class="button">Buscar</button></form>'+
-        '<div class="table-wrap"><table class="data-table"><thead><tr><th>Relatório</th><th>Cliente</th><th>Técnico</th><th>Cidade</th><th>Período</th></tr></thead><tbody>'+
-        data.items.map(rv=>'<tr><th scope="row"><button type="button" class="link-button" data-legacy-id="'+rv.id+'">#'+esc(rv.number)+'</button></th><td>'+esc(rv.client)+'</td><td>'+esc(rv.technician)+'</td><td>'+esc(rv.city)+'</td><td>'+esc(period(rv))+'</td></tr>').join('')+
+      root.innerHTML=heading+'<form class="office-tools archive-search"><label>'+icon('search')+'<input aria-label="Pesquisar no histórico" placeholder="Pesquisar no histórico" type="search" name="q" value="'+esc(q)+'"></label><button class="button">Buscar</button><span role="status">'+data.count+(data.count===1?' relatório':' relatórios')+'</span></form>'+
+        '<div class="table-wrap archive-list"><table class="data-table"><thead><tr><th>Relatório</th><th>Cliente</th><th>Técnico</th><th>Cidade</th><th>Período</th></tr></thead><tbody>'+
+        data.items.map(rv=>'<tr><th scope="row"><button type="button" class="link-button" data-legacy-id="'+rv.id+'">#'+esc(rv.number)+'</button></th><td data-field="Cliente">'+esc(rv.client)+'</td><td data-field="Técnico">'+esc(rv.technician)+'</td><td data-field="Cidade">'+esc(rv.city)+'</td><td data-field="Período">'+esc(period(rv))+'</td></tr>').join('')+
         '</tbody></table></div>'+(data.count?'':'<p>Nenhum relatório encontrado.</p>')+
         '<footer class="office-tools"><button type="button" class="button" data-legacy-page="'+(data.page-1)+'" '+(data.page<=1?'disabled':'')+'>Anterior</button> <span>'+data.page+' / '+data.pages+'</span> <button type="button" class="button" data-legacy-page="'+(data.page+1)+'" '+(data.page>=data.pages?'disabled':'')+'>Próxima</button></footer>';
       root.querySelector('form').onsubmit=e=>{e.preventDefault();list(new FormData(e.currentTarget).get('q').trim());};
@@ -2151,9 +2152,9 @@ function showFinancialConsultation(record,trigger){
   $('main-scroll').scrollTo({top:0,behavior:'instant'});
   history.replaceState(null,'','#reports/consult/'+record.id);
 }
-function showCreationMenu(openSubmenu=false){
+function showCreationMenu(openSubmenu=false,anchor){
   const dialog=$('draft-dialog');
-  const trigger=document.querySelector(integrated?'[data-action="new-draft"]':'[data-editorial="new"]');
+  const trigger=anchor||[...document.querySelectorAll('[data-action="new-draft"],[data-editorial="new"]')].find(el=>el.getClientRects().length);
   const categories=[['food','Alimentação','utensils'],['hotel','Hospedagem','bed-double'],['parking','Estacionamento','square-parking'],['uber','Uber','car-front'],['km','Quilometragem','gauge']];
   dialog.innerHTML='<div class="panel-head"><div><h2>Novo relatório</h2><p>Escolha o fluxo de preenchimento</p></div>'+btn('close:draft-dialog','x','Fechar')+'</div>'+
     '<div class="creation-options" role="menu" aria-label="Tipo de relatório">'+
@@ -2167,6 +2168,8 @@ function showCreationMenu(openSubmenu=false){
     if(!allowed.partners_create)dialog.querySelector('[data-action="create-flow:partners"]').remove();
   }
   dialog.classList.add('creation-menu');
+  if(!dialog.open)dialog.show();
+  if(!openSubmenu)dialog.querySelector('.creation-options button')?.focus({preventScroll:true});
   if(trigger){
     const rect=trigger.getBoundingClientRect(),width=Math.min(430,window.innerWidth-24);
     dialog.style.width=width+'px';
@@ -2185,16 +2188,19 @@ function showCreationMenu(openSubmenu=false){
     requestAnimationFrame(()=>flyout.querySelector('[role="menuitem"]')?.focus({preventScroll:true}));
   }
   dialog.onkeydown=e=>{
+    if(e.key==='Escape'&&!openSubmenu){
+      e.preventDefault();dialog.close();trigger?.focus({preventScroll:true});return;
+    }
     if(e.key==='Escape'&&openSubmenu){e.preventDefault();e.stopPropagation();showCreationMenu(false);dialog.querySelector('[data-action="create-menu-submenu"]')?.focus();return}
     if(e.key==='ArrowRight'&&e.target.closest('[data-action="create-menu-submenu"]')){e.preventDefault();showCreationMenu(true);return}
     if(e.key==='ArrowLeft'&&openSubmenu){e.preventDefault();showCreationMenu(false);dialog.querySelector('[data-action="create-menu-submenu"]')?.focus();return}
     if(['ArrowDown','ArrowUp'].includes(e.key)){
-      const items=[...dialog.querySelectorAll('.creation-options [role="menuitem"],.creation-flyout [role="menuitem"]')];
+      const items=[...dialog.querySelectorAll('.creation-options [role="menuitem"],.creation-flyout:not([hidden]) [role="menuitem"]')];
       const index=items.indexOf(document.activeElement);if(index<0)return;e.preventDefault();
       items[(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus();
     }
   };
-  dialog.show();icons();
+  icons();
 }
 function showReportCreate(id=null){
   reportRequest++;

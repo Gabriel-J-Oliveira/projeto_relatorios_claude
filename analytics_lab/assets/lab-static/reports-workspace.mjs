@@ -106,6 +106,7 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
   let data=storage.get(key,{patches:{},next:2000}),records=[],results=[],page=0,selected=null;
   let requestVersion=0,remotePage=null,remoteOptions=null;
   let entryFocus,dialogMode='',anchor,searchTimer,rowMotion,dialogMotion;
+  let creationMenu=null;
   const find=id=>root.querySelector('#editorial-'+id);
   const button=(action,glyph,label,{text='',disabled=false,cls='',attr=''}={})=>
     '<button type="button" class="'+(text?'button':'icon-button')+' '+cls+'" data-editorial="'+action+'" title="'+esc(label)+'" aria-label="'+esc(label)+'"'+(disabled?' disabled':'')+' '+attr+'>'+icon(glyph)+(text?esc(text):'')+'</button>';
@@ -171,12 +172,27 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
     });
     dialog.addEventListener('cancel',event=>{event.preventDefault();closeDialog()});
     dialog.addEventListener('click',event=>{if(event.target===dialog)closeDialog()});
-    scroller.addEventListener('scroll',hidePopover,{passive:true});
+    const newButton=root.querySelector('[data-editorial="new"]');
+    if(onCreate){
+      newButton.setAttribute('aria-haspopup','dialog');
+      newButton.setAttribute('aria-controls','draft-dialog');
+      newButton.setAttribute('aria-expanded','false');
+    }
+    scroller.addEventListener('scroll',()=>{
+      hidePopover();
+      positionMenus();
+    },{passive:true});
     root.querySelector('.editorial-table-scroll').addEventListener('scroll',hidePopover,{passive:true});
-    window.addEventListener('resize',()=>{
+    function positionMenus(){
       if(popover.matches(':popover-open')&&anchor)place(popover,anchor);
       if(find('filters').matches(':popover-open'))place(find('filters'),find('filter-button'));
-    },{passive:true});
+      if(find('sort-menu').matches(':popover-open'))place(find('sort-menu'),find('sort-trigger'));
+      if(creationMenu?.open)place(creationMenu,newButton);
+    }
+    window.addEventListener('resize',positionMenus,{passive:true});
+    // Native popovers only have measurable dimensions after beforetoggle.
+    const sizes=new ResizeObserver(positionMenus);
+    for(const popup of [popover,find('filters'),find('sort-menu')])sizes.observe(popup);
     matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{
       rowMotion?.revert();rowMotion=null;dialogMotion?.revert();dialogMotion=null;
       if(dialog.dataset.closing)dialog.close();
@@ -304,11 +320,53 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
       });
     },root);
   }
+  function openCreation(trigger){
+    if(creationMenu?.open){creationMenu.close();return}
+    onCreate(trigger);
+    const menu=document.querySelector('#draft-dialog.creation-menu[open]');
+    if(!menu)return;
+    creationMenu=menu;
+    trigger.setAttribute('aria-expanded','true');
+    place(menu,trigger);
+    // The shared chooser replaces its children and resets its coordinates on submenu changes.
+    const changes=new MutationObserver(()=>{
+      if(menu.open){
+        place(menu,trigger);
+        if(menu.classList.contains('editorial-inline-menu')){
+          menu.querySelector('.creation-flyout:not([hidden]) button')?.scrollIntoView({block:'nearest'});
+        }
+      }else {
+        changes.disconnect();
+        menu.classList.remove('editorial-inline-menu');
+        trigger.setAttribute('aria-expanded','false');
+        creationMenu=null;
+      }
+    });
+    changes.observe(menu,{childList:true,attributes:true,attributeFilter:['open']});
+  }
   function place(popup,button){
-    const box=button.getBoundingClientRect(),width=Math.min(popup===find('filters')?380:popup===find('sort-menu')?236:270,innerWidth-24);
-    popup.style.setProperty('--editorial-popover-width',width+'px');
-    popup.style.left=Math.max(12,Math.min(box.right-width,innerWidth-width-12))+'px';
-    popup.style.top=Math.min(box.bottom+7,Math.max(12,innerHeight-(popup===find('filters')?560:popup===find('sort-menu')?244:210)))+'px';
+    const box=button.getBoundingClientRect(),creation=popup===creationMenu;
+    const width=Math.min(creation?430:popup===find('filters')?380:popup===find('sort-menu')?236:270,innerWidth-24);
+    if(creation)popup.style.width=width+'px';
+    else popup.style.setProperty('--editorial-popover-width',width+'px');
+    const left=Math.max(12,Math.min(box.right-width,innerWidth-width-12));
+    popup.style.left=left+'px';
+    if(creation){
+      const right=innerWidth-left-width;
+      popup.classList.toggle('editorial-inline-menu',Math.max(left,right)<280||innerHeight<400);
+      popup.querySelector('.creation-flyout')?.classList.toggle('opens-left',right<280);
+    }
+    const height=popup.offsetHeight,below=box.bottom+7,above=box.top-height-7;
+    const top=below+height<=innerHeight-12||above<12?below:above;
+    popup.style.top=Math.max(12,Math.min(top,innerHeight-height-12))+'px';
+    if(creation&&!popup.classList.contains('editorial-inline-menu')){
+      const flyout=popup.querySelector('.creation-flyout:not([hidden])');
+      if(flyout){
+        const source=popup.querySelector('[aria-haspopup="menu"]').getBoundingClientRect();
+        const y=Math.min(source.top,innerHeight-flyout.offsetHeight-12);
+        flyout.style.top=(Math.max(12,y)-popup.getBoundingClientRect().top-popup.clientTop)+'px';
+      }
+    }
   }
   function hidePopover(){if(popover.matches(':popover-open'))popover.hidePopover()}
   function links(record,key,button){
@@ -456,7 +514,7 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
         if(!remote&&page!==targetPage){page=targetPage;render('update')}
         return preview(results[index],trigger);
       }
-      case 'new':return onCreate?onCreate(trigger):edit(null,trigger);
+      case 'new':return onCreate?openCreation(trigger):edit(null,trigger);
       case 'corporate':return onCorporate?.();
       case 'edit':
         if(record&&editable(record)){
@@ -506,7 +564,14 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
   }
   return {
     show(){if(!root.children.length)init();refresh();render('navigation')},
-    hide(){requestVersion++;clearTimeout(searchTimer);rowMotion?.revert();rowMotion=null;if(!root.children.length)return;hidePopover();if(find('filters').matches(':popover-open'))find('filters').hidePopover();if(dialog.open)dialog.close()},
+    hide(){
+      requestVersion++;clearTimeout(searchTimer);rowMotion?.revert();rowMotion=null;
+      if(!root.children.length)return;
+      hidePopover();
+      for(const popup of [find('filters'),find('sort-menu')])if(popup.matches(':popover-open'))popup.hidePopover();
+      if(creationMenu?.open)creationMenu.close();
+      if(dialog.open)dialog.close();
+    },
     setStatus(id,status){if(remote)return;const record=records.find(item=>item.id===Number(id));if(record)save(record.id,{...record,status},'Status atualizado apenas nesta simulação local.')},
     reveal,
   };
