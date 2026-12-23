@@ -45,7 +45,7 @@ PERF-01 mediu o login de homologação sem sessão: LCP frio 750 ms; repetição
 cache, `loadEventEnd` 278 ms; os dois PNG/JPEG somavam 686.046 bytes e não tinham
 cache explícito. Após a publicação, três amostras frias no Chrome DevTools
 variaram de 499 a 836 ms de LCP (mediana 662 ms), com TTFB de 20 a 145 ms. Na
-última repetição com cache, LCP foi 472 ms e `loadEventEnd` 464 ms. A variação de
+última repetição com cache, LCP foi 472 ms e `loadEventEnd` 413 ms. A variação de
 TTFB/CDN impede atribuir a diferença de LCP apenas às imagens. A transferência
 decodificada das duas imagens é
 39.944 bytes e a página mantém oito requisições; CLS ficou em zero. PERF-01 não
