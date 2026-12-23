@@ -184,6 +184,7 @@ class IntegratedLabSessionTests(TestCase):
         item = ItemSolicitacaoCorporativa.objects.create(
             solicitacao=request, chave_formulario="food-1", categoria="alimentacao",
             valor_solicitado="100.00", pagador="colaborador", descricao="Refeição de teste",
+            tipo_documento="nota_fiscal",
         )
         HistoricoSolicitacaoCorporativa.objects.create(
             solicitacao=request, ator=user, evento="conferencia",
@@ -200,6 +201,7 @@ class IntegratedLabSessionTests(TestCase):
         self.assertNotIn("advanceCents", operational[0])
         self.assertEqual(restricted, [])
         self.assertEqual(operational[0]["source"], "Solicitação corporativa")
+        self.assertEqual(operational[0]["documentType"], "Nota Fiscal")
         self.assertEqual(operational[0]["clientAllocations"], [])
         self.assertEqual(operational[0]["client"], "")
         with patch("relatorios.corporate_reports_views._pode_acessar_solicitacao", return_value=True), \

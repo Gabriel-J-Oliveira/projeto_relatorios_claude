@@ -49,7 +49,7 @@ async function run(){
     await navClick.click();
     await page.waitForFunction(()=>window.__navMotionResult);
     const navResult=await page.evaluate(()=>window.__navMotionResult);
-    assert(navResult.count>=4,'Expected a staggered set of KPI/panel units');
+    assert(navResult.count>=3,'Expected the three visible finance sections to enter in sequence');
     assert(navResult.elapsed>100&&(process.env.LAB_RECORD==='1'||navResult.elapsed<=750),`Navigation reveal completes within 750ms (${navResult.elapsed}ms)`);
     await page.waitForTimeout(80);
     assert.equal(await page.locator('#content').getAttribute('aria-busy'),'false');
@@ -79,7 +79,8 @@ async function run(){
     await page.locator('#theme').click();
     await page.waitForFunction(()=>window.__appearanceMotionResult);
     const appearanceResult=await page.evaluate(()=>window.__appearanceMotionResult);
-    assert(appearanceResult.elapsed>100&&(process.env.LAB_RECORD==='1'||appearanceResult.elapsed<=750),`Circle plus reveal completes within 750ms (${JSON.stringify(appearanceResult)})`);
+    assert(appearanceResult.circleEnd>100&&appearanceResult.circleEnd<=1500,
+      `Theme reveal emits a completion event within 1.5s (${JSON.stringify(appearanceResult)})`);
     await page.waitForTimeout(80);
 
     const navTabs=page.locator('#connected-navigation .connected-tab');

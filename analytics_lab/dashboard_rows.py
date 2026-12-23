@@ -6,7 +6,7 @@ from django.db.models import Prefetch
 from django.urls import reverse
 
 from relatorios.models import (
-    Cliente, ItemSolicitacaoCorporativa, SolicitacaoCorporativa,
+    Cliente, ItemSolicitacaoCorporativa, SolicitacaoCorporativa, TipoDocumentoComprovante,
     StatusRelatorio, StatusSolicitacaoCorporativa,
 )
 from relatorios.services.autorizacao_service import usuario_pode_ver_dados_financeiros_relatorio
@@ -131,7 +131,13 @@ def corporate_rows(user, *, financial=False):
                 "observation": line.observacoes,
                 "reportPurpose": frozen.get("purpose", "") if frozen else doc.finalidade,
                 "reportObservation": "",
-                "documentType": getattr(line, "tipo_documento_label", line.tipo_documento or ""),
+                "documentType": getattr(
+                    line,
+                    "tipo_documento_label",
+                    dict(TipoDocumentoComprovante.choices).get(
+                        line.tipo_documento, line.tipo_documento or ""
+                    ),
+                ),
                 "documentNumber": line.numero_documento,
                 "attachments": ([{
                     "name": file.nome_original,

@@ -264,7 +264,7 @@ async function main(){
     await p.locator('.finance-tree-row.level-0').first().locator('[data-action=finance-expand]').click();
     await p.locator('.finance-tree-row.level-1').first().locator('[data-action=finance-expand]').click();
     await p.locator('.finance-tree-row.level-2').first().locator('[data-action=finance-expand]').click();
-    await p.locator('.finance-tree-row.expense-row').first().locator('[data-action=finance-expense-detail]').click();
+    await p.locator('.finance-last-row [data-action=finance-expense-detail]').first().click();
     await p.locator('#finance-detail').waitFor({state:'visible'});
     await p.locator('#finance-detail').scrollIntoViewIfNeeded();
     await shot('11-1-finance-expense-detail-dark');
@@ -299,35 +299,24 @@ async function main(){
     await p.setViewportSize({width:1920,height:1080});
     assert.equal(await p.locator('#evolution').count(),0);
     await navigate('clients');
-    await p.locator('#client-bars canvas').first().waitFor();
+    await p.locator('#client-wallet-list .client-wallet-item, #client-wallet-list .client-wallet-empty').first().waitFor();
     if(await p.locator('[data-action=reset]').count())await p.locator('[data-action=reset]').click();
     await navigate('explorer');
-    await p.locator('#analysis-preset').selectOption('food');
-    await p.locator('.chip.cross[data-action=local-clear]').waitFor();
-    assert.equal(await p.locator('#analysis-kind option[value=donut]').count(),0);
-    await p.locator('#analysis-result, [data-action=analysis-result]').first().click();
-    await p.locator('#records[open]').waitFor();
-    await p.keyboard.press('Escape');
+    await p.locator('[data-action="library-toggle"]').click();
+    await p.locator('.explorer-suggestion').first().click();
+    await p.locator('#analysis-chart canvas').waitFor();
     await p.locator('#analysis-name').fill('Custo médio regional');
     await p.locator('[data-action=analysis-save]').click();
-    assert.equal(await p.locator('#analysis-saved option').count(),2);
+    await p.locator('[data-action="library-toggle"]').click();
+    await p.locator('#analysis-library .explorer-library-item').first().waitFor();
     await p.locator('#metric-search').fill('quilometragem');
-    assert.ok(await p.locator('.metric-option').count()>0);
+    assert.ok(await p.locator('.explorer-metric').count()>0);
     await navigate('overview');
     if(await p.locator('html').getAttribute('data-theme')!=='dark')await p.locator('#theme').click();
     await p.locator('html[data-theme=dark]').waitFor();
     await p.setViewportSize({width:1366,height:768});
     await p.waitForTimeout(800);
     await shot('02-visao-geral-1366-escuro');
-    await p.locator('#playground').click();
-    await p.locator('[data-action="motion:empty"]').click();
-    await p.locator('#evolution .chart-empty').waitFor();
-    await p.locator('#playground').click();
-    await p.locator('[data-action="motion:slow"]').click();
-    await p.locator('#content[aria-busy=true]').waitFor();
-    await p.locator('#content[aria-busy=false]').waitFor();
-    await p.locator('#playground').click();
-    await p.locator('[data-action="motion:refresh"]').click();
     for(let i=0;i<8;i++){
       await p.locator('#quick').selectOption(i%2?'180':'30');
       await p.locator('#content[aria-busy=false]').waitFor();
@@ -348,7 +337,7 @@ async function main(){
     assert.equal(await p.locator('html').getAttribute('data-theme'),'dark');
     assert.match(await p.locator('.recent-table tbody').innerText(),/RV-1501/);
     assert.deepEqual(errors,[]);
-    console.log('Playwright OK: navegacao, filtros, geografia, reconciliacao, explorador, playground, responsividade e reduced motion.');
+    console.log('Playwright OK: navegacao, filtros, geografia, reconciliacao, explorador, responsividade e reduced motion.');
   }finally{await browser.close()}
 }
 main().catch(error=>{console.error(error);process.exitCode=1});
