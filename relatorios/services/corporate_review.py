@@ -10,6 +10,7 @@ from .politica_valor_service import calcular_limite_politica_despesa, resolver_p
 
 RIGHTS = {
     "accept": P.FINANCEIRO_ALTERAR_VALORES, "partial": P.FINANCEIRO_ALTERAR_VALORES,
+    "accept_remaining": P.FINANCEIRO_ALTERAR_VALORES,
     "remove": P.FINANCEIRO_ALTERAR_ITENS, "restore": P.FINANCEIRO_ALTERAR_ITENS,
     "adjust": P.RELATORIOS_DEVOLVER_AJUSTE, "approve": P.RELATORIOS_APROVAR,
     "reject": P.RELATORIOS_REJEITAR, "reopen": P.RELATORIOS_REABRIR,
@@ -71,9 +72,11 @@ def totals(doc, lines, saved):
             if line.pagador == "empresa":
                 company += value
     advance = doc.adiantamento_informado or Decimal("0.00")
+    final = doc.status == S.APROVADO
     return dict(approved=str(approved), companyPaid=str(company), pending=str(pending),
                 removed=str(rejected), advance=str(advance), employee=str(approved-company),
-                balance=str(approved-company-advance) if doc.status == S.APROVADO else None)
+                balance=str(approved-company-advance) if final or approved else None,
+                provisional=not final and bool(approved))
 
 
 def decide(doc, user, body):
@@ -90,6 +93,18 @@ def decide(doc, user, body):
     saved = decisions(doc)
     key = str(body.get("item"))
     previous = doc.status
+    if op == "accept_remaining":
+        eligible = [line for line in lines if str(line.pk) not in saved]
+        if not eligible:
+            raise ValueError("Não há lançamentos pendentes para conferir.")
+        for line in eligible:
+            saved[str(line.pk)] = dict(action="accept", amount=str(line.valor_solicitado),
+                                       note=note, policy=None)
+        doc.save(update_fields=["atualizado_em"])
+        doc.historico.create(ator=user, evento="conferencia", detalhes=dict(
+            action=op, item=None, note=note, previous=previous, status=doc.status,
+            decisions=saved, totals=totals(doc, lines, saved)))
+        return
     if op in TARGET:
         if op == "approve" and (not lines or any(str(i.pk) not in saved for i in lines)):
             raise ValueError("Confira todos os lançamentos antes de aprovar.")

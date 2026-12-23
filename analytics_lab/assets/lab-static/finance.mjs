@@ -76,6 +76,50 @@ export function financePeriodKey(date,grain='month'){
   return date.slice(0,7);
 }
 
+const isoDate=value=>{
+  const date=String(value||'').slice(0,10);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return null;
+  const parsed=new Date(`${date}T00:00:00Z`);
+  return Number.isNaN(parsed.getTime())||parsed.toISOString().slice(0,10)!==date?null:date;
+};
+
+export function financeInvestigationDateRange(filter={}){
+  const mode=filter?.mode||'all';
+  if(mode==='all')return {start:null,end:null,invalid:false};
+  if(mode==='month'&&/^\d{4}-\d{2}$/.test(filter.value||'')){
+    const [year,month]=filter.value.split('-').map(Number);
+    if(month<1||month>12)return {start:null,end:null,invalid:true};
+    return {start:`${filter.value}-01`,end:new Date(Date.UTC(year,month,0)).toISOString().slice(0,10),invalid:false};
+  }
+  if(mode==='year'&&/^\d{4}$/.test(String(filter.value||''))){
+    return {start:`${filter.value}-01-01`,end:`${filter.value}-12-31`,invalid:false};
+  }
+  if(mode==='week'){
+    const selected=isoDate(filter.value);
+    if(!selected)return {start:null,end:null,invalid:true};
+    const start=new Date(`${selected}T00:00:00Z`);
+    start.setUTCDate(start.getUTCDate()-((start.getUTCDay()+6)%7));
+    const end=new Date(start);end.setUTCDate(end.getUTCDate()+6);
+    return {start:start.toISOString().slice(0,10),end:end.toISOString().slice(0,10),invalid:false};
+  }
+  if(mode==='custom'){
+    const start=isoDate(filter.start),end=isoDate(filter.end);
+    if(!start||!end||start>end)return {start:null,end:null,invalid:true};
+    return {start,end,invalid:false};
+  }
+  return {start:null,end:null,invalid:true};
+}
+
+export function filterFinanceInvestigationRows(rows,filter={}){
+  const range=financeInvestigationDateRange(filter);
+  if(range.invalid)return [];
+  if(!range.start)return rows;
+  return rows.filter(row=>{
+    const date=isoDate(row.expenseDate||row.date);
+    return date!==null&&date>=range.start&&date<=range.end;
+  });
+}
+
 export function financialTimeline(rows,grain='month'){
   const bins=new Map();
   for(const row of rows){

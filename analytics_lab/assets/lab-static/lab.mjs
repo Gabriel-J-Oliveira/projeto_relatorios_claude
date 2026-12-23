@@ -1,7 +1,7 @@
 import {START,END,days,iso,generate,dimensions,metrics,format,number,filtered,comparison,value,groups,alignedTrend,periodOf,categories,statuses,reportTypes,rangeLabels,setReportTotals,financialReconciliation} from './data.mjs?v=2';
 import {chart,dispose,spark,trend,financialTrend,grouped,divergentBars,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs?v=12';
   import {enterView,stopViewMotion,transitionAppearance,withChartMotion} from './lab-motion.mjs?v=4';
-import {financialTotals,financialAllocationRows,financeInvestigationLevel,financialTimeline,reconcileFinance} from './finance.mjs?v=03';
+import {financialTotals,financialAllocationRows,filterFinanceInvestigationRows,financeInvestigationDateRange,financeInvestigationLevel,financialTimeline,reconcileFinance} from './finance.mjs?v=04';
 import {connectFinanceLevels,installFinanceRail,positionFinancePopover} from './finance-flow.mjs?v=03';
 import {alpha,statusPalette} from './chart-styles.mjs?v=12';
 import {createStudio} from './chart-studio.mjs?v=13';
@@ -35,7 +35,7 @@ const nav={
   clients:['Clientes','building-2','Histórico operacional, custos atribuídos e deslocamentos por cliente.'],
   explorer:['Explorador','compass','Métricas, agrupamentos e registros em uma análise.'],
 };
-import {directory} from './directory.mjs?v=10';
+import {directory} from './directory.mjs?v=11';
 import {labNavigation} from './access-lab.mjs';
 const allowed=integrated
   ?Object.fromEntries((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,true]))
@@ -79,7 +79,7 @@ const state={
   workspace:'dashboard',page:'overview',start:iso(days(END)-89),end:END,compare:'prev',filters:{},ranges:{},cross:{},range:null,
   extra:new Set(),metric:'total',grain:'week',chartStyle:'area',spot:null,spotDimension:'date',spotToken:0,kpiFocus:null,sim:'',expanded:new Set(),
   clients:{selected:'',search:'',sort:'spend',walletCollapsed:false,month:'',day:'',focusMonth:'',timelineQuery:'',status:'',expanded:new Set(),page:0},
-  finance:{dimension:'category',secondary:'client',extraDimensions:[],view:'flow',measure:'requested',grain:'month',compare:true,...local.get('finance',{})},
+  finance:{dimension:'category',secondary:'client',extraDimensions:[],view:'flow',measure:'requested',grain:'month',compare:true,investigationDate:{mode:'all'},...local.get('finance',{})},
   geo:{state:'',city:'',metric:'total',mode:'fill',rank:'client',applied:null}, explorer:{metric:'total',dimension:'category',secondary:'',grain:'month',kind:'bar',compare:'global'},
 };
 const baseDimensions=['client','tech','status'], extras=['company','category','beneficiary','type','reportCents','reportKm','payer','state','city'];
@@ -1160,6 +1160,7 @@ function mountPage(page){
       if(key!=='measure')resetFinancePath();
       saveFinancePreferences();drawFinance();
     });
+    setupFinanceInvestigationDate();
     $('finance-compare').addEventListener('change',event=>{state.finance.compare=event.target.checked;if(!event.target.checked&&state.finance.timePeriod?.side==='comparison'){state.finance.timePeriod=null;resetFinancePath()}saveFinancePreferences();drawFinance()});
     $('finance-tree').addEventListener('change',event=>{
       if(event.target.matches('.finance-flow-dimension'))actions['finance-flow-dimension']?.(event.target);
@@ -1180,12 +1181,21 @@ function mountPage(page){
 function numericMinis(keys){
   return keys.map(k=>'<div class="mini"><span>'+esc(names(k))+'</span><strong>'+format(k,value(current,k))+'</strong></div>').join('');
 }
+function financeInvestigationDateMarkup(){
+  return '<div class="finance-date-filter" id="finance-date-filter" aria-label="Filtro de data local da Mesa de investigação">'+
+    '<label class="filter-field"><span>Período nesta Mesa</span><select id="finance-date-mode"><option value="all">Todo o recorte global</option><option value="month">Mês</option><option value="year">Ano</option><option value="week">Semana</option><option value="custom">Personalizado</option></select></label>'+
+    '<label class="filter-field" data-finance-date-field="month" hidden><span>Mês</span><input id="finance-date-month" type="month"></label>'+
+    '<label class="filter-field" data-finance-date-field="year" hidden><span>Ano</span><input id="finance-date-year" type="number" inputmode="numeric" min="1900" max="2100" step="1" placeholder="AAAA"></label>'+
+    '<label class="filter-field" data-finance-date-field="week" hidden><span>Semana de</span><input id="finance-date-week" type="date"></label>'+
+    '<div class="finance-date-custom" data-finance-date-field="custom" hidden><label class="filter-field"><span>De</span><input id="finance-date-start" type="date"></label><label class="filter-field"><span>Até</span><input id="finance-date-end" type="date"></label></div>'+
+    '<p id="finance-date-status" class="finance-date-status" role="status" aria-live="polite"></p><button type="button" class="link-button" id="finance-date-clear" hidden>Limpar período</button></div>';
+}
 function financeMarkup(){
   return '<section class="finance-opening"><div class="finance-opening-copy"><span class="finance-eyebrow">FINANCEIRO · INVESTIGAÇÃO</span><h2 id="finance-heading">Da consolidação ao lançamento</h2><p>Reconcilie os valores, compare períodos e percorra dimensões, relatórios e despesas sem perder o contexto.</p></div><span class="lab-badge"><span></span> '+(integrated?'Dados de homologação':'Dados integralmente fictícios')+'</span></section>'+
     '<section class="finance-reconciliation" aria-label="Consolidação financeira"><div class="finance-recon-top"><div><span class="finance-eyebrow">01 · CONSOLIDAÇÃO</span><strong id="finance-recon-equation">Solicitado = aprovado + removido + sem decisão final</strong></div><div id="finance-recon-counts" class="finance-recon-counts"></div></div><div id="finance-recon" class="finance-recon-grid" aria-live="polite"></div><div id="finance-recon-foot" class="finance-recon-foot"></div></section>'+
     '<section class="finance-evolution panel" aria-labelledby="finance-evolution-title"><header class="finance-evolution-head"><div><span class="finance-eyebrow">02 · EVOLUÇÃO E COMPARAÇÃO</span><h2 id="finance-evolution-title">Como os valores se movem no tempo?</h2><p id="finance-period-note"></p></div><div class="finance-evolution-controls">'+field('Granularidade','finance-grain',{month:'Mensal',quarter:'Trimestral',year:'Anual'},state.finance.grain)+'<label class="finance-check"><input id="finance-compare" type="checkbox" '+(state.finance.compare?'checked':'')+' '+(previousDates?'':'disabled')+'><span>Incluir período comparável</span></label></div></header>'+chartNode('finance-evolution','finance-evolution-chart')+'<div id="finance-time-scope" class="finance-time-scope" hidden></div><p class="finance-data-note">Série pela data de início do relatório. Buckets de fronteira menores que 20% da granularidade são omitidos apenas do gráfico; totais reconciliados mantêm todo o recorte. A data individual da despesa aparece no detalhe.</p></section>'+
-    '<section class="finance-investigation panel" aria-labelledby="finance-table-title"><header class="finance-table-head"><div><span class="finance-eyebrow">03–05 · SEGMENTAÇÃO, RELATÓRIOS E LANÇAMENTOS</span><h2 id="finance-table-title">Mesa de investigação</h2></div><div class="finance-view-switch" role="group" aria-label="Visualização da investigação"><button type="button" data-action="finance-view" data-view="flow" aria-pressed="false">'+icon('columns-3')+'Investigation Flow</button><button type="button" data-action="finance-view" data-view="table" aria-pressed="true">'+icon('table-2')+'Tabela</button></div><div class="finance-tree-controls">'+field('Agrupamento primário','finance-dimension',financeDimensions,state.finance.dimension)+field('Cruzar por','finance-secondary',{...financeDimensions,'':'Sem segundo agrupamento'},state.finance.secondary)+field('Medida em foco','finance-measure',financeMeasures,state.finance.measure)+'</div></header><div id="finance-path" class="finance-path" aria-label="Caminho de investigação"></div><div id="finance-tree" class="finance-tree"></div><p class="finance-tree-note">Contagens são distintas por grupo, não aditivas. Rateios por cliente são repartidos em centavos; o total integral é separado do recorte.</p></section>'+
-    '<footer class="finance-provenance"><b>Contrato do modelo e simulação</b><span>Campos correspondentes ao ERP: descrição, data, valores, decisão/rejeição, pagador, motivo, observações, vínculos, rateios e metadados de comprovantes. Área, centro de custo, empresa, beneficiário e adiantamento são dados do relatório propagados aos itens.</span><span>Valores, justificativas, documentos e vínculos desta tela são exemplos sintéticos. Campos não disponíveis no model não são inferidos.</span></footer>';
+    '<section class="finance-investigation panel" aria-labelledby="finance-table-title"><header class="finance-table-head"><div><span class="finance-eyebrow">03–05 · SEGMENTAÇÃO, RELATÓRIOS E LANÇAMENTOS</span><h2 id="finance-table-title">Mesa de investigação</h2></div><div class="finance-view-switch" role="group" aria-label="Visualização da investigação"><button type="button" data-action="finance-view" data-view="flow" aria-pressed="false">'+icon('columns-3')+'Investigation Flow</button><button type="button" data-action="finance-view" data-view="table" aria-pressed="true">'+icon('table-2')+'Tabela</button></div><div class="finance-tree-controls">'+field('Agrupamento primário','finance-dimension',financeDimensions,state.finance.dimension)+field('Cruzar por','finance-secondary',{...financeDimensions,'':'Sem segundo agrupamento'},state.finance.secondary)+field('Medida em foco','finance-measure',financeMeasures,state.finance.measure)+'</div></header>'+financeInvestigationDateMarkup()+'<div id="finance-path" class="finance-path" aria-label="Caminho de investigação"></div><div id="finance-tree" class="finance-tree"></div><p class="finance-tree-note">Contagens são distintas por grupo, não aditivas. Rateios por cliente são repartidos em centavos; o total integral é separado do recorte.</p></section>'+
+    (integrated?'<footer class="finance-provenance"><b>Origem e cobertura</b><span>Linhas e valores vêm dos serviços Django autorizados da homologação. Relatórios finalizados priorizam snapshots financeiros; o recorte de data desta Mesa não altera filtros globais, indicadores ou valores de outras seções.</span><span>A Mesa não carrega arquivos de comprovantes e alguns metadados podem estar indisponíveis. Abra o relatório de origem para consultar os documentos e os campos completos.</span></footer>':'<footer class="finance-provenance"><b>Contrato do modelo e simulação</b><span>Campos correspondentes ao ERP: descrição, data, valores, decisão/rejeição, pagador, motivo, observações, vínculos, rateios e metadados de comprovantes. Área, centro de custo, empresa, beneficiário e adiantamento são dados do relatório propagados aos itens.</span><span>Valores, justificativas, documentos e vínculos desta tela são exemplos sintéticos. Campos não disponíveis no model não são inferidos.</span></footer>');
 }
 function clientsMarkup(){
   return '<section class="clients-workspace" aria-label="Inteligência operacional por cliente"><aside class="client-wallet" id="client-wallet"><header class="client-wallet-head"><div><span class="finance-eyebrow">CARTEIRA OPERACIONAL</span><h2>Clientes</h2><p id="client-wallet-count"></p></div><button type="button" class="icon-button" data-action="client-wallet-toggle" aria-expanded="true" aria-controls="client-wallet-body" aria-label="Recolher carteira">'+icon('panel-left-close')+'</button></header><div id="client-wallet-body"><label class="client-search"><span class="visually-hidden">Pesquisar clientes</span><i data-lucide="search" aria-hidden="true"></i><input id="client-wallet-search" type="search" placeholder="Cliente, técnico ou RV" value="'+esc(state.clients.search)+'"></label><label class="client-sort"><span>Ordenar por</span>'+select('client-wallet-sort',{spend:'Despesa vinculada',reports:'Relatórios',recent:'Atividade recente',name:'Nome'},state.clients.sort)+'</label><div class="client-wallet-list" id="client-wallet-list" role="listbox" aria-label="Clientes na seleção"></div></div></aside><main class="client-profile" id="client-profile" aria-live="polite"></main></section>';
@@ -1424,7 +1434,9 @@ function drawFinance(){
   const scopeNode=$('finance-time-scope');scopeNode.hidden=!activeBucket;
   scopeNode.innerHTML=activeBucket?'<span>Investigando '+(state.finance.timePeriod.side==='comparison'?'período comparável':'período atual')+' · <b>'+esc(activeBucket.key)+'</b></span><button type="button" class="link-button" data-action="finance-time-clear">Limpar recorte temporal ×</button>':'';
 
-  renderFinanceWorkspace(scoped,totals,activeBucket);
+  const investigationRows=filterFinanceInvestigationRows(scoped,financeInvestigationDateFilter());
+  syncFinanceInvestigationDate();
+  renderFinanceWorkspace(investigationRows,reconcileFinance(investigationRows),activeBucket);
   action('finance-measure-pick',el=>{state.finance.measure=el.dataset.measure;saveFinancePreferences();drawFinance()});
   action('finance-time-clear',()=>{state.finance.timePeriod=null;resetFinancePath();drawFinance()});
   action('finance-detail-report',el=>openFinanceRecords(rows.filter(row=>row.report===Number(el.dataset.report)),'Relatório de origem · RV-'+String(el.dataset.report).padStart(4,'0'),measure));
@@ -1443,6 +1455,54 @@ function cancelFinanceTableCollapse(){
 function saveFinancePreferences(){
   const {timePeriod,path,...preferences}=state.finance;
   local.set('finance',preferences);
+}
+function financeInvestigationDateFilter(){
+  const filter=state.finance.investigationDate;
+  return filter&&typeof filter==='object'?filter:{mode:'all'};
+}
+function financeDateText(start,end){return niceDate(start)+' a '+niceDate(end)}
+function syncFinanceInvestigationDate(){
+  const root=$('finance-date-filter');if(!root)return;
+  const filter=financeInvestigationDateFilter(),mode=root.querySelector('#finance-date-mode');
+  mode.value=['all','month','year','week','custom'].includes(filter.mode)?filter.mode:'all';
+  root.querySelector('#finance-date-month').value=filter.mode==='month'?filter.value||'':'';
+  root.querySelector('#finance-date-year').value=filter.mode==='year'?filter.value||'':'';
+  root.querySelector('#finance-date-week').value=filter.mode==='week'?filter.value||'':'';
+  root.querySelector('#finance-date-start').value=filter.mode==='custom'?filter.start||'':'';
+  root.querySelector('#finance-date-end').value=filter.mode==='custom'?filter.end||'':'';
+  root.querySelectorAll('[data-finance-date-field]').forEach(field=>{field.hidden=field.dataset.financeDateField!==mode.value});
+  const range=financeInvestigationDateRange(filter),status=root.querySelector('#finance-date-status');
+  if(mode.value==='all')status.textContent='A Mesa acompanha a seleção global; outros blocos não são alterados.';
+  else if(range.invalid)status.textContent=mode.value==='custom'?'Informe início e fim válidos, em ordem.':'Selecione o período para aplicar o recorte local.';
+  else status.textContent='Data do lançamento (ou início do RV) · '+financeDateText(range.start,range.end)+' · somente nesta Mesa.';
+  root.querySelector('#finance-date-clear').hidden=mode.value==='all';
+  const from=root.querySelector('#finance-date-start'),to=root.querySelector('#finance-date-end');
+  to.min=from.value||'';from.max=to.value||'';
+}
+function setupFinanceInvestigationDate(){
+  const root=$('finance-date-filter');if(!root)return;
+  root.addEventListener('change',event=>{
+    const filter={...financeInvestigationDateFilter()},[,globalEnd]=crossRange();
+    if(event.target.id==='finance-date-mode'){
+      filter.mode=event.target.value;
+      if(filter.mode==='month')filter.value=globalEnd.slice(0,7);
+      else if(filter.mode==='year')filter.value=globalEnd.slice(0,4);
+      else if(filter.mode==='week')filter.value=globalEnd;
+      else if(filter.mode==='custom'){filter.start='';filter.end='';}
+      else filter.mode='all';
+    }else if(event.target.id==='finance-date-month')filter.value=event.target.value;
+    else if(event.target.id==='finance-date-year')filter.value=event.target.value;
+    else if(event.target.id==='finance-date-week')filter.value=event.target.value;
+    else if(event.target.id==='finance-date-start')filter.start=event.target.value;
+    else if(event.target.id==='finance-date-end')filter.end=event.target.value;
+    else return;
+    state.finance.investigationDate=filter;
+    resetFinancePath();saveFinancePreferences();syncFinanceInvestigationDate();drawFinance();
+  });
+  root.querySelector('#finance-date-clear').addEventListener('click',()=>{
+    state.finance.investigationDate={mode:'all'};resetFinancePath();saveFinancePreferences();syncFinanceInvestigationDate();drawFinance();
+  });
+  syncFinanceInvestigationDate();
 }
 function renderFinanceWorkspace(scoped,totals,bucket,{reveal=false,advance=null,focusNext=false,tableMotionKey=null,tableMotionKind=''}={}){
   if(financeTableCollapseTargets.length)cancelFinanceTableCollapse();
@@ -1819,6 +1879,13 @@ function renderFinanceDetail(row){
   const fieldLine=(name,value)=>'<div class="finance-detail-field"><span>'+name+'</span><strong>'+esc(value||'Não informado')+'</strong></div>';
   const attachments=row.attachments||[];
   panel.innerHTML='<header class="finance-detail-head"><div><span class="finance-eyebrow">05 · DETALHAMENTO COMPLETO</span><h2 id="finance-detail-title">Despesa #'+row.id+' · '+esc(row.description)+'</h2><p>'+esc(row.category)+' · lançada em '+niceDate(row.expenseDate)+' · relatório iniciado em '+niceDate(row.date)+'</p></div><div class="finance-detail-actions"><span class="finance-decision '+row.financeDecision+'">'+decision+'</span>'+btn('finance-detail-report','file-search','Abrir relatório de origem',true)+'</div></header><div class="finance-detail-ledger"><div><span>Solicitado no recorte</span><b>'+financeMoney(slice.requested)+'</b></div><div><span>Aprovado no recorte</span><b>'+financeMoney(slice.approved)+'</b></div><div><span>Removido no recorte</span><b>'+financeMoney(slice.removed)+'</b></div><div><span>Sem decisão final no recorte</span><b>'+financeMoney(slice.undecided)+'</b></div><div><span>Solicitado no item integral</span><b>'+financeMoney(row.cents)+'</b></div></div><div class="finance-detail-columns"><section><h3>Contexto da despesa</h3><div class="finance-detail-grid">'+fieldLine('Pagador',row.payer)+fieldLine('Beneficiário',row.beneficiary)+fieldLine('Cliente vinculado',row.client)+fieldLine('Técnicos relacionados',(row.team||[row.tech]).join(', '))+fieldLine('Empresa do relatório',row.company)+fieldLine('Área',row.area)+fieldLine('Centro de custo',row.center)+fieldLine('Viagem e visita',`Viagem ${row.trip} · Visita ${row.visit}`)+fieldLine('Rateio',row.clientAllocations?.length>1?row.financeSlice?.allocationSource||row.clientAllocations[0].source:'Sem rateio entre clientes')+'</div><h3>Justificativas e observações</h3><div class="finance-reasons">'+fieldLine('Descrição / fornecedor',row.description)+fieldLine('Motivo do relatório',row.reportPurpose)+fieldLine('Motivo de recusa / corte',row.refusalReason)+fieldLine('Motivo de rejeição',row.rejectionReason)+fieldLine('Observação da despesa',row.observation)+fieldLine('Observação do relatório',row.reportObservation)+'</div></section><section><h3>Documento e comprovantes</h3><div class="finance-document-summary">'+fieldLine('Tipo do documento',row.documentType)+fieldLine('Número do documento',row.documentNumber)+fieldLine('Comprovante legado',row.hasReceipt?'Arquivo simulado vinculado ao item':'Indisponível')+'</div><ul class="finance-attachments">'+(attachments.map(file=>'<li><i data-lucide="paperclip" aria-hidden="true"></i><span><b>'+esc(file.name)+'</b><small>'+esc(file.type)+' · '+number.format(file.size/1024)+' KB · '+esc(file.source)+'</small></span><span class="simulated-label">SIMULADO</span></li>').join('')||'<li class="empty-attachment">Nenhum anexo adicional neste exemplo.</li>')+'</ul><h3>Conciliação do relatório</h3><div class="finance-report-total"><span>Despesas deste relatório, sem rateio por cliente</span><b>'+financeMoney(reportTotals.requested)+'</b><small>O total integral pode exceder o recorte quando há filtros ou rateio.</small></div><div class="finance-report-total"><span>Adiantamento informado no relatório</span><b>'+financeMoney(row.advanceCents||0)+'</b><small>Campo do relatório; não é subtraído da reconciliação das despesas.</small></div></section></div><p class="finance-simulation-note">Ambiente de homologação. Nenhum arquivo real é aberto ou transmitido.</p>';
+  if(integrated){
+    const unavailable=panel.querySelector('.empty-attachment');
+    if(unavailable)unavailable.textContent='A Mesa não carrega comprovantes; consulte o relatório de origem.';
+    const receiptLabel=[...panel.querySelectorAll('.finance-document-summary .finance-detail-field')].find(field=>field.firstElementChild.textContent==='Comprovante legado');
+    if(receiptLabel){receiptLabel.firstElementChild.textContent='Comprovantes';receiptLabel.lastElementChild.textContent='Consulte o relatório de origem';}
+    panel.querySelector('.finance-simulation-note').textContent='Dados financeiros da homologação. A Mesa não abre nem transmite arquivos.';
+  }
   panel.querySelector('[data-action="finance-detail-report"]').dataset.report=row.report;icons();
 }
 function renderPage(force=false){
@@ -2230,7 +2297,7 @@ function showReportCreate(id=null){
   workspaceURL(id?'reports/edit/'+id:'reports/create');
   reportCreationWorkspace.show(id);
 }
-function showCorporateRequests(id=''){
+function showCorporateRequests(id='',final=false){
   reportRequest++;
   document.documentElement.classList.remove('report-create-active');
   state.workspace='reports';
@@ -2251,7 +2318,7 @@ function showCorporateRequests(id=''){
   $('crumb').textContent='Solicitações corporativas';
   $('main-scroll').scrollTo({top:0,behavior:'instant'});
   showOffice('corporate-requests',id);
-  workspaceURL('reports/corporate'+(id?'/'+id:''));
+  workspaceURL((final?'reports/corporate-final':'reports/corporate')+(id?'/'+id:''));
 }
 function showLivingReport(){
   document.documentElement.classList.remove('report-create-active');
@@ -2869,6 +2936,7 @@ async function init(){
     else if(destination==='reports/create-v2')showLivingReport();
     else if(destination==='reports/create')showReportCreate();
     else if(destination==='reports/corporate')showCorporateRequests();
+    else if(/^reports\/corporate-final\/\d+$/.test(destination))showCorporateRequests(destination.split('/').pop(),true);
     else if(destination==='studio')selectWorkspace('studio','casual');
     else if(/^reports\/create\/(casual-(food|hotel|parking|uber|km)|partners)(-demo)?$/.test(destination))selectWorkspace('studio',destination.split('/').pop());
     else if(/^reports\/consult\/\d+$/.test(destination)){

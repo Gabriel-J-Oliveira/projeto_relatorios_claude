@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><style>
+@page{size:A4;margin:18mm 15mm}body{font:10pt Arial,sans-serif;color:#192731}h1{font-size:20pt;margin:0 0 4mm}h2{font-size:13pt;margin:8mm 0 3mm;border-bottom:1px solid #ccd4d9;padding-bottom:2mm}small{color:#596874}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:2.5mm;border-bottom:1px solid #dce2e6;vertical-align:top}th{font-size:8pt;color:#53616b}.num{text-align:right;white-space:nowrap}.summary td{border:0;padding:1.5mm}.total{font-size:14pt;font-weight:bold}.item{page-break-inside:avoid}.muted{color:#687783}.history{margin:0 0 3mm}
+</style></head><body>
+<h1>{{ doc.identificador }} · {{ doc.get_modalidade_display }}</h1>
+<p>{{ doc.get_status_display }} · {{ doc.get_empresa_grupo_display }} · Beneficiário: <b>{{ doc.beneficiario|default:"Não definido" }}</b></p>
+<p>{{ doc.dados_formulario.purpose|default:"" }} · {{ doc.dados_formulario.client|default:"" }} · {{ doc.dados_formulario.city|default:"" }}</p>
+<h2>Resultado financeiro final</h2>
+<table class="summary">
+<tr><td>Solicitado</td><td class="num">R$ {{ requested }}</td></tr>
+<tr><td>Aprovado</td><td class="num">R$ {{ summary.approved }}</td></tr>
+<tr><td>Removido / rejeitado</td><td class="num">R$ {{ summary.removed }}</td></tr>
+<tr><td>Pago diretamente pela empresa</td><td class="num">R$ {{ summary.companyPaid }}</td></tr>
+<tr><td>Adiantamento</td><td class="num">R$ {{ summary.advance }}</td></tr>
+<tr><td><b>Saldo ao colaborador / empresa</b></td><td class="num total">R$ {{ summary.balance|default:"0,00" }}</td></tr>
+</table>
+<h2>Lançamentos e decisões</h2>
+<table><thead><tr><th>Data / categoria / descrição</th><th>Decisão e justificativa</th><th class="num">Solicitado</th><th class="num">Aprovado</th></tr></thead><tbody>
+{% for row in lines %}<tr class="item"><td><b>{{ row.item.get_categoria_display }}</b> · {{ row.item.data|date:"d/m/Y" }}<br>{{ row.item.local|default:row.item.descricao }}<br>{{ row.item.origem }}{% if row.item.destino %} → {{ row.item.destino }}{% endif %}<br><small>{{ row.item.get_pagador_display }} · {{ row.item.tipo_documento }} {{ row.item.numero_documento }}</small>{% if row.item.entrada_hospedagem %}<br>{{ row.item.entrada_hospedagem|date:"d/m/Y" }} a {{ row.item.saida_hospedagem|date:"d/m/Y" }}{% endif %}{% if row.item.km_percorrido %}<br>{{ row.item.hodometro_inicial }} → {{ row.item.hodometro_final }} · {{ row.item.km_percorrido }} km · {{ row.item.condutor }}{% endif %}<br>{{ row.item.observacoes }}{% if row.files %}<br><small>Comprovantes: {{ row.files|join:", " }}</small>{% endif %}</td><td>{{ row.decision.action|default:"Rejeitado" }}<br>{{ row.decision.note }}</td><td class="num">R$ {{ row.item.valor_solicitado }}</td><td class="num">R$ {{ row.decision.amount|default:"0,00" }}</td></tr>{% endfor %}
+</tbody></table>
+<h2>Histórico</h2>{% for entry in history %}<p class="history"><b>{{ entry.get_evento_display|default:entry.evento }}</b> · {{ entry.criado_em|date:"d/m/Y H:i" }} · {{ entry.ator|default:"Sistema" }}<br><small>{{ entry.detalhes.note|default:"" }}</small></p>{% endfor %}
+<p class="muted">Consulta interna · decisão financeira não confirma efetivação de pagamento.</p>
+</body></html>

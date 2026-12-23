@@ -2,7 +2,7 @@ import {corporateApi} from './form-studio.mjs?v=4';
 
 const types={alimentacao:['Alimentação','casual-food'],hotel:['Hospedagem','casual-hotel'],estacionamento:['Estacionamento','casual-parking'],uber:['Uber','casual-uber'],quilometragem:['Quilometragem','casual-km'],clientes_parceiros:['Clientes e Parceiros','partners']};
 const states={conferencia_pendente:'Conferência pendente',ajuste_pendente:'Ajuste pendente',rascunho:'Rascunho',aprovado:'Aprovado',rejeitado:'Rejeitado'};
-const labels={accept:'Integral',partial:'Parcial',remove:'Rejeitar item',restore:'Restaurar',approve:'Aprovar solicitação',adjust:'Solicitar ajustes',reject:'Rejeitar solicitação',reopen:'Reabrir'};
+const labels={accept:'Integral',accept_remaining:'Conferir pendentes integralmente',partial:'Parcial',remove:'Rejeitar item',restore:'Restaurar',approve:'Aprovar solicitação',adjust:'Solicitar ajustes',reject:'Rejeitar solicitação',reopen:'Reabrir'};
 const money=v=>v==null?'—':Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const date=v=>v?v.split('-').reverse().join('/'):'—';
 const base='#reports/corporate';
@@ -12,7 +12,8 @@ let filters={};
 export async function corporateWorkspace(ui,id){
   const {root,mount,heading,btn,esc,field,icons,modal,openDestination}=ui;
   const allowed=new Set(window.LAB_BOOTSTRAP.routes.map(r=>r.key));
-  const api=id+'/conferencia/';
+  const finalView=location.hash.startsWith('#reports/corporate-final/');
+  const api=id+(finalView?'/consulta/':'/conferencia/');
   let doc,selected,query='',busy=false;
   root.onsubmit=null;
   mount('<div class="office-paper" role="status">Consultando solicitações…</div>');
@@ -48,7 +49,7 @@ export async function corporateWorkspace(ui,id){
       if(token!==serial)return;
       out.innerHTML=items.length?`<div class="office-caption">${items.length} no recorte · ${items.filter(i=>i.status==='conferencia_pendente').length} em conferência</div>
         <div class="corporate-table-wrap"><table class="corporate-table"><thead><tr><th>Solicitação</th><th>Beneficiário / empresa</th><th>Atualização</th><th>Situação</th><th class="numeric">Solicitado</th><th class="numeric">Aprovado</th><th class="numeric">Saldo final</th><th></th></tr></thead>
-        <tbody>${items.map(i=>`<tr><td><strong>${esc(i.identifier)}</strong><small>${esc(i.modalityLabel)} · ${i.itemCount} ${i.itemCount===1?'item':'itens'}</small></td><td>${esc(i.beneficiary||i.data.owner||'A definir')}<small>${esc(i.company||'—')}</small></td><td>${new Date(i.updatedAt).toLocaleDateString('pt-BR')}</td><td>${esc(states[i.status])}</td><td class="numeric">${money(i.requestedTotal)}</td><td class="numeric">${money(i.status==='rascunho'?null:i.summary?.approved)}</td><td class="numeric">${money(i.summary?.balance)}</td><td>${i.summary?`<a class="button" href="${base}/${i.id}">${i.status==='conferencia_pendente'?'Conferir':'Consultar'} →</a>`:'—'}</td></tr>`).join('')}</tbody></table></div>`:'Nenhuma solicitação neste recorte.';
+      <tbody>${items.map(i=>`<tr><td><strong>${esc(i.identifier)}</strong><small>${esc(i.modalityLabel)} · ${i.itemCount} ${i.itemCount===1?'item':'itens'}</small></td><td>${esc(i.beneficiary||i.data.owner||'A definir')}<small>${esc(i.company||'—')}</small></td><td>${new Date(i.updatedAt).toLocaleDateString('pt-BR')}</td><td>${esc(states[i.status])}</td><td class="numeric">${money(i.requestedTotal)}</td><td class="numeric">${money(i.status==='rascunho'?null:i.summary?.approved)}</td><td class="numeric">${money(i.summary?.balance)}</td><td>${i.summary?`<a class="button" href="${i.status==='aprovado'||i.status==='rejeitado'?'#reports/corporate-final':'#reports/corporate'}/${i.id}">${i.status==='conferencia_pendente'?'Conferir':'Consultar'} →</a>`:'—'}</td></tr>`).join('')}</tbody></table></div>`:'Nenhuma solicitação neste recorte.';
     }catch(e){out.textContent=e.message}
   }
   form.onsubmit=e=>{e.preventDefault();load()};
@@ -59,13 +60,13 @@ export async function corporateWorkspace(ui,id){
     const d=doc,s=d.summary,lines=d.lines;
     selected=lines.find(i=>i.id===selected?.id)||lines.find(i=>!i.decision)||lines[0];
     const metric=(title,v)=>`<div><small>${title}</small><strong>${money(v)}</strong></div>`;
-    const controls=['adjust','reject','approve','reopen'].filter(k=>d.actions.includes(k)).map(k=>btn(k,labels[k],'',k==='approve'?'primary':'')).join('');
+    const controls=['accept_remaining','adjust','reject','approve','reopen'].filter(k=>d.actions.includes(k)).map(k=>btn(k,labels[k],'',k==='approve'?'primary':'')).join('');
     const canEdit=d.editable&&types[d.modality];
     const data=d.data;
     mount(`<div class="financial-review-workspace co-review">
-      ${heading(esc(d.identifier)+' · '+esc(d.modalityLabel),esc(d.statusLabel)+' · '+esc(d.company||'—')+' · '+esc(d.creator),btn('list','Central','arrow-left')+btn('history','Histórico','history')+ (canEdit?`<a class="button" href="${edit(d.modality,d.id)}">Editar solicitação</a>`:''))}
+      ${heading(esc(d.identifier)+' · '+esc(d.modalityLabel),esc(d.statusLabel)+' · '+esc(d.company||'—')+' · '+esc(d.creator),btn('list','Central','arrow-left')+btn('history','Histórico','history')+(d.final?`<a class="button" href="${window.LAB_BOOTSTRAP.urlPrefix}/relatorios/corporativas/${d.id}/pdf-interno/" target="_blank" rel="noopener">PDF interno</a>`:'')+ (canEdit?`<a class="button" href="${edit(d.modality,d.id)}">Editar solicitação</a>`:''))}
       <section class="office-paper co-summary"><div><small>Beneficiário</small><strong>${esc(d.beneficiary||data.owner||'A definir')}</strong></div>
-      ${metric('Solicitado',d.requestedTotal)}${metric('Pendente',s.pending)}${metric('Removido',s.removed)}${metric('Aprovado',s.approved)}${metric('Pago pela empresa',s.companyPaid)}${metric('Adiantamento',s.advance)}${metric(s.balance<0?'Devolver à empresa':'Saldo final',s.balance)}</section>
+      ${metric('Solicitado',d.requestedTotal)}${metric('Pendente',s.pending)}${metric('Removido',s.removed)}${metric('Aprovado',s.approved)}${metric('Pago pela empresa',s.companyPaid)}${metric('Adiantamento',s.advance)}${metric(s.provisional?(Number(s.balance)<0?'Saldo parcial · devolver':'Saldo parcial estimado'):(Number(s.balance)<0?'Devolver à empresa':'Saldo final'),s.balance)}</section>
       <p>${esc([data.client,data.city,data.purpose,data.car,data.plate,...d.team].filter(Boolean).join(' · '))}</p>
       ${d.history[0]?.note?`<p class="co-note">${esc(labels[d.history[0].event]||'Financeiro')} · ${esc(d.history[0].note)}</p>`:''}
       <div class="review-station-wrap"><aside class="review-list-pane"><header><strong>Lançamentos · ${lines.length}</strong>${d.status==='conferencia_pendente'&&lines.some(i=>!i.decision)?btn('next','Próxima pendência','arrow-down'):''}</header>

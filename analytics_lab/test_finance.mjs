@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {generate,filtered} from './assets/lab-static/data.mjs';
-import {financeInvestigationLevel,financialGroups,financialReports,financialTimeline,financialTimelineSeries,financialTotals,reconcileFinance} from './assets/lab-static/finance.mjs';
+import {filterFinanceInvestigationRows,financeInvestigationDateRange,financeInvestigationLevel,financialGroups,financialReports,financialTimeline,financialTimelineSeries,financialTotals,reconcileFinance} from './assets/lab-static/finance.mjs';
 
 const catalog=JSON.parse(readFileSync(new URL('./assets/lab-static/geo/catalog.json',import.meta.url)));
 const {rows}=generate(catalog);
@@ -73,6 +73,28 @@ test('séries temporais mensal, trimestral e anual reconciliam ao universo',()=>
     const total=financialTotals(rows);
     for(const key of measures)assert.equal(buckets.reduce((sum,bucket)=>sum+bucket.totals[key],0),total[key],grain+' '+key);
   }
+});
+
+test('recorte local da Mesa resolve mês, ano, semana ISO e intervalo personalizado',()=>{
+  assert.deepEqual(financeInvestigationDateRange({mode:'month',value:'2024-02'}),{start:'2024-02-01',end:'2024-02-29',invalid:false});
+  assert.deepEqual(financeInvestigationDateRange({mode:'year',value:'2025'}),{start:'2025-01-01',end:'2025-12-31',invalid:false});
+  assert.deepEqual(financeInvestigationDateRange({mode:'week',value:'2026-12-27'}),{start:'2026-12-21',end:'2026-12-27',invalid:false});
+  assert.deepEqual(financeInvestigationDateRange({mode:'custom',start:'2026-03-04',end:'2026-03-17'}),{start:'2026-03-04',end:'2026-03-17',invalid:false});
+  assert.equal(financeInvestigationDateRange({mode:'custom',start:'2026-03-18',end:'2026-03-17'}).invalid,true);
+});
+
+test('recorte da Mesa usa data do lançamento, fallback para início do RV e não altera as linhas de entrada',()=>{
+  const source=[
+    {id:1,date:'2026-01-12',expenseDate:'2026-02-01'},
+    {id:2,date:'2026-02-14',expenseDate:''},
+    {id:3,date:'2026-02-15'},
+    {id:4,date:'2026-02-16',expenseDate:'data-inválida'},
+  ];
+  const result=filterFinanceInvestigationRows(source,{mode:'month',value:'2026-02'});
+  assert.deepEqual(result.map(row=>row.id),[1,2,3]);
+  assert.equal(source.length,4);
+  assert.equal(filterFinanceInvestigationRows(source,{mode:'custom',start:'',end:'2026-02-28'}).length,0);
+  assert.equal(filterFinanceInvestigationRows(source,{mode:'all'}),source);
 });
 
 test('série comparável omite apenas bucket fronteiriço mínimo, sem alterar totais nem recorte único',()=>{

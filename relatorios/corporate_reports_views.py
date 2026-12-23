@@ -1,4 +1,5 @@
 import json
+from io import BytesIO
 from django.db import transaction
 from django.views.decorators.cache import never_cache
 from .services import corporate_review as review
@@ -9,6 +10,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.http import content_disposition_header
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
@@ -113,10 +115,15 @@ EDITABLE = (StatusSolicitacaoCorporativa.RASCUNHO, StatusSolicitacaoCorporativa.
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def corporate_review(request, pk):
+    read_only = request.path.endswith("/consulta/")
     doc = get_object_or_404(SolicitacaoCorporativa.objects.select_for_update(), pk=pk)
     user = request.user
     if not _pode_acessar_solicitacao(user, doc):
         raise Http404
+    if read_only and doc.status not in (StatusSolicitacaoCorporativa.APROVADO, StatusSolicitacaoCorporativa.REJEITADO):
+        raise Http404
+    if read_only and request.method != "GET":
+        return _response_error("Consulta final é somente leitura.", 405)
     if user.pk != doc.criado_por_id and not usuario_tem_permissao(user, CodigoPermissao.FINANCEIRO_ACESSAR):
         raise PermissionDenied
     if request.method == "POST":
@@ -165,8 +172,43 @@ def corporate_review(request, pk):
                               dict(name=a.nome_original, type=a.tipo_mime,
                                    url=reverse("relatorios:corporate_attachment_preview", args=[pk, a.pk]))
                               for a in doc.anexos.filter(chave_formulario=line.chave_formulario)]))
-    return JsonResponse(dict(**record, lines=lines, actions=review.actions(user, doc),
+    return JsonResponse(dict(**record, lines=lines, actions=[] if read_only else review.actions(user, doc),
+                             final=read_only,
                              statusLabel=doc.get_status_display(), team=list(doc.participantes.values_list("nome", flat=True))))
+
+
+@login_required
+@exigir_acesso_erp
+@require_GET
+def corporate_final_pdf(request, pk):
+    doc = _owned_request(request, pk)
+    if doc.status not in (StatusSolicitacaoCorporativa.APROVADO, StatusSolicitacaoCorporativa.REJEITADO):
+        raise Http404
+    if not usuario_tem_permissao(request.user, CodigoPermissao.FINANCEIRO_ACESSAR, doc):
+        raise PermissionDenied
+    saved = review.decisions(doc)
+    lines = []
+    for item in doc.itens.order_by("ordem"):
+        decision = saved.get(str(item.pk), {})
+        lines.append({
+            "item": item,
+            "decision": decision,
+            "files": list(item.anexos.values_list("nome_original", flat=True)),
+        })
+    history = doc.historico.select_related("ator").order_by("criado_em", "pk")
+    html = render_to_string("relatorios/corporate_final_interno.html", {
+        "doc": doc, "lines": lines, "history": history,
+        "summary": review.totals(doc, list(doc.itens.all()), saved),
+        "requested": sum((item.valor_solicitado for item in doc.itens.all()), start=0),
+        "decisions": saved,
+    })
+    from weasyprint import HTML
+    response = FileResponse(BytesIO(HTML(string=html, base_url=request.build_absolute_uri("/")).write_pdf()),
+                            content_type="application/pdf")
+    response["Content-Disposition"] = f'inline; filename="{doc.identificador}-interno.pdf"'
+    response["Cache-Control"] = "private, no-store, max-age=0"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 def _serialize(item, user=None):
