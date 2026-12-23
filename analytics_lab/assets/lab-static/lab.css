@@ -451,6 +451,15 @@ input,select,.ts-control{border:1px solid var(--line);background:var(--surface);
 .finance-investigation[data-view=table] .finance-tree-toggle{border-radius:7px;transition:background-color 160ms ease,border-color 160ms ease,color 160ms ease,transform 200ms ease}
 .finance-investigation[data-view=table] .finance-tree-toggle[aria-expanded=true] svg{transform:rotate(90deg)}
 .finance-investigation[data-view=table] .finance-row-enter{will-change:transform,opacity}
+.finance-investigation[data-view=table] .finance-hierarchy{font-size:12px}
+.finance-investigation[data-view=table] .finance-hierarchy thead th{font-size:11px}
+.finance-investigation[data-view=table] .finance-tree-row>*{font-size:13px}
+.finance-investigation[data-view=table] .finance-node-name,.finance-investigation[data-view=table] .finance-expense-link{font-size:13px}
+.finance-investigation[data-view=table] .finance-tree-row.expense-row .finance-tree-label>small{font-size:11px}
+.finance-investigation[data-view=table] .finance-hierarchy .money-cell,.finance-investigation[data-view=table] .report-integral{font-size:14px;font-weight:650;font-variant-numeric:tabular-nums}
+.finance-investigation[data-view=flow] .finance-flow h3{font-size:14px}
+.finance-investigation[data-view=flow] .finance-flow-total strong{font-size:18px}
+.finance-investigation[data-view=flow] .finance-flow-total small,.finance-investigation[data-view=flow] .finance-flow-counts{font-size:12px}
 .finance-investigation[data-view=table] .finance-last-level-row>td{padding:8px 10px 13px;border:0;background:color-mix(in srgb,var(--bg) 18%,var(--surface))}
 .finance-investigation[data-view=table] .finance-last-level-surface{overflow:hidden;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--bg) 42%,var(--surface));box-shadow:inset 0 1px color-mix(in srgb,var(--text) 4%,transparent)}
 .finance-last-level-surface>header{display:flex;align-items:end;justify-content:space-between;gap:12px;padding:13px 15px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--soft) 26%,var(--surface))}

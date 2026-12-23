@@ -1,8 +1,14 @@
 """Adapt authorized travel reports to the original Lab's item-level contract."""
 from decimal import Decimal
+from django.db.models import Prefetch
+from django.urls import reverse
 
-from relatorios.models import Cliente, StatusRelatorio
+from relatorios.models import (
+    Cliente, ItemSolicitacaoCorporativa, SolicitacaoCorporativa,
+    StatusRelatorio, StatusSolicitacaoCorporativa,
+)
 from relatorios.services.autorizacao_service import usuario_pode_ver_dados_financeiros_relatorio
+from relatorios.services.permissoes_service import CodigoPermissao, usuario_tem_permissao
 from relatorios.services.dashboard_service import filtros_dashboard, get_dashboard_queryset
 from relatorios.services.km_financeiro_service import clientes_do_trecho, ratear_km_trecho
 
@@ -22,6 +28,132 @@ def dashboard_rows(user, *, financial=False):
     for report in reports:
         if not financial or usuario_pode_ver_dados_financeiros_relatorio(user, report):
             yield from report_rows(report, financial=financial, client_names=client_names)
+    yield from corporate_rows(user, financial=financial)
+
+
+def corporate_rows(user, *, financial=False):
+    """Adapt submitted corporate requests to the common item analytics contract.
+
+    Corporate expenses are company costs, never client allocations. Visibility is
+    evaluated per request and financial amounts are independently permission-gated.
+    """
+    from relatorios.corporate_reports_views import _pode_acessar_solicitacao
+    from relatorios.services import corporate_review
+
+    requests = SolicitacaoCorporativa.objects.exclude(
+        status=StatusSolicitacaoCorporativa.RASCUNHO
+    ).select_related("beneficiario").prefetch_related(
+        "participantes", Prefetch("itens", queryset=ItemSolicitacaoCorporativa.objects.prefetch_related("anexos")),
+        "historico",
+    )
+    for doc in requests:
+        if not _pode_acessar_solicitacao(user, doc):
+            continue
+        can_see_finance = financial and usuario_tem_permissao(
+            user, CodigoPermissao.FINANCEIRO_ACESSAR, doc
+        )
+        if financial and not can_see_finance:
+            continue
+        entries = corporate_review.decisions(doc) if can_see_finance else {}
+        participants = list(doc.participantes.values_list("nome", flat=True))
+        beneficiary = doc.beneficiario.nome if doc.beneficiario_id else "Não informado"
+        team = list(dict.fromkeys(([beneficiary] if doc.beneficiario_id else []) + participants))
+        report_id = doc.identificador
+        date = doc.periodo_inicio or doc.criado_em.date()
+        lines = list(doc.itens.all())
+        first_item_id = lines[0].pk if lines else None
+        for line in lines:
+            row_id = -(2 * 10**12 + doc.pk * 10000 + line.pk)
+            attachments = list(line.anexos.all())
+            row = {
+                "id": row_id,
+                "report": report_id,
+                "requestId": doc.pk,
+                "identifier": doc.identificador,
+                "source": "Solicitação corporativa",
+                "sourceLabel": "Solicitação corporativa",
+                "origin": doc.get_origem_display(),
+                "modality": doc.get_modalidade_display(),
+                "modalityCode": doc.modalidade,
+                "trip": report_id,
+                "visit": report_id,
+                "date": date,
+                "expenseDate": line.data or date,
+                "tech": beneficiary,
+                "team": team,
+                "beneficiary": beneficiary,
+                "city": doc.cidade or "Não informado",
+                "uf": "",
+                "company": doc.get_empresa_grupo_display() or "Não informada",
+                "area": "Corporativo",
+                "center": "Não informado",
+                "status": doc.get_status_display(),
+                "refund": "Custo empresarial",
+                "type": doc.get_origem_display(),
+                "category": line.get_categoria_display(),
+                "description": line.descricao or line.local or line.get_categoria_display(),
+                "payer": line.get_pagador_display(),
+                "client": "",
+                "clientNames": [],
+                "clientAllocations": [],
+                "km": float(line.km_percorrido or 0),
+                "observation": line.observacoes,
+                "reportPurpose": doc.finalidade,
+                "reportObservation": "",
+                "documentType": line.get_tipo_documento_display() if line.tipo_documento else "",
+                "documentNumber": line.numero_documento,
+                "attachments": ([{
+                    "name": file.nome_original,
+                    "type": file.tipo_mime,
+                    "size": file.tamanho_bytes,
+                    "source": "Solicitação corporativa",
+                    "url": reverse("relatorios:corporate_attachment_preview", args=[doc.pk, file.pk]),
+                } for file in attachments] if can_see_finance else []),
+                "hasReceipt": bool(attachments),
+                "receiptStatus": "Comprovante anexado" if attachments else "Sem comprovante",
+                "corporateRequest": True,
+            }
+            if can_see_finance:
+                entry = entries.get(str(line.pk))
+                requested = cents(line.valor_solicitado)
+                decided = cents(entry.get("amount")) if entry and doc.status not in (
+                    StatusSolicitacaoCorporativa.REJEITADO, StatusSolicitacaoCorporativa.AJUSTE
+                ) else 0
+                is_final = doc.status in (
+                    StatusSolicitacaoCorporativa.APROVADO, StatusSolicitacaoCorporativa.REJEITADO
+                )
+                approved = decided if doc.status == StatusSolicitacaoCorporativa.APROVADO else 0
+                if doc.status == StatusSolicitacaoCorporativa.REJEITADO:
+                    removed = requested
+                elif doc.status == StatusSolicitacaoCorporativa.APROVADO and entry:
+                    removed = requested - approved
+                else:
+                    removed = 0
+                provisional_approved = decided if not is_final else 0
+                provisional_removed = requested - decided if entry and not is_final else 0
+                row.update(
+                    cents=requested,
+                    corporateCostCents=requested,
+                    approvedCents=approved,
+                    removedCents=removed,
+                    provisionalApprovedCents=provisional_approved,
+                    provisionalRemovedCents=provisional_removed,
+                    financeDecision=("rejected" if (removed == requested and requested) or
+                                     (entry and entry.get("action") == "remove") else
+                                     "approved" if entry and doc.status == StatusSolicitacaoCorporativa.APROVADO else
+                                     "partial" if entry else "undecided"),
+                    financeProvisional=doc.status not in (
+                        StatusSolicitacaoCorporativa.APROVADO, StatusSolicitacaoCorporativa.REJEITADO
+                    ) and bool(entry),
+                    companyPaidCents=approved if line.pagador == "empresa" else 0,
+                    employeeReimbursementCents=approved if line.pagador != "empresa" else 0,
+                    provisionalCompanyPaidCents=provisional_approved if line.pagador == "empresa" else 0,
+                    provisionalEmployeeReimbursementCents=provisional_approved if line.pagador != "empresa" else 0,
+                    advanceCents=cents(doc.adiantamento_informado) if line.pk == first_item_id else 0,
+                    refusalReason=entry.get("note", "") if entry else "",
+                    rejectionReason="Solicitação rejeitada" if doc.status == StatusSolicitacaoCorporativa.REJEITADO else "",
+                )
+            yield row
 
 
 def report_rows(rv, *, financial=True, client_names=None):
@@ -34,6 +166,7 @@ def report_rows(rv, *, financial=True, client_names=None):
     team.extend(t.tecnico.nome for t in rv.equipe.all() if t.tecnico.nome not in team)
     common = dict(
         report=int(rv.numero) if str(rv.numero or "").isascii() and str(rv.numero or "").isdigit() else -rv.pk,
+        source="Relatório de viagem", origin="Relatório de viagem", modality="Relatório de viagem",
         identifier=rv.identificador, trip=rv.pk, visit=rv.pk,
         date=rv.data_inicio, tech=tech.nome if tech else "Não informado", team=team,
         city=(f"{international.nome} · {international.pais_id}" if international else
@@ -77,8 +210,10 @@ def report_rows(rv, *, financial=True, client_names=None):
 
     common.update(advanceCents=cents(rv.valor_adiantamento), reportPurpose=rv.motivo,
                   reportObservation=rv.observacoes, rejectionReason=rv.motivo_rejeicao)
+    advance_assigned = False
 
     def item(key, date, category, amount, final, parts, **fields):
+        nonlocal advance_assigned
         requested = cents(amount)
         authorized = cents(final) if approved else 0
         removed = requested - authorized if approved or rejected else 0
@@ -95,8 +230,14 @@ def report_rows(rv, *, financial=True, client_names=None):
         row = dict(common, id=key, expenseDate=date or rv.data_inicio, category=category,
                    client=parts[0][0] if len(parts)==1 else "Múltiplos clientes",
                    clientAllocations=allocations, cents=requested, approvedCents=authorized,
-                   removedCents=removed, financeDecision="approved" if approved else
+                   removedCents=removed,
+                   corporateCostCents=0,
+                   companyPaidCents=authorized if fields.get("payer") == "Empresa" else 0,
+                   employeeReimbursementCents=authorized if fields.get("payer") != "Empresa" else 0,
+                   advanceCents=(common.get("advanceCents", 0) if not advance_assigned else 0),
+                   financeDecision="approved" if approved else
                    "rejected" if rejected else "undecided")
+        advance_assigned = True
         row.update(fields)
         return row
 

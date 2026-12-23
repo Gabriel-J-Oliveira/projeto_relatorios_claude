@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {generate,filtered} from './assets/lab-static/data.mjs';
-import {filterFinanceInvestigationRows,financeInvestigationDateRange,financeInvestigationLevel,financialGroups,financialReports,financialTimeline,financialTimelineSeries,financialTotals,reconcileFinance} from './assets/lab-static/finance.mjs';
+import {generate,filtered,value} from './assets/lab-static/data.mjs';
+import {filterFinanceInvestigationRows,financeInvestigationDateRange,financeInvestigationLevel,financialAllocationRows,financialGroups,financialReports,financialTimeline,financialTimelineSeries,financialTotals,reconcileFinance} from './assets/lab-static/finance.mjs';
 
 const catalog=JSON.parse(readFileSync(new URL('./assets/lab-static/geo/catalog.json',import.meta.url)));
 const {rows}=generate(catalog);
@@ -54,6 +54,52 @@ test('rateios de cliente particionam centavos sem inflar o total e mantêm a con
   assert.equal(new Set(groups.flatMap(group=>group.rows.map(row=>row.id)).filter(id=>id===split.id)).size,1);
   const byCategory=financialGroups(rows,'category').flatMap(group=>financialGroups(group.rows,'client'));
   for(const key of measures)assert.equal(byCategory.reduce((sum,group)=>sum+group.totals[key],0),financialTotals(rows)[key]);
+});
+
+test('solicitações corporativas entram no custo geral, mas não viram cobrança ou rateio de cliente',()=>{
+  const corporate={id:-2000000000001,report:'DA-0001',identifier:'DA-0001',corporateRequest:true,
+    source:'Solicitação corporativa',modality:'Alimentação',category:'Alimentação',client:'',
+    clientAllocations:[],cents:10000,corporateCostCents:10000,approvedCents:9000,removedCents:1000,
+    companyPaidCents:3000,employeeReimbursementCents:6000,advanceCents:1000};
+  assert.equal(financialTotals([corporate]).requested,10000);
+  assert.equal(financialTotals([corporate]).approved,9000);
+  assert.equal(financialTotals([corporate]).corporateCost,10000);
+  assert.equal(financialTotals([corporate]).companyPaid,3000);
+  assert.equal(financialTotals([corporate]).employeeReimbursement,6000);
+  assert.equal(financialTotals([corporate]).advance,1000);
+  assert.equal(value([corporate],'corporateCost'),10000);
+  assert.equal(value([corporate],'companyPaid'),3000);
+  assert.equal(value([corporate],'employeeReimbursement'),6000);
+  assert.equal(value([corporate],'advance'),1000);
+  assert.equal(financialTotals([corporate]).requested,financialTotals([corporate]).corporateCost);
+  assert.notEqual(financialTotals([corporate]).corporateCost+financialTotals([corporate]).advance,
+    financialTotals([corporate]).requested);
+  assert.deepEqual(financialAllocationRows([corporate],'client'),[]);
+  assert.deepEqual(financialGroups([corporate],'client','corporateCost'),[]);
+  assert.equal(financialGroups([corporate],'source')[0].name,'Solicitação corporativa');
+  assert.equal(financialGroups([corporate],'modality')[0].name,'Alimentação');
+  assert.match(financeInvestigationLevel([corporate],null,false,'requested')[0].name,/DA-0001/);
+});
+
+test('medidas financeiras especializadas reconciliam por empresa, colaborador e modalidade',()=>{
+  const rows=[
+    {id:-1,report:'DA-0001',corporateRequest:true,source:'Solicitação corporativa',modality:'Alimentação',company:'ControlSul',category:'Alimentação',payer:'Colaborador',cents:10000,corporateCostCents:10000,approvedCents:8000,removedCents:2000,companyPaidCents:0,employeeReimbursementCents:8000,advanceCents:3000},
+    {id:-2,report:'DH-0002',corporateRequest:true,source:'Solicitação corporativa',modality:'Hospedagem',company:'ControlSul',category:'Hospedagem',payer:'Empresa',cents:5000,corporateCostCents:5000,approvedCents:5000,removedCents:0,companyPaidCents:5000,employeeReimbursementCents:0,advanceCents:0},
+  ];
+  const totals=financialTotals(rows);
+  for(const dimension of ['source','modality','company','category']){
+    const groups=financialGroups(rows,dimension,'corporateCost');
+    assert.equal(groups.reduce((sum,group)=>sum+group.totals.corporateCost,0),totals.corporateCost);
+    assert.equal(groups.reduce((sum,group)=>sum+group.totals.companyPaid,0),totals.companyPaid);
+    assert.equal(groups.reduce((sum,group)=>sum+group.totals.employeeReimbursement,0),totals.employeeReimbursement);
+    assert.equal(groups.reduce((sum,group)=>sum+group.totals.advance,0),totals.advance);
+  }
+  assert.equal(totals.requested,15000);
+  assert.equal(totals.approved,13000);
+  assert.equal(totals.removed,2000);
+  assert.equal(totals.corporateCost,15000);
+  assert.equal(totals.companyPaid+totals.employeeReimbursement,totals.approved);
+  assert.equal(totals.advance,3000);
 });
 
 test('relatórios e despesas preservam valor do recorte separado do valor integral',()=>{

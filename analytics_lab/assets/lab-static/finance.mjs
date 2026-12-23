@@ -11,12 +11,19 @@ function centsFor(row,key){
 export function financialTotals(rows){
   const totals=Object.fromEntries(amountKeys.map(key=>[key,0]));
   for(const row of rows)for(const key of amountKeys)totals[key]+=centsFor(row,key);
+  const specialFields={corporateCost:'corporateCostCents',companyPaid:'companyPaidCents',
+    employeeReimbursement:'employeeReimbursementCents',advance:'advanceCents'};
+  for(const [key,field] of Object.entries(specialFields))totals[key]=rows.reduce((sum,row)=>{
+    const allocated=row.financeSlice?.[key];
+    return sum+(Number.isInteger(allocated)?allocated:(row[field]||0));
+  },0);
   return totals;
 }
 
 export function financialAllocationRows(rows,dimension){
   if(dimension!=='client')return rows;
   return rows.flatMap(row=>{
+    if(row.corporateRequest)return [];
     if(row.financeSlice?.clientAllocation)return [row];
     const allocations=row.clientAllocations||[{client:row.client,requestedCents:row.cents||0,
       approvedCents:row.approvedCents||0,removedCents:row.removedCents||0,
@@ -25,6 +32,10 @@ export function financialAllocationRows(rows,dimension){
     return allocations.map(allocation=>({...row,client:allocation.client,financeSlice:{
       requested:allocation.requestedCents,approved:allocation.approvedCents,
       removed:allocation.removedCents,undecided:allocation.undecidedCents,
+      corporateCost:0,
+      companyPaid:row.payer==='Empresa'?allocation.approvedCents:0,
+      employeeReimbursement:row.payer==='Empresa'?0:allocation.approvedCents,
+      advance:0,
       clientAllocation:true,allocationSource:allocation.source,
     }}));
   });
@@ -53,12 +64,12 @@ export function financialReports(rows){
   }
   return [...bins].map(([number,items])=>({number,rows:items,totals:financialTotals(items),
     expenseCount:new Set(items.map(row=>row.id)).size,
-    title:items[0]?.reportPurpose||'Relatório simulado'})).sort((a,b)=>a.number-b.number);
+    title:items[0]?.reportPurpose||items[0]?.identifier||'Relatório sem finalidade'})).sort((a,b)=>String(a.number).localeCompare(String(b.number),'pt-BR'));
 }
 
 export function financeInvestigationLevel(rows,dimension,afterReport,measure){
   if(afterReport)return rows.map(row=>({
-    type:'expense',segment:{expense:row.id},name:'#'+row.id+' · '+(row.description||row.category),
+    type:'expense',segment:{expense:row.id},name:(row.corporateRequest?row.identifier:'#'+row.id)+' · '+(row.description||row.category),
     rows:[row],totals:financialTotals([row]),expenseCount:1,reportCount:1,
   }));
   if(dimension)return financialGroups(rows,dimension,measure).map(group=>({
@@ -66,7 +77,7 @@ export function financeInvestigationLevel(rows,dimension,afterReport,measure){
   }));
   return financialReports(rows).map(report=>({
     ...report,type:'report',segment:{report:report.number},reportCount:1,
-    name:'RV-'+String(report.number).padStart(4,'0')+' · '+report.title,
+    name:(report.rows[0]?.corporateRequest?String(report.number):'RV-'+String(report.number).padStart(4,'0'))+' · '+report.title,
   }));
 }
 

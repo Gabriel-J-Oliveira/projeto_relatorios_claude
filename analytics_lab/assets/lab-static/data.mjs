@@ -11,6 +11,7 @@ export const dimensions = {
   date:'Data', client:'Cliente', tech:'Técnico', status:'Status', company:'Empresa', area:'Área de gasto',
   category:'Categoria de despesa', center:'Centro de custo', refund:'Tipo de reembolso', payer:'Responsável pelo pagamento',
   state:'Estado', city:'Município', beneficiary:'Técnico reembolsado', type:'Tipo de relatório',
+  source:'Origem', modality:'Modalidade',
 };
 export const rangeLabels={reportCents:'Valor solicitado do relatório',reportKm:'Quilometragem do relatório'};
 export const money = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
@@ -21,6 +22,10 @@ const metricsSpec = [
   ['total','Despesas totais','Financeiro','Soma das despesas registradas, incluindo a despesa de quilometragem.','money'],
   ['approved','Total aprovado','Financeiro','Soma das despesas aprovadas na seleção.','money'],
   ['removed','Diferença removida','Financeiro','Valores cortados ou rejeitados; despesas ainda em análise não são cortes.','money'],
+  ['corporateCost','Custo empresarial solicitado','Financeiro','Custo solicitado em despesas corporativas; não inclui cobrança contratual ao cliente.','money'],
+  ['companyPaid','Pago diretamente pela empresa','Financeiro','Valor aprovado de lançamentos cujo pagador é a empresa. Não inclui adiantamentos.','money'],
+  ['employeeReimbursement','Reembolso ao colaborador','Financeiro','Valor aprovado de lançamentos pagos pelo colaborador e quilometragem elegível.','money'],
+  ['advance','Adiantamentos informados','Financeiro','Adiantamentos registrados, apresentados separadamente e sem somá-los ao custo dos lançamentos.','money'],
   ['average','Valor médio por despesa','Financeiro','Despesas totais divididas pela quantidade de despesas.','money'],
   ['median','Mediana por despesa','Financeiro','Valor central das despesas individuais ordenadas.','money'],
   ['count','Quantidade de despesas','Financeiro','Quantidade de lançamentos de despesa.','number'],
@@ -125,7 +130,7 @@ export function generate(geo) {
         source:sharedClient?'DespesaRateio (simulado)':'DespesaCliente (simulado)',
       }));
       rows.push({
-        id:rows.length+1,report,trip,visit,date,expenseDate,tech,team,client,clientAllocations,city,state,
+        id:rows.length+1,report,source:'Relatório de viagem',modality:'Relatório de viagem',trip,visit,date,expenseDate,tech,team,client,clientAllocations,city,state,
         company,area,center,status,refund,beneficiary,type,category,km,cents,approvedCents,removedCents,payer,
         financeDecision:isRejected?'rejected':isPending?'undecided':'approved',
         description,reportPurpose:purpose,reportObservation,observation,refusalReason,rejectionReason,
@@ -173,6 +178,9 @@ export function value(rows,key){
   if(distinct)return new Set(rows.map(r=>r[distinct])).size;
   if(key==='km')return rows.reduce((a,r)=>a+r.km,0);
   if(key==='approved'||key==='removed')return rows.reduce((a,r)=>a+(r[key+'Cents']||0),0);
+  const financialFields={corporateCost:'corporateCostCents',companyPaid:'companyPaidCents',
+    employeeReimbursement:'employeeReimbursementCents',advance:'advanceCents'};
+  if(financialFields[key])return rows.reduce((a,r)=>a+(r[financialFields[key]]||0),0);
   if(key==='kmAvg'){
     const count=new Set(rows.filter(r=>r.km>0).map(r=>r.report)).size;
     return count?value(rows,'km')/count:null;

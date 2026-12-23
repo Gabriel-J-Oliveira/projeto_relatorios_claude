@@ -11,7 +11,11 @@ from django.urls import resolve
 from django.utils import timezone
 
 from .integrated import routes_for, rv_v2_page_aliases
-from relatorios.models import Adiantamento, Cliente, PerfilUsuario, PermissaoUsuarioOverride, RelatorioTecnico, StatusRelatorio, Tecnico
+from relatorios.models import (
+    Adiantamento, Cliente, HistoricoSolicitacaoCorporativa, ItemSolicitacaoCorporativa,
+    PerfilUsuario, PermissaoUsuarioOverride, RelatorioTecnico, SolicitacaoCorporativa,
+    StatusRelatorio, StatusSolicitacaoCorporativa, Tecnico,
+)
 from relatorios.services.permissoes_service import CodigoPermissao
 
 
@@ -166,6 +170,53 @@ class IntegratedLabSessionTests(TestCase):
         row = next(report_rows(report, financial=False))
         self.assertEqual(row["identifier"], report.numero)
         self.assertEqual(row["report"], -report.pk)
+
+    def test_dashboard_corporate_rows_keep_costs_out_of_client_allocation_and_gate_finance(self):
+        from .dashboard_rows import corporate_rows
+
+        user = self.login_test_user()
+        technician = Tecnico.objects.create(nome="Beneficiário corp.", email="corp@example.invalid")
+        request = SolicitacaoCorporativa.objects.create(
+            origem="despesas_avulsas", modalidade="alimentacao", identificador="DA-TST-991",
+            status=StatusSolicitacaoCorporativa.CONFERENCIA, criado_por=user, beneficiario=technician,
+            empresa_grupo="controlsul", adiantamento_informado="10.00",
+        )
+        item = ItemSolicitacaoCorporativa.objects.create(
+            solicitacao=request, chave_formulario="food-1", categoria="alimentacao",
+            valor_solicitado="100.00", pagador="colaborador", descricao="Refeição de teste",
+        )
+        HistoricoSolicitacaoCorporativa.objects.create(
+            solicitacao=request, ator=user, evento="conferencia",
+            detalhes={"action": "approve", "decisions": {str(item.pk): {
+                "action": "accept", "amount": "90.00", "note": "Ajuste homologado",
+            }}},
+        )
+        with patch("relatorios.corporate_reports_views._pode_acessar_solicitacao", return_value=True), \
+             patch("analytics_lab.dashboard_rows.usuario_tem_permissao", return_value=False):
+            operational = list(corporate_rows(user, financial=False))
+            restricted = list(corporate_rows(user, financial=True))
+        self.assertEqual(len(operational), 1)
+        self.assertNotIn("cents", operational[0])
+        self.assertNotIn("advanceCents", operational[0])
+        self.assertEqual(restricted, [])
+        self.assertEqual(operational[0]["source"], "Solicitação corporativa")
+        self.assertEqual(operational[0]["clientAllocations"], [])
+        self.assertEqual(operational[0]["client"], "")
+        with patch("relatorios.corporate_reports_views._pode_acessar_solicitacao", return_value=True), \
+             patch("analytics_lab.dashboard_rows.usuario_tem_permissao", return_value=True):
+            financial = list(corporate_rows(user, financial=True))
+        self.assertEqual(financial[0]["cents"], 10000)
+        self.assertEqual(financial[0]["requestId"], request.pk)
+        self.assertEqual(financial[0]["corporateCostCents"], 10000)
+        self.assertEqual(financial[0]["removedCents"], 0)
+        self.assertEqual(financial[0]["approvedCents"], 0)
+        self.assertEqual(financial[0]["provisionalApprovedCents"], 9000)
+        self.assertEqual(financial[0]["provisionalRemovedCents"], 1000)
+        self.assertEqual(financial[0]["employeeReimbursementCents"], 0)
+        self.assertEqual(financial[0]["provisionalEmployeeReimbursementCents"], 9000)
+        self.assertEqual(financial[0]["advanceCents"], 1000)
+        self.assertEqual(financial[0]["financeDecision"], "partial")
+        self.assertTrue(financial[0]["financeProvisional"])
 
     @override_settings(PERMISSOES_CENTRAL_ENABLED=True)
     def test_help_editor_writes_and_unpublishes_using_official_form(self):

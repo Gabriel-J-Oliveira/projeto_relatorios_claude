@@ -1,6 +1,6 @@
 import {permissions,labUsers,labNavigation} from './access-lab.mjs';
 import {formStudio} from './form-studio.mjs?v=4';
-import {corporateWorkspace} from './corporate.mjs?v=3';
+import {corporateWorkspace} from './corporate.mjs?v=4';
 import {maintenance} from './maintenance-lab.mjs?v=3';
 import {integratedAdministration} from './administration.mjs?v=3';
 
