@@ -60,13 +60,15 @@ export async function corporateWorkspace(ui,id){
     const d=doc,s=d.summary,lines=d.lines;
     selected=lines.find(i=>i.id===selected?.id)||lines.find(i=>!i.decision)||lines[0];
     const metric=(title,v)=>`<div><small>${title}</small><strong>${money(v)}</strong></div>`;
+    const balanceLabel=s.provisional?(Number(s.balance)<0?'Saldo parcial · devolver à empresa':'Saldo parcial estimado'):
+      s.balanceLabel|| (s.balance==null?'Sem acerto definitivo':Number(s.balance)>0?'A reembolsar ao colaborador':Number(s.balance)<0?'A devolver à empresa':'Saldo final zerado');
     const controls=['accept_remaining','adjust','reject','approve','reopen'].filter(k=>d.actions.includes(k)).map(k=>btn(k,labels[k],'',k==='approve'?'primary':'')).join('');
     const canEdit=d.editable&&types[d.modality];
     const data=d.data;
     mount(`<div class="financial-review-workspace co-review">
       ${heading(esc(d.identifier)+' · '+esc(d.modalityLabel),esc(d.statusLabel)+' · '+esc(d.company||'—')+' · '+esc(d.creator),btn('list','Central','arrow-left')+btn('history','Histórico','history')+(d.final?`<a class="button" href="${window.LAB_BOOTSTRAP.urlPrefix}/relatorios/corporativas/${d.id}/pdf-interno/" target="_blank" rel="noopener">PDF interno</a>`:'')+ (canEdit?`<a class="button" href="${edit(d.modality,d.id)}">Editar solicitação</a>`:''))}
       <section class="office-paper co-summary"><div><small>Beneficiário</small><strong>${esc(d.beneficiary||data.owner||'A definir')}</strong></div>
-      ${metric('Solicitado',d.requestedTotal)}${metric('Pendente',s.pending)}${metric('Removido',s.removed)}${metric('Aprovado',s.approved)}${metric('Pago pela empresa',s.companyPaid)}${metric('Adiantamento',s.advance)}${metric(s.provisional?(Number(s.balance)<0?'Saldo parcial · devolver':'Saldo parcial estimado'):(Number(s.balance)<0?'Devolver à empresa':'Saldo final'),s.balance)}</section>
+      ${metric('Custo empresarial solicitado',d.requestedTotal)}${metric('Aprovado',s.approved)}${metric('Pago diretamente pela empresa',s.companyPaid)}${metric('Reembolso ao colaborador',s.employee)}${metric('Pendente',s.pending)}${metric('Removido',s.removed)}${metric('Adiantamento informado',s.advance)}${metric(balanceLabel,s.balance)}</section>
       <p>${esc([data.client,data.city,data.purpose,data.car,data.plate,...d.team].filter(Boolean).join(' · '))}</p>
       ${d.history[0]?.note?`<p class="co-note">${esc(labels[d.history[0].event]||'Financeiro')} · ${esc(d.history[0].note)}</p>`:''}
       <div class="review-station-wrap"><aside class="review-list-pane"><header><strong>Lançamentos · ${lines.length}</strong>${d.status==='conferencia_pendente'&&lines.some(i=>!i.decision)?btn('next','Próxima pendência','arrow-down'):''}</header>
