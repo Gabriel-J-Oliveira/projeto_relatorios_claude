@@ -23,6 +23,8 @@
 - `npm run test:lab:unit`: 35/35.
 - `node --check` nos módulos do shell/listagens corporativas e teste direto dos estados permitidos/ativos das abas.
 - A suíte SQLite local desativa migrations para escapar do SQL específico de PostgreSQL em migrations históricas; a validação do grafo completo e o teste real do PDF são executados no ambiente Linux de homologação.
+- No Linux RV-v2, `manage.py check` passou e `manage.py migrate --check` não encontrou migrations pendentes. O teste `test_final_internal_pdf_renders_with_real_weasyprint` passou com WeasyPrint 68.1 e gerou PDF real (>1 KB). O teste usou SQLite em memória; o usuário do serviço não tem `CREATEDB`, portanto não foi utilizado o banco persistente nem o banco produtivo.
+- Na verificação HTTP pós-publicação, login retornou 200, shell protegido redirecionou a sessão anônima (302) para login e os módulos de listagem e CSS publicados retornaram 200. O Chrome disponível estava sem sessão autenticada; assim, a navegação visual integrada autenticada não foi declarada como validada.
 
 ## Navegação e roteiro
 
@@ -31,3 +33,9 @@
 - Consulta final: `https://relatorios.control.local/rv-v2/analytics-lab/#reports/corporate-final/{id}`
 - PDF: `https://relatorios.control.local/rv-v2/relatorios/corporativas/{id}/pdf-interno/`
 - Conferir DA-0001; consultar o PDF interno de DCP-0001; conferir campos e política histórica em Hospedagem, KM e despesas avulsas; verificar que despesa corporativa não aparece como rateio/cobrança por cliente.
+
+## Publicação DI-04F
+
+- Branch de integração: `codex/di-04f-integration`; release de aplicação `bea53584d4a5c2016b49e0fd47a5b5045542103d`, publicada apenas no `rv-v2.service`.
+- O banco persistente permaneceu sem alterações nesta publicação: 0069/0070 já estavam aplicadas; `migrate --check` confirmou ausência de pendências. O backup pré-migration segue em `/opt/rv-v2/backups/rv-v2-di04f-pre-migration-20261223T151247Z.dump`; o backup de código pré-release está em `/opt/rv-v2/backups/rv-v2-di04f-pre-code-bea5358.tar.gz`.
+- Serviço `rv-v2` ativo após reinício. Nenhuma operação foi realizada na produção, no ERP V1, na autenticação ou em registros persistentes.
