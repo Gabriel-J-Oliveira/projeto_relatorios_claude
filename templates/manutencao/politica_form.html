@@ -41,6 +41,26 @@
     <div class="card-body">
       <div class="row g-3">
         <div class="col-md-4">
+          <label class="form-label small text-muted" for="{{ form.modalidade_corporativa.id_for_label }}">{{ form.modalidade_corporativa.label }}</label>
+          {{ form.modalidade_corporativa }}
+          {% for erro in form.modalidade_corporativa.errors %}<div class="invalid-feedback d-block">{{ erro }}</div>{% endfor %}
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small text-muted" for="{{ form.tipo_despesa.id_for_label }}">{{ form.tipo_despesa.label }}</label>
+          {{ form.tipo_despesa }}
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small text-muted" for="{{ form.limite_diarias.id_for_label }}">{{ form.limite_diarias.label }}</label>
+          {{ form.limite_diarias }}
+          <div class="form-text">{{ form.limite_diarias.help_text }}</div>
+        </div>
+        <div class="col-md-6 form-check">
+          {{ form.exigir_comprovante }} <label class="form-check-label" for="{{ form.exigir_comprovante.id_for_label }}">{{ form.exigir_comprovante.label }}</label>
+        </div>
+        <div class="col-md-6 form-check">
+          {{ form.exigir_documento_fiscal }} <label class="form-check-label" for="{{ form.exigir_documento_fiscal.id_for_label }}">{{ form.exigir_documento_fiscal.label }}</label>
+        </div>
+        <div class="col-md-4">
           <label class="form-label small text-muted" for="{{ form.chave.id_for_label }}">{{ form.chave.label }}</label>
           {{ form.chave }}
           {% for erro in form.chave.errors %}<div class="invalid-feedback d-block">{{ erro }}</div>{% endfor %}

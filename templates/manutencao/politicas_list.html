@@ -59,6 +59,15 @@
           </select>
         </div>
         <div class="col-lg-2 col-md-3">
+          <label class="form-label small text-muted">Modalidade corporativa</label>
+          <select name="modalidade_corporativa" class="form-select form-select-sm">
+            <option value="">Todas</option>
+            {% for valor, label in modalidade_corporativa_choices %}
+              {% if valor %}<option value="{{ valor }}" {% if request.GET.modalidade_corporativa == valor %}selected{% endif %}>{{ label }}</option>{% endif %}
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-lg-2 col-md-3">
           <label class="form-label small text-muted">Despesa</label>
           <select name="tipo_despesa" class="form-select form-select-sm">
             <option value="">Todas</option>
@@ -148,6 +157,7 @@
               <td>
                 <div>{{ linha.politica.get_tipo_politica_display }}</div>
                 <div class="small text-muted">{{ linha.politica.get_tipo_despesa_display|default:"-" }}</div>
+                {% if linha.politica.modalidade_corporativa %}<div class="small text-primary">{{ linha.modalidade_label }}</div>{% endif %}
               </td>
               <td>
                 {% if linha.politica.escopo == "global" %}

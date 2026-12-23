@@ -1070,6 +1070,19 @@ class PoliticaValor(models.Model):
         choices=TipoDespesa.choices,
         blank=True,
     )
+    modalidade_corporativa = models.CharField(
+        "Modalidade corporativa",
+        max_length=24,
+        choices=[("", "Não se aplica"), *ModalidadeSolicitacaoCorporativa.choices[:-1]],
+        blank=True,
+        db_index=True,
+    )
+    limite_diarias = models.PositiveSmallIntegerField(
+        "Limite de diárias", null=True, blank=True,
+        help_text="Deixe em branco quando não houver limite definido.",
+    )
+    exigir_comprovante = models.BooleanField("Exigir comprovante", default=False)
+    exigir_documento_fiscal = models.BooleanField("Exigir documento fiscal", default=False)
     tipo_localidade = models.CharField(
         "Tipo de localidade",
         max_length=16,
@@ -3387,6 +3400,7 @@ class ItemSolicitacaoCorporativa(models.Model):
     hodometro_final = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     km_percorrido = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     tarifa_km_snapshot = models.DecimalField(max_digits=8, decimal_places=4, null=True, blank=True)
+    politica_snapshot = models.JSONField(default=dict, blank=True)
     entrada_hospedagem = models.DateField(null=True, blank=True)
     saida_hospedagem = models.DateField(null=True, blank=True)
     condutor = models.CharField(max_length=180, blank=True)
