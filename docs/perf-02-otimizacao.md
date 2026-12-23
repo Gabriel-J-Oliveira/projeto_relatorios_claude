@@ -43,11 +43,18 @@ Base: DI-04F `bea5358`, branch isolada `codex/perf-02`.
 
 PERF-01 mediu o login de homologação sem sessão: LCP frio 750 ms; repetição com
 cache, `loadEventEnd` 278 ms; os dois PNG/JPEG somavam 686.046 bytes e não tinham
-cache explícito. PERF-01 não capturou consultas SQL do endpoint, portanto não há
-uma contagem anterior comparável. O pós-otimização do login e o carregamento autenticado em
-homologação dependem da publicação deste commit. Não havia sessão autorizada de
-homologação no Chrome, portanto não foram medidos o handshake AD/LDAP nem a
-navegação autenticada ao vivo. A tela de login não executa JavaScript de
-aplicação; esses tempos não devem ser confundidos com autenticação.
+cache explícito. Após a publicação, três amostras frias no Chrome DevTools
+variaram de 499 a 836 ms de LCP (mediana 662 ms), com TTFB de 20 a 145 ms. Na
+última repetição com cache, LCP foi 472 ms e `loadEventEnd` 464 ms. A variação de
+TTFB/CDN impede atribuir a diferença de LCP apenas às imagens. A transferência
+decodificada das duas imagens é
+39.944 bytes e a página mantém oito requisições; CLS ficou em zero. PERF-01 não
+capturou consultas SQL do endpoint, portanto não há contagem anterior
+comparável. A rota `/rv-v2/analytics-lab/` respondeu 302 para o login sem cookie,
+como esperado. Não havia sessão autorizada de homologação no Chrome; assim, não
+foram medidos o handshake AD/LDAP nem a navegação autenticada ao vivo. Os testes
+locais autenticados validaram a criação de sessão Django e as permissões, não o
+serviço de diretório. O tempo da tela de login não deve ser confundido com o
+tempo de autenticação.
 
 Não há migrations. Não foi alterada a configuração de autenticação ou produção.
