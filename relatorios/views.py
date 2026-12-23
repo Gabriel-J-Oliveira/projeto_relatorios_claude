@@ -2464,6 +2464,7 @@ def _responder_arquivo_anexo(arquivo, *, nome_original="", tipo_mime="", downloa
         filename=nome,
     )
     response["X-Content-Type-Options"] = "nosniff"
+    response["Cache-Control"] = "private, no-store, max-age=0"
     return response
 
 
