@@ -77,6 +77,7 @@ def filtrar_politicas(params):
         qs = qs.filter(
             Q(chave__icontains=termo)
             | Q(descricao__icontains=termo)
+            | Q(modalidade_corporativa__icontains=termo)
             | Q(cidade__icontains=termo)
             | Q(origem__icontains=termo)
             | Q(destino__icontains=termo)
@@ -89,6 +90,10 @@ def filtrar_politicas(params):
     tipo_despesa = params.get("tipo_despesa")
     if tipo_despesa:
         qs = qs.filter(tipo_despesa=tipo_despesa)
+
+    modalidade_corporativa = params.get("modalidade_corporativa")
+    if modalidade_corporativa:
+        qs = qs.filter(modalidade_corporativa=modalidade_corporativa)
 
     escopo = params.get("escopo")
     if escopo:
@@ -127,6 +132,7 @@ def preparar_linhas_politicas(politicas):
                 escopo_label=escopo_politica_label(politica),
                 empresas=empresas_politica(politica),
                 valor_label=valor_politica_label(politica),
+                modalidade_label=politica.get_modalidade_corporativa_display() or "Não se aplica",
                 localidade_label=localidade_politica_label(politica),
                 configuracao_invalida=(
                     politica.escopo == EscopoPoliticaValor.EMPRESAS
@@ -146,6 +152,14 @@ def salvar_politica_manutencao(form):
         "descricao",
         "tipo_politica",
         "tipo_despesa",
+        "modalidade_corporativa",
+        "limite_diarias",
+        "exigir_comprovante",
+        "exigir_documento_fiscal",
+        "modalidade_corporativa",
+        "limite_diarias",
+        "exigir_comprovante",
+        "exigir_documento_fiscal",
         "tipo_localidade",
         "cidade",
         "origem",
@@ -177,6 +191,14 @@ def dados_iniciais_duplicacao(politica):
         "descricao": politica.descricao,
         "tipo_politica": politica.tipo_politica,
         "tipo_despesa": politica.tipo_despesa,
+        "modalidade_corporativa": politica.modalidade_corporativa,
+        "limite_diarias": politica.limite_diarias,
+        "exigir_comprovante": politica.exigir_comprovante,
+        "exigir_documento_fiscal": politica.exigir_documento_fiscal,
+        "modalidade_corporativa": politica.modalidade_corporativa,
+        "limite_diarias": politica.limite_diarias,
+        "exigir_comprovante": politica.exigir_comprovante,
+        "exigir_documento_fiscal": politica.exigir_documento_fiscal,
         "tipo_localidade": politica.tipo_localidade,
         "cidade": politica.cidade,
         "origem": politica.origem,
@@ -202,6 +224,8 @@ def opcoes_filtro_politicas():
     return {
         "tipo_politica_choices": PoliticaValor.TipoPolitica.choices,
         "tipo_despesa_choices": PoliticaValor._meta.get_field("tipo_despesa").choices,
+        "modalidade_corporativa_choices": PoliticaValor._meta.get_field("modalidade_corporativa").choices,
+        "modalidade_corporativa_choices": PoliticaValor._meta.get_field("modalidade_corporativa").choices,
         "escopo_choices": EscopoPoliticaValor.choices,
         "empresa_choices": EmpresaGrupo.choices,
         "localidade_choices": TipoLocalidade.choices,

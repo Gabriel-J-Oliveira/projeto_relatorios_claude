@@ -32,6 +32,13 @@ def decisions(doc):
 
 
 def policy(doc, line, location=""):
+    if line.politica_snapshot:
+        snapshot = dict(line.politica_snapshot)
+        if snapshot.get("limite_valor") is not None:
+            limit = Decimal(snapshot["limite_valor"])
+            snapshot["limit"] = str(limit)
+            snapshot["excess"] = str(max(Decimal("0.00"), line.valor_solicitado - limit))
+        return snapshot
     if line.categoria not in ("alimentacao", "hotel"):
         return None
     city = None

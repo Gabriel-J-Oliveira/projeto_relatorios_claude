@@ -32,6 +32,7 @@ from .models import (
     CategoriaAjuda,
     PublicoArtigoAjuda,
     FormatoArtigoAjuda,
+    ModalidadeSolicitacaoCorporativa,
 )
 from .services.politica_valor_service import validar_configuracao_politica_empresas
 from .validators import validar_anexo_upload
@@ -256,6 +257,17 @@ class PoliticaValorManutencaoForm(BootstrapMixin, forms.Form):
         choices=[("", "---------")] + list(TipoDespesa.choices),
         required=False,
     )
+    modalidade_corporativa = forms.ChoiceField(
+        label="Modalidade corporativa",
+        choices=[("", "Não se aplica")] + list(ModalidadeSolicitacaoCorporativa.choices[:-1]),
+        required=False,
+    )
+    limite_diarias = forms.IntegerField(
+        label="Limite de diárias", required=False, min_value=1,
+        help_text="Deixe em branco quando não houver limite definido.",
+    )
+    exigir_comprovante = forms.BooleanField(label="Exigir comprovante", required=False)
+    exigir_documento_fiscal = forms.BooleanField(label="Exigir documento fiscal", required=False)
     tipo_localidade = forms.ChoiceField(
         label="Localidade",
         choices=[("", "---------")] + list(TipoLocalidade.choices),
@@ -313,6 +325,10 @@ class PoliticaValorManutencaoForm(BootstrapMixin, forms.Form):
                     "descricao": instance.descricao,
                     "tipo_politica": instance.tipo_politica,
                     "tipo_despesa": instance.tipo_despesa,
+                    "modalidade_corporativa": instance.modalidade_corporativa,
+                    "limite_diarias": instance.limite_diarias,
+                    "exigir_comprovante": instance.exigir_comprovante,
+                    "exigir_documento_fiscal": instance.exigir_documento_fiscal,
                     "tipo_localidade": instance.tipo_localidade,
                     "cidade": instance.cidade,
                     "origem": instance.origem,
@@ -346,6 +362,11 @@ class PoliticaValorManutencaoForm(BootstrapMixin, forms.Form):
             raise forms.ValidationError("Informe limite de valor ou valor por km.")
         if limite is not None and valor_km is not None:
             raise forms.ValidationError("Informe apenas um tipo de valor: limite ou valor por km.")
+        modalidade = cleaned.get("modalidade_corporativa")
+        if modalidade == ModalidadeSolicitacaoCorporativa.QUILOMETRAGEM and valor_km is None:
+            self.add_error("valor_km", "A modalidade DKM exige uma tarifa por quilômetro.")
+        if modalidade and modalidade != ModalidadeSolicitacaoCorporativa.QUILOMETRAGEM and valor_km is not None:
+            self.add_error("valor_km", "Tarifa por quilômetro só se aplica à modalidade DKM.")
 
         escopo = cleaned.get("escopo")
         empresas = list(dict.fromkeys(cleaned.get("empresas") or []))
@@ -361,6 +382,10 @@ class PoliticaValorManutencaoForm(BootstrapMixin, forms.Form):
             "descricao",
             "tipo_politica",
             "tipo_despesa",
+            "modalidade_corporativa",
+            "limite_diarias",
+            "exigir_comprovante",
+            "exigir_documento_fiscal",
             "tipo_localidade",
             "cidade",
             "origem",

@@ -180,8 +180,9 @@ def corporate_review(request, pk):
                           initial=line.hodometro_inicial, final=line.hodometro_final, km=line.km_percorrido,
                           rate=line.tarifa_km_snapshot, driver=line.condutor, amount=line.valor_solicitado,
                           start=line.entrada_hospedagem, end=line.saida_hospedagem,
+                          policy=rule, corporatePolicy=line.politica_snapshot,
                           nights=(line.saida_hospedagem-line.entrada_hospedagem).days if line.entrada_hospedagem and line.saida_hospedagem else None,
-                          policy=rule, decision=entry, files=[
+                          decision=entry, files=[
                               dict(name=a.nome_original, type=a.tipo_mime,
                                    url=reverse("relatorios:corporate_attachment_preview", args=[pk, a.pk]))
                               for a in doc.anexos.filter(chave_formulario=line.chave_formulario)]))
@@ -327,6 +328,8 @@ def corporate_requests(request):
             except SolicitacaoCorporativaError as exc:
                 return _response_error(exc, field=exc.field)
         qs = SolicitacaoCorporativa.objects.select_related("criado_por", "beneficiario").all()
+        if not usuario_tem_permissao(request.user, CodigoPermissao.FINANCEIRO_ACESSAR):
+            qs = qs.filter(criado_por=request.user)
         if origem:
             qs = qs.filter(origem=origem)
         modalidade = request.GET.get("modalidade", "").strip()

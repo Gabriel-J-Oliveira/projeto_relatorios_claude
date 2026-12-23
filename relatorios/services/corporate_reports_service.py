@@ -24,6 +24,7 @@ from relatorios.services.km_financeiro_service import (
     money,
     valor_km_reembolso_tecnico,
 )
+from relatorios.services.politica_valor_service import resolver_politica_corporativa
 
 
 MONEY_CENT = Decimal("0.01")
@@ -351,6 +352,14 @@ def validar_e_normalizar(envio, origem, modalidade):
             raise SolicitacaoCorporativaError("Selecione um pagador válido.", field=f"{field_prefix}.payer")
 
         key = _string(line.get("id") or line.get("key") or f"item-{index + 1}", max_length=80)
+        policy_snapshot = resolver_politica_corporativa(
+            modalidade=modalidade,
+            data=item_date or starts or timezone.localdate(),
+            empresa_grupo=company,
+        )
+        if is_km and policy_snapshot.get("valor_km") is not None:
+            tariff = Decimal(policy_snapshot["valor_km"])
+            amount = money(distance * tariff)
         normalized.append({
             "chave_formulario": key,
             "ordem": index,
@@ -372,6 +381,7 @@ def validar_e_normalizar(envio, origem, modalidade):
             "tipo_documento": document,
             "numero_documento": document_number,
             "observacoes": _string(line.get("observation"), max_length=4000),
+            "politica_snapshot": policy_snapshot,
         })
     keys = [item["chave_formulario"] for item in normalized]
     if len(keys) != len(set(keys)):
@@ -453,6 +463,26 @@ def enviar_para_conferencia(solicitacao, *, ator=None):
     pending_items = [ItemSolicitacaoCorporativa(solicitacao=locked, **item) for item in items]
     for item in pending_items:
         item.full_clean(validate_unique=False)
+        policy = item.politica_snapshot or {}
+        if policy.get("limite_diarias") and item.entrada_hospedagem and item.saida_hospedagem:
+            nights = (item.saida_hospedagem - item.entrada_hospedagem).days
+            if nights > int(policy["limite_diarias"]):
+                raise SolicitacaoCorporativaError(
+                    f"O período excede o limite de {policy['limite_diarias']} diária(s) da política vigente.",
+                    field="lines",
+                )
+        if policy.get("exigir_comprovante") and not any(
+            attachment.chave_formulario == item.chave_formulario
+            for attachment in locked.anexos.all()
+        ):
+            raise SolicitacaoCorporativaError(
+                "Anexe o comprovante exigido pela política vigente.", field="lines"
+            )
+        if policy.get("exigir_documento_fiscal") and not item.numero_documento:
+            raise SolicitacaoCorporativaError(
+                "Informe o número do documento fiscal exigido pela política vigente.",
+                field="lines",
+            )
     persisted_items = ItemSolicitacaoCorporativa.objects.bulk_create(pending_items)
     items_by_key = {item.chave_formulario: item for item in persisted_items}
     for attachment in locked.anexos.all():

@@ -4271,7 +4271,9 @@ class HospedagemPeriodoTests(TestCase):
 class PoliticaValorEscopoEmpresaTests(TestCase):
     def setUp(self):
         self.usuario = get_user_model().objects.create_user("politica-empresa")
-        self.tecnico = Tecnico.objects.create(nome="Tecnico Politica", usuario=self.usuario)
+        self.tecnico = Tecnico.objects.create(
+            nome="Tecnico Politica", ad_username=self.usuario.get_username()
+        )
         self.cliente = Cliente.objects.create(nome="Cliente Politica")
         self.relatorio = RelatorioTecnico.objects.create(
             numero=900150,
@@ -4543,7 +4545,9 @@ class PoliticaValorEscopoEmpresaTests(TestCase):
         )
         self.relatorio.empresa_grupo = EmpresaGrupo.CONTROLSUL
         self.relatorio.save(update_fields=["empresa_grupo"])
-        tecnico_extra = Tecnico.objects.create(nome="Tecnico Extra Politica")
+        tecnico_extra = Tecnico.objects.create(
+            nome="Tecnico Extra Politica", email="extra-politica@example.test"
+        )
         RelatorioTecnicoEquipe.objects.create(
             relatorio=self.relatorio,
             tecnico=tecnico_extra,

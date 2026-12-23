@@ -84,6 +84,7 @@ def politicas_empresariais_conflitantes(politica, empresas=None):
         PoliticaValor.objects.filter(
             chave=politica.chave,
             escopo=EscopoPoliticaValor.EMPRESAS,
+            modalidade_corporativa=politica.modalidade_corporativa,
             ativo=True,
             empresas_grupo__empresa_grupo__in=empresas,
             vigencia_inicio__lte=fim,
@@ -294,3 +295,45 @@ def valor_km_control_sul(data=None):
     if politica and politica.valor_km:
         return _money(politica.valor_km) or Decimal("1.35")
     return Decimal("1.35")
+
+
+def resolver_politica_corporativa(*, modalidade, data, empresa_grupo=""):
+    """Resolve a política específica e retorna fotografia estável para a solicitação."""
+    from relatorios.models import EscopoPoliticaValor, PoliticaValor
+
+    base = PoliticaValor.objects.filter(
+        modalidade_corporativa=modalidade,
+        ativo=True,
+        vigencia_inicio__lte=data,
+    ).filter(Q(vigencia_fim__isnull=True) | Q(vigencia_fim__gte=data))
+    if empresa_grupo:
+        especifica = base.filter(
+            escopo=EscopoPoliticaValor.EMPRESAS,
+            empresas_grupo__empresa_grupo=empresa_grupo,
+        ).distinct().order_by("-vigencia_inicio", "-pk").first()
+        if especifica:
+            politica = especifica
+        else:
+            politica = base.filter(escopo=EscopoPoliticaValor.GLOBAL).order_by(
+                "-vigencia_inicio", "-pk"
+            ).first()
+    else:
+        politica = base.filter(escopo=EscopoPoliticaValor.GLOBAL).order_by(
+            "-vigencia_inicio", "-pk"
+        ).first()
+    if not politica:
+        return {}
+    return {
+        "id": politica.pk,
+        "chave": politica.chave,
+        "descricao": politica.descricao,
+        "modalidade": politica.modalidade_corporativa,
+        "empresa_grupo": empresa_grupo or "",
+        "limite_valor": str(politica.limite_valor) if politica.limite_valor is not None else None,
+        "valor_km": str(politica.valor_km) if politica.valor_km is not None else None,
+        "limite_diarias": politica.limite_diarias,
+        "exigir_comprovante": politica.exigir_comprovante,
+        "exigir_documento_fiscal": politica.exigir_documento_fiscal,
+        "vigencia_inicio": politica.vigencia_inicio.isoformat(),
+        "vigencia_fim": politica.vigencia_fim.isoformat() if politica.vigencia_fim else None,
+    }
