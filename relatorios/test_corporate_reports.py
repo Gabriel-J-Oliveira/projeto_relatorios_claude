@@ -378,6 +378,36 @@ class CorporateReportApiTests(TestCase):
         self.assertEqual(len(second.json()["items"]), 25)
         self.assertLessEqual(len(second_queries), len(first_queries) + 1)
 
+    def test_corporate_review_batches_item_and_attachment_lookups(self):
+        self.grant(self.user, CodigoPermissao.RELATORIOS_VISUALIZAR)
+        self.grant(self.user, CodigoPermissao.FINANCEIRO_ACESSAR)
+        created = []
+        for count in (1, 30):
+            data = self.request_data()
+            template = data["lines"][0]
+            data["lines"] = [{**template, "id": f"meal-{index}", "amount": "42.35"}
+                              for index in range(count)]
+            doc = criar_solicitacao_corporativa(
+                origem="despesas_avulsas", modalidade="alimentacao", criado_por=self.user,
+                dados_formulario=data,
+            )
+            doc.status = StatusSolicitacaoCorporativa.CONFERENCIA
+            doc.save(update_fields=["status"])
+            created.append(doc)
+
+        url = reverse("relatorios:corporate_review", args=[created[0].pk])
+        with CaptureQueriesContext(connection) as one_queries:
+            one = self.client.get(url)
+        url = reverse("relatorios:corporate_review", args=[created[1].pk])
+        with CaptureQueriesContext(connection) as many_queries:
+            many = self.client.get(url)
+
+        self.assertEqual(one.status_code, 200)
+        self.assertEqual(many.status_code, 200)
+        self.assertEqual(len(one.json()["lines"]), 1)
+        self.assertEqual(len(many.json()["lines"]), 30)
+        self.assertLessEqual(len(many_queries), len(one_queries) + 1)
+
     def test_modality_ids_are_independent_and_never_reused_after_deletion(self):
         created = []
         for modality in ("alimentacao", "hotel", "estacionamento", "uber", "quilometragem"):

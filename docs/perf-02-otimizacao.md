@@ -25,12 +25,14 @@ Base: DI-04F `bea5358`, branch isolada `codex/perf-02`.
 
 ## Validação local
 
-- `relatorios.test_corporate_reports`: 25 testes passaram; dois foram ignorados
+- `relatorios.test_corporate_reports`: 26 testes passaram; dois foram ignorados
   por dependências específicas de Linux e PostgreSQL. Inclui paginação, estados
   globais e comparação de consultas para páginas de 1 e 25 itens, com 30 registros.
 - No SQLite local, o capture Django contou 35/34 consultas para páginas de 1/25
   itens com escopo financeiro global, e 34/33 para escopo próprio. A diferença
   fica constante conforme o tamanho da página, cobrindo agregação e autorização.
+  A conferência de 1 e 30 lançamentos também passou com no máximo uma consulta
+  de diferença, incluindo a pré-carga de anexos e histórico.
 - `analytics_lab.tests.IntegratedLabTests`: 6 passaram.
 - `npm run test:lab:unit`: 35 passaram.
 - `node analytics_lab/test_shell_browser.cjs`: passou em servidor local.
