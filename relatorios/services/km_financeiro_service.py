@@ -43,6 +43,11 @@ def valor_km_reembolso_tecnico():
     )
 
 
+def calcular_reembolso_km_integral(km):
+    """Calcula o reembolso integral de KM com o arredondamento financeiro canônico."""
+    return money(km_decimal(km) * valor_km_reembolso_tecnico())
+
+
 def _normalizar_texto(valor):
     texto = unicodedata.normalize("NFKD", str(valor or ""))
     texto = "".join(ch for ch in texto if not unicodedata.combining(ch))
@@ -229,7 +234,7 @@ def tipo_diferenca(valor):
 def calcular_km_financeiro(km, cliente=None, valor_final_cliente=None):
     km = km_decimal(km)
     valor_reembolso_unitario = valor_km_reembolso_tecnico()
-    valor_reembolso_tecnico = money(km * valor_reembolso_unitario)
+    valor_reembolso_tecnico = calcular_reembolso_km_integral(km)
     valor_km_cliente = valor_km_cliente_contratual(cliente) if cliente is not None else None
     valor_cobranca_calculado = (
         money(km * valor_km_cliente) if valor_km_cliente is not None else None

@@ -283,7 +283,10 @@ def validar_integridade_trecho(trecho, clientes_relatorio_ids=None):
 
     if calculos and soma_km_atribuido != _km(trecho.km):
         erros.append(f"Trecho KM {trecho.pk}: parcelas de KM não fecham com a distância do trecho.")
-    if calculos and soma_reembolso_atribuido != _money(trecho.valor_reembolso_tecnico_solicitado):
+    from relatorios.services.km_financeiro_service import calcular_reembolso_km_integral
+
+    reembolso_integral_canonico = calcular_reembolso_km_integral(trecho.km)
+    if calculos and soma_reembolso_atribuido != reembolso_integral_canonico:
         erros.append(f"Trecho KM {trecho.pk}: reembolso rateado não fecha com o reembolso integral do trecho.")
 
     valores_finais = [_money(r.valor_final) for r in calculos.values()]

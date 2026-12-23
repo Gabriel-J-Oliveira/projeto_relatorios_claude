@@ -8085,6 +8085,154 @@ class RelatorioTecnicoFlowTests(TestCase):
 
         self.assertEqual(clientes_relatorio_sem_valor_km(relatorio), [])
 
+    @patch(
+        "relatorios.services.km_financeiro_service.valor_km_control_sul",
+        return_value=Decimal("1.35"),
+    )
+    def test_reembolso_integral_rateado_e_validacao_usam_arredondamento_canonico(self, _tarifa):
+        from relatorios.models import StatusRateio
+        from relatorios.services.financeiro_validator import (
+            validar_integridade_financeira_relatorio,
+            validar_integridade_km_excedente,
+            validar_integridade_trecho,
+        )
+        from relatorios.services.km_financeiro_service import (
+            calcular_reembolso_km_integral,
+            ratear_km_trecho,
+        )
+
+        interna = Cliente.objects.create(
+            nome="CONTROLSUL",
+            razao_social="CONTROLSUL",
+            valor_km=Decimal("1.85"),
+            ativo=True,
+        )
+        externa = Cliente.objects.create(nome="Cliente Externo", valor_km=Decimal("2.50"))
+        relatorio, trecho = self._criar_trecho_compartilhado("591.50", [interna])
+        relatorio.tecnico_reembolso = self.tecnico
+        relatorio.save(update_fields=["tecnico_reembolso"])
+        trecho.fonte_calculo_rota = "manual"
+        trecho.save(update_fields=["fonte_calculo_rota"])
+        trecho_b = TrechoKm.objects.create(
+            relatorio=relatorio,
+            ordem=1,
+            data=date(2026, 5, 3),
+            origem="Cascavel",
+            destino="Curitiba",
+            km=Decimal("591.50"),
+            valor_km=Decimal("1.35"),
+        )
+        TrechoKMCliente.objects.create(trecho=trecho_b, cliente=interna)
+        from relatorios.services.trecho_km_calculo_service import sincronizar_calculo_trecho
+
+        sincronizar_calculo_trecho(trecho_b)
+        self.assertEqual(calcular_reembolso_km_integral(Decimal("591.50")), Decimal("798.53"))
+        self.assertEqual(trecho.valor_reembolso_tecnico_solicitado, Decimal("798.53"))
+        self.assertEqual(trecho_b.valor_reembolso_tecnico_solicitado, Decimal("798.53"))
+        self.assertEqual(relatorio.total_km_percorrido, Decimal("1183.00"))
+        self.assertEqual(relatorio.total_km_reembolso_tecnico_solicitado, Decimal("1597.06"))
+        self.assertEqual(validar_integridade_financeira_relatorio(relatorio), [])
+        self.assertEqual(trecho.fonte_calculo_rota, "manual")
+
+        _multi_relatorio, trecho_multi = self._criar_trecho_compartilhado(
+            "10.01", [interna, externa]
+        )
+        parcelas = ratear_km_trecho(trecho_multi.km, [interna, externa])
+        self.assertEqual(
+            sum((parcela["valor_reembolso_tecnico"] for parcela in parcelas), Decimal("0.00")),
+            calcular_reembolso_km_integral(trecho_multi.km),
+        )
+        self.assertNotIn(
+            f"Trecho KM {trecho_multi.pk}: reembolso rateado não fecha com o reembolso integral do trecho.",
+            validar_integridade_trecho(trecho_multi),
+        )
+        rateio_manual = trecho_multi.rateios.order_by("cliente_id").first()
+        rateio_manual.status = StatusRateio.ADJUSTED
+        rateio_manual.valor_final = Decimal("17.00")
+        rateio_manual.save(update_fields=["status", "valor_final", "updated_at"])
+        self.assertEqual(
+            sum(
+                (
+                    parcela["valor_reembolso_tecnico"]
+                    for parcela in ratear_km_trecho(trecho_multi.km, [interna, externa])
+                ),
+                Decimal("0.00"),
+            ),
+            calcular_reembolso_km_integral(trecho_multi.km),
+        )
+        self.assertNotIn(
+            f"Trecho KM {trecho_multi.pk}: reembolso rateado não fecha com o reembolso integral do trecho.",
+            validar_integridade_trecho(trecho_multi),
+        )
+
+        _excedente_relatorio, trecho_excedente = self._criar_trecho_compartilhado(
+            "1.00", [interna, externa]
+        )
+        trecho_excedente.relatorio.km_excedente_interno = Decimal("10.01")
+        trecho_excedente.relatorio.save(update_fields=["km_excedente_interno"])
+        linhas_excedente = trecho_excedente.relatorio.rateio_km_excedente_clientes()
+        self.assertEqual(
+            sum((linha["valor_reembolso_tecnico"] for linha in linhas_excedente), Decimal("0.00")),
+            calcular_reembolso_km_integral(Decimal("10.01")),
+        )
+        self.assertEqual(validar_integridade_km_excedente(trecho_excedente.relatorio), [])
+
+    @patch(
+        "relatorios.services.km_financeiro_service.valor_km_control_sul",
+        return_value=Decimal("1.35"),
+    )
+    def test_envio_com_dois_trechos_arredondados_de_controlsul(self, _tarifa):
+        interna = Cliente.objects.create(
+            nome="CONTROLSUL",
+            razao_social="CONTROLSUL",
+            valor_km=Decimal("1.85"),
+            ativo=True,
+        )
+        self.cliente = interna
+        dados = self.dados_relatorio_com_despesa(
+            acao="enviar",
+            motivo="Dois trechos Controlsul com arredondamento unitario",
+            clientes_relatorio=str(interna.pk),
+            **{f"motivo_cliente_{interna.pk}": "Atendimento Controlsul"},
+        )
+        dados.update(self.dados_cidade_oficial())
+        dados.update(
+            {
+                "trechos-TOTAL_FORMS": "2",
+                "trechos-INITIAL_FORMS": "0",
+                "trechos-MIN_NUM_FORMS": "0",
+                "trechos-MAX_NUM_FORMS": "1000",
+                "trechos-0-id": "",
+                "trechos-0-ordem": "0",
+                "trechos-0-data": "2026-05-02",
+                "trechos-0-origem": "Curitiba",
+                "trechos-0-destino": "Cascavel",
+                "trechos-0-km": "591.50",
+                "trechos-0-valor_km": "1.35",
+                "trechos-0-observacao": "",
+                "trechos-1-id": "",
+                "trechos-1-ordem": "1",
+                "trechos-1-data": "2026-05-03",
+                "trechos-1-origem": "Cascavel",
+                "trechos-1-destino": "Curitiba",
+                "trechos-1-km": "591.50",
+                "trechos-1-valor_km": "1.35",
+                "trechos-1-observacao": "",
+            }
+        )
+
+        response = self.client.post(reverse("relatorios:relatorio_create"), dados)
+
+        self.assertEqual(
+            response.status_code,
+            302,
+            response.context and response.context.get("resumo_erros"),
+        )
+        relatorio = RelatorioTecnico.objects.get(motivo="Dois trechos Controlsul com arredondamento unitario")
+        self.assertEqual(relatorio.status, StatusRelatorio.CONFERENCIA)
+        self.assertEqual(relatorio.total_km_percorrido, Decimal("1183.00"))
+        self.assertEqual(relatorio.total_km_reembolso_tecnico_solicitado, Decimal("1597.06"))
+
     def test_nao_reembolsavel_com_empresa_interna_nao_exige_participacao_financeira(self):
         empresa = Cliente.objects.create(
             nome="CONTROLSUL",
@@ -8196,10 +8344,10 @@ class RelatorioTecnicoFlowTests(TestCase):
         )
 
         self.assertEqual(relatorio.total_km_percorrido, Decimal("52.85"))
-        self.assertEqual(relatorio.valor_km_ressarcir, Decimal("71.35"))
+        self.assertEqual(relatorio.valor_km_ressarcir, Decimal("71.34"))
         self.assertEqual(relatorio.valor_km_cobrar_cliente, Decimal("97.77"))
         self.assertEqual(relatorio.valor_removido_reembolso, Decimal("0.00"))
-        self.assertEqual(relatorio.total_a_reembolsar, Decimal("71.35"))
+        self.assertEqual(relatorio.total_a_reembolsar, Decimal("71.34"))
 
     def test_financeiro_rejeita_trecho_km_individual(self):
         self.client.force_login(self.usuario_financeiro)

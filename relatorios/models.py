@@ -2841,17 +2841,23 @@ class TrechoKm(models.Model):
 
     @property
     def valor_km_control_sul(self):
-        return valor_km_control_sul()
+        from relatorios.services.km_financeiro_service import valor_km_reembolso_tecnico
+
+        return valor_km_reembolso_tecnico()
 
     @property
     def valor_reembolso_tecnico(self):
         if self.rejeitado or self.status_financeiro == StatusFinanceiroItem.REJEITADO:
             return Decimal("0.00")
-        return _valor_monetario(self.km * self.valor_km_control_sul)
+        from relatorios.services.km_financeiro_service import calcular_reembolso_km_integral
+
+        return calcular_reembolso_km_integral(self.km)
 
     @property
     def valor_reembolso_tecnico_solicitado(self):
-        return _valor_monetario(self.km * self.valor_km_control_sul)
+        from relatorios.services.km_financeiro_service import calcular_reembolso_km_integral
+
+        return calcular_reembolso_km_integral(self.km)
 
     @property
     def excesso_reducao_km(self):
