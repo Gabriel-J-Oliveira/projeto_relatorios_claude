@@ -2,6 +2,8 @@ import json
 from io import BytesIO
 from decimal import Decimal
 from django.db import transaction
+from django.db.models import Count, Prefetch, prefetch_related_objects
+from django.core.paginator import Paginator
 from django.views.decorators.cache import never_cache
 from .services import corporate_review as review
 from pathlib import Path
@@ -36,7 +38,10 @@ from relatorios.services.corporate_reports_service import (
     enviar_para_conferencia,
     sha256_arquivo,
 )
-from relatorios.services.permissoes_service import CodigoPermissao, usuario_tem_permissao
+from relatorios.services.permissoes_service import (
+    CodigoPermissao, estado_efetivo_override, snapshot_overrides_para_consulta,
+    usuario_tem_permissao,
+)
 from relatorios.services.km_financeiro_service import valor_km_reembolso_tecnico
 from relatorios.validators import obter_tipo_mime_anexo, validar_anexo_upload
 
@@ -86,11 +91,7 @@ def _exigir_capacidade(user, origem):
 def _pode_acessar_solicitacao(user, item):
     if usuario_tem_permissao(user, CodigoPermissao.RELATORIOS_VISUALIZAR, item):
         return True
-    if PermissaoUsuarioOverride.objects.filter(
-        usuario=user,
-        codigo=CodigoPermissao.RELATORIOS_VISUALIZAR,
-        estado=EstadoPermissaoUsuario.NEGAR,
-    ).exists():
+    if estado_efetivo_override(user, CodigoPermissao.RELATORIOS_VISUALIZAR) == EstadoPermissaoUsuario.NEGAR:
         return False
     return bool(
         item.criado_por_id == user.pk
@@ -129,7 +130,10 @@ EDITABLE = (StatusSolicitacaoCorporativa.RASCUNHO, StatusSolicitacaoCorporativa.
 @transaction.atomic
 def corporate_review(request, pk):
     read_only = request.path.endswith("/consulta/")
-    doc = get_object_or_404(SolicitacaoCorporativa.objects.select_for_update(), pk=pk)
+    doc = get_object_or_404(
+        SolicitacaoCorporativa.objects.select_for_update().prefetch_related(
+            "itens", "anexos", "participantes"), pk=pk,
+    )
     user = request.user
     if not _pode_acessar_solicitacao(user, doc):
         raise Http404
@@ -160,7 +164,11 @@ def corporate_review(request, pk):
         record["history"].append(dict(event=details.get("action", event.evento), at=event.criado_em,
                                       actor=str(event.ator or "Sistema"), note=details.get("note"),
                                       item=details.get("item"), amount=decision.get("amount")))
+    attachments_by_line = {}
+    for attachment in doc.anexos.all():
+        attachments_by_line.setdefault(attachment.chave_formulario, []).append(attachment)
     lines = []
+    policy_cache = {}
     for line in doc.itens.order_by("ordem"):
         entry = saved.get(str(line.pk))
         city = request.GET.get("city", "") if request.GET.get("item") == str(line.pk) else ""
@@ -168,7 +176,14 @@ def corporate_review(request, pk):
             rule = (entry or {}).get("policy")
         elif line.data:
             try:
-                rule = entry["policy"] if entry and not city else review.policy(doc, line, city)
+                if entry and not city:
+                    rule = entry["policy"]
+                else:
+                    policy_key = (doc.empresa_grupo, doc.cidade, line.categoria, line.data, city,
+                                  line.entrada_hospedagem, line.saida_hospedagem)
+                    if policy_key not in policy_cache:
+                        policy_cache[policy_key] = review.policy(doc, line, city)
+                    rule = policy_cache[policy_key]
             except ValueError:
                 return _response_error("Município inválido.")
         else:
@@ -182,10 +197,10 @@ def corporate_review(request, pk):
                           start=line.entrada_hospedagem, end=line.saida_hospedagem,
                           policy=rule, corporatePolicy=line.politica_snapshot,
                           nights=(line.saida_hospedagem-line.entrada_hospedagem).days if line.entrada_hospedagem and line.saida_hospedagem else None,
-                          decision=entry, files=[
+                           decision=entry, files=[
                               dict(name=a.nome_original, type=a.tipo_mime,
                                    url=reverse("relatorios:corporate_attachment_preview", args=[pk, a.pk]))
-                              for a in doc.anexos.filter(chave_formulario=line.chave_formulario)]))
+                               for a in attachments_by_line.get(line.chave_formulario, [])]))
     return JsonResponse(dict(**record, lines=lines, actions=[] if read_only else review.actions(user, doc),
                              final=read_only,
                              statusLabel=doc.get_status_display(), team=list(doc.participantes.values_list("nome", flat=True))))
@@ -259,11 +274,23 @@ def _serialize(item, user=None):
         row["files"] = by_key.get(key, [])
     lines = list(item.itens.all())
     finance = user and (item.criado_por_id == user.pk or usuario_tem_permissao(user, CodigoPermissao.FINANCEIRO_ACESSAR))
+    history = getattr(item, "_history_for_list", None)
+    if history is None:
+        history = list(item.historico.select_related("ator").order_by("-pk")[:10])
+    decisions_history = getattr(item, "_decisions_history", None)
+    if decisions_history is None:
+        prefetched_decisions = getattr(item, "_decisions_history_list", None)
+        decisions_history = prefetched_decisions[0] if prefetched_decisions else None
+    if decisions_history is None:
+        decisions_history = next((event for event in history if event.evento in
+                                  ("conferencia", "enviada_para_conferencia")), None)
+        item._decisions_history = decisions_history
+    decisions = decisions_history.detalhes.get("decisions", {}) if decisions_history else {}
     return {
         "company": item.get_empresa_grupo_display() or data.get("company"),
         "editable": bool(user and item.criado_por_id == user.pk and item.status in EDITABLE
                          and usuario_tem_permissao(user, CAPACIDADE_POR_ORIGEM[item.origem])),
-        "summary": _financial_summary(item, lines, review.decisions(item)) if finance else None,
+        "summary": _financial_summary(item, lines, decisions) if finance else None,
         "id": item.pk,
         "reference": str(item),
         "identifier": item.identificador,
@@ -284,10 +311,21 @@ def _serialize(item, user=None):
             "at": entry.criado_em.isoformat(),
             "actor": entry.ator.get_username() if entry.ator_id else "Sistema",
             "details": {k: v for k, v in entry.detalhes.items() if k != "decisions"} if finance else {},
-        } for entry in item.historico.select_related("ator").order_by("-pk")[:10]],
+        } for entry in history[:10]],
         "data": data,
         "schemaVersion": 1,
     }
+
+
+def _prefetch_corporate_list_rows(rows):
+    prefetch_related_objects(
+        rows, "itens", "anexos",
+        Prefetch("historico", queryset=HistoricoSolicitacaoCorporativa.objects
+                 .select_related("ator").order_by("-pk")[:10], to_attr="_history_for_list"),
+        Prefetch("historico", queryset=HistoricoSolicitacaoCorporativa.objects
+                 .filter(evento__in=["conferencia", "enviada_para_conferencia"])
+                 .order_by("-pk")[:1], to_attr="_decisions_history_list"),
+    )
 
 
 @login_required
@@ -366,11 +404,51 @@ def corporate_requests(request):
             qs = qs.filter(Q(identificador__icontains=termo) | Q(beneficiario__nome__icontains=termo) |
                            Q(criado_por__username__icontains=termo) | Q(criado_por__first_name__icontains=termo) |
                            Q(criado_por__last_name__icontains=termo))
-        visible = []
-        for item in qs.order_by("-atualizado_em", "-pk").prefetch_related("itens", "anexos"):
-            if _pode_acessar_solicitacao(request.user, item):
-                visible.append(_serialize(item, request.user))
-        return JsonResponse({"ok": True, "schemaVersion": 1, "items": visible})
+        try:
+            page_size = min(100, max(1, int(request.GET.get("page_size", "25"))))
+            page_number = max(1, int(request.GET.get("page", "1")))
+        except (TypeError, ValueError):
+            return _response_error("Página inválida.", field="page")
+        with snapshot_overrides_para_consulta(request.user):
+            explicit_view_denial = PermissaoUsuarioOverride.objects.filter(
+                usuario=request.user, codigo=CodigoPermissao.RELATORIOS_VISUALIZAR,
+                estado=EstadoPermissaoUsuario.NEGAR).exists()
+            can_list_all = (not explicit_view_denial and usuario_tem_permissao(
+                request.user, CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS))
+            ordered = qs.order_by("-atualizado_em", "-pk")
+            if can_list_all:
+                grouped = dict(qs.values("status").annotate(amount=Count("pk"))
+                               .values_list("status", "amount"))
+                total = sum(grouped.values())
+                counts = {value: grouped.get(value, 0) for value, _ in StatusSolicitacaoCorporativa.choices}
+                paginator = Paginator(ordered, page_size)
+                page = paginator.get_page(page_number)
+                page_rows = page.object_list.prefetch_related(
+                    "itens", "anexos",
+                    Prefetch("historico", queryset=HistoricoSolicitacaoCorporativa.objects
+                             .select_related("ator").order_by("-pk")[:10], to_attr="_history_for_list"),
+                    Prefetch("historico", queryset=HistoricoSolicitacaoCorporativa.objects
+                             .filter(evento__in=["conferencia", "enviada_para_conferencia"])
+                             .order_by("-pk")[:1], to_attr="_decisions_history_list"),
+                )
+                items = [_serialize(item, request.user) for item in page_rows]
+            else:
+                # Para vínculos individuais e regras legadas, conservar a decisão
+                # exata do avaliador e paginar somente após o escopo ficar autorizado.
+                visible = [item for item in ordered if _pode_acessar_solicitacao(request.user, item)]
+                total = len(visible)
+                counts = {value: 0 for value, _ in StatusSolicitacaoCorporativa.choices}
+                for item in visible:
+                    counts[item.status] = counts.get(item.status, 0) + 1
+                paginator = Paginator(visible, page_size)
+                page = paginator.get_page(page_number)
+                _prefetch_corporate_list_rows(page.object_list)
+                items = [_serialize(item, request.user) for item in page.object_list]
+            return JsonResponse({"ok": True, "schemaVersion": 1, "items": items,
+                                 "total": total, "statusCounts": counts,
+                                 "page": page.number, "pageSize": page_size,
+                                 "pages": paginator.num_pages,
+                                 "hasPrevious": page.has_previous(), "hasNext": page.has_next()})
 
     try:
         data = _json_body(request)

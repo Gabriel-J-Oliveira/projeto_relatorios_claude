@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.exceptions import ValidationError
 from django.db import close_old_connections, connection
+from django.test.utils import CaptureQueriesContext
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -330,6 +331,52 @@ class CorporateReportApiTests(TestCase):
             self.client.get(reverse("relatorios:corporate_request_detail", args=[request_id])).status_code,
             404,
         )
+
+    def test_corporate_list_paginates_and_keeps_global_status_counts_without_n_plus_one(self):
+        self.grant(self.user, CodigoPermissao.FINANCEIRO_ACESSAR)
+        self.grant(self.user, CodigoPermissao.RELATORIOS_VISUALIZAR_ALHEIOS)
+        for index in range(30):
+            doc = criar_solicitacao_corporativa(
+                origem="despesas_avulsas", modalidade="alimentacao", criado_por=self.user,
+                dados_formulario={"owner": self.technician.nome, "lines": []},
+            )
+            doc.status = (StatusSolicitacaoCorporativa.CONFERENCIA if index % 3 == 0
+                          else StatusSolicitacaoCorporativa.RASCUNHO)
+            doc.save(update_fields=["status"])
+
+        url = reverse("relatorios:corporate_requests")
+        with CaptureQueriesContext(connection) as first_queries:
+            first = self.client.get(url, {"page": 1, "page_size": 1})
+        with CaptureQueriesContext(connection) as second_queries:
+            second = self.client.get(url, {"page": 1, "page_size": 25})
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(len(first.json()["items"]), 1)
+        self.assertEqual(len(second.json()["items"]), 25)
+        self.assertEqual(first.json()["total"], 30)
+        self.assertEqual(first.json()["statusCounts"][StatusSolicitacaoCorporativa.CONFERENCIA], 10)
+        self.assertTrue(first.json()["hasNext"])
+        self.assertFalse(first.json()["hasPrevious"])
+        self.assertLessEqual(len(second_queries), len(first_queries) + 1)
+
+    def test_owner_scoped_listing_prefetches_page_without_per_record_queries(self):
+        for _ in range(30):
+            criar_solicitacao_corporativa(
+                origem="despesas_avulsas", modalidade="alimentacao", criado_por=self.user,
+                dados_formulario={"owner": self.technician.nome, "lines": []},
+            )
+        url = reverse("relatorios:corporate_requests")
+        with CaptureQueriesContext(connection) as first_queries:
+            first = self.client.get(url, {"page": 1, "page_size": 1})
+        with CaptureQueriesContext(connection) as second_queries:
+            second = self.client.get(url, {"page": 1, "page_size": 25})
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(first.json()["total"], 30)
+        self.assertEqual(len(first.json()["items"]), 1)
+        self.assertEqual(len(second.json()["items"]), 25)
+        self.assertLessEqual(len(second_queries), len(first_queries) + 1)
 
     def test_modality_ids_are_independent_and_never_reused_after_deletion(self):
         created = []

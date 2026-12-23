@@ -23,7 +23,7 @@ class IntegratedLabTests(SimpleTestCase):
     def test_rv_v2_aliases_only_redirect_page_reads(self):
         factory = RequestFactory()
         handler = rv_v2_page_aliases(lambda request: HttpResponse(status=204))
-        script_prefix = getattr(settings, "FORCE_SCRIPT_NAME", "").rstrip("/")
+        script_prefix = (getattr(settings, "FORCE_SCRIPT_NAME", "") or "").rstrip("/")
         for path, target in (
             ("/dashboard/", "#overview"),
             ("/relatorios/", "#reports"),

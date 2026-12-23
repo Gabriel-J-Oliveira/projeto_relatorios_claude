@@ -35,7 +35,7 @@ const nav={
   clients:['Clientes','building-2','Histórico operacional, custos atribuídos e deslocamentos por cliente.'],
   explorer:['Explorador','compass','Métricas, agrupamentos e registros em uma análise.'],
 };
-import {directory} from './directory.mjs?v=11';
+import {directory} from './directory.mjs?v=12';
 import {labNavigation} from './access-lab.mjs';
 const allowed=integrated
   ?Object.fromEntries((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,true]))
@@ -2068,6 +2068,7 @@ function selectWorkspace(workspace,flow){
   $('crumb-area').textContent=workspace==='studio'?'Relatórios':'Relatórios de viagem';
   document.documentElement.classList.remove('report-create-active');
   state.workspace=workspace;
+  if(integrated&&workspace==='dashboard'&&!operationalLoaded)ensureDashboardBoot();
   const reports=workspace==='reports';
   $('dashboard-workspace').hidden=workspace!=='dashboard';
   $('office').hidden=reports||workspace==='dashboard';
@@ -2366,6 +2367,7 @@ function showLivingReport(){
   livingReport.show();
 }
 function navigate(page){
+  if(integrated&&!operationalLoaded){ensureDashboardBoot().then(()=>navigate(page));return;}
   if(!nav[page])return;
   if(state.workspace!=='dashboard'||!$('navigation').querySelector('[aria-current=page]'))selectWorkspace('dashboard');
   const changed=state.page!==page;
@@ -2405,6 +2407,39 @@ function refreshDashboardFilters(){
   }
 }
 let dashboardRefreshVersion=0;
+let dashboardBootPromise=null;
+let echartsPromise=null;
+function ensureEcharts(){
+  if(window.echarts)return Promise.resolve();
+  if(echartsPromise)return echartsPromise;
+  echartsPromise=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');script.src=new URL('vendor/echarts.js',import.meta.url);
+    script.onload=resolve;script.onerror=()=>reject(new Error('gráficos indisponíveis'));document.head.append(script);
+  });
+  return echartsPromise;
+}
+async function ensureDashboardBoot(){
+  if(!integrated||operationalLoaded)return;
+  if(dashboardBootPromise)return dashboardBootPromise;
+  dashboardBootPromise=(async()=>{
+    await ensureEcharts();
+    const [catalog,operational,financial]=await Promise.all([
+      fetch(geoAsset('catalog.json')).then(response=>{if(!response.ok)throw new Error('catálogo');return response.json()}),
+      dashboardRowsFor('operational').catch(()=>null),dashboardRowsFor('financial').catch(()=>null),
+    ]);
+    geo=catalog;rows=operational||[];state.geo.metric='km';
+    if(!operational){$('error').hidden=false;$('error').textContent='Indicadores operacionais indisponíveis.';}
+    labels={};const codes=new Map();
+    for(const [code,uf,name,,,cities] of geo){labels[code]=name;codes.set(uf,code);for(const [id,city] of cities)labels[id]=city+' · '+uf;cityByState[code]=cities;}
+    for(const row of rows)row.state=codes.get(row.uf)||'Não localizado';
+    operationalReady=Array.isArray(operational);operationalLoaded=true;
+    mergeFinancialRows(financial);refreshDashboardFilters();
+    $('base-filters').innerHTML=baseDimensions.map(filterField).join('');baseDimensions.forEach(mountFilter);
+    dates=Object.fromEntries(['from','to'].map((key,index)=>[key,flatpickr('#'+key,{dateFormat:'Y-m-d',minDate:START,maxDate:END,defaultDate:index?state.end:state.start,locale:'pt',disableMobile:true,appendTo:document.body})]));
+    if(state.workspace==='dashboard'){if(financeReady)$('open-studio').hidden=false;update({refresh:true});}
+  })().finally(()=>{dashboardBootPromise=null});
+  return dashboardBootPromise;
+}
 async function refreshIntegratedDashboard(){
   const version=++dashboardRefreshVersion;
   dashboardRefreshPending=false;
@@ -2903,7 +2938,7 @@ function restoreIntegratedRoute(){
     else if(/^reports\/corporate(?:\/\d+)?$/.test(destination)&&allowed.corporate_list)showCorporateRequests(destination.split('/')[2]);
     else if(/^reports\/create\/casual-(food|hotel|parking|uber|km)$/.test(destination)&&allowed.casual_create)selectWorkspace('studio',destination.split('/').pop());
     else if(destination==='reports/create/partners'&&allowed.partners_create)selectWorkspace('studio','partners');
-    else navigate(Object.hasOwn(nav,destination)?destination:'overview');
+    else if(destination)navigate(Object.hasOwn(nav,destination)?destination:'overview');
   }finally{restoringRoute=false;}
 }
 async function init(){
@@ -2915,29 +2950,20 @@ async function init(){
       $('dataset').textContent=window.LAB_BOOTSTRAP.user.name;
       window.addEventListener('hashchange',restoreIntegratedRoute);
       restoreIntegratedRoute();
+      document.documentElement.dataset.routeReady='true';
       icons();
+      const initialDestination=location.hash.slice(1).split('?')[0];
+      const dashboardRoute=!initialDestination||Object.hasOwn(nav,initialDestination);
+      if(!dashboardRoute)return;
+      await ensureDashboardBoot();
+      if(state.workspace==='dashboard')navigate(state.page);
+      icons();
+      return;
     }
-    const source=integrated?dashboardRowsFor('operational').catch(()=>null):null;
-    const financeSource=integrated?dashboardRowsFor('financial').catch(()=>null):null;
+    await ensureEcharts();
     const r=await fetch(geoAsset('catalog.json'));if(!r.ok)throw new Error('catálogo');
     geo=await r.json();
-    if(integrated){
-      const operational=await source;
-      rows=operational||[];
-      state.geo.metric='km';
-      if(!operational){$('error').hidden=false;$('error').textContent='Indicadores operacionais indisponíveis.';}
-      labels={};
-      const codes=new Map();
-      for(const [code,uf,name,,,cities] of geo){
-        labels[code]=name;codes.set(uf,code);
-        for(const [id,city] of cities)labels[id]=city+' · '+uf;
-      }
-      for(const row of rows)row.state=codes.get(row.uf)||'Não localizado';
-      operationalReady=Array.isArray(operational);
-      operationalLoaded=true;
-    }else{
-      ({rows,labels}=generate(geo));rows.push(...local.get(draftKey,[]));
-    }
+    ({rows,labels}=generate(geo));rows.push(...local.get(draftKey,[]));
     for(const g of geo)cityByState[g[0]]=g[5];
     refreshDashboardFilters();
     $('base-filters').innerHTML=baseDimensions.map(filterField).join('');
@@ -2945,17 +2971,7 @@ async function init(){
     dates=Object.fromEntries(['from','to'].map((k,i)=>[k,flatpickr('#'+k,{dateFormat:'Y-m-d',minDate:START,maxDate:END,defaultDate:i?state.end:state.start,locale:'pt',disableMobile:true,appendTo:document.body})]));
     if(!integrated)$('dataset').textContent='Histórico simulado · '+niceDate(START)+' a '+niceDate(END);
     const destination=location.hash.slice(1);
-    if(integrated){
-      if(state.workspace==='dashboard')navigate(state.page);
-      financeSource.then(financial=>{
-        if(dashboardRefreshVersion)return;
-        mergeFinancialRows(financial);
-        if(!financeReady)return;
-        state.geo.metric='total';
-        if(state.workspace==='dashboard'){$('open-studio').hidden=false;update({refresh:true});}
-      });
-    }
-    else if(destination==='reports/create-v2')showLivingReport();
+    if(destination==='reports/create-v2')showLivingReport();
     else if(destination==='reports/create')showReportCreate();
     else if(destination==='reports/corporate')showCorporateRequests();
     else if(/^reports\/corporate-final\/\d+$/.test(destination))showCorporateRequests(destination.split('/').pop(),true);

@@ -1,6 +1,5 @@
 import {permissions,labUsers,labNavigation} from './access-lab.mjs';
-import {formStudio} from './form-studio.mjs?v=4';
-import {corporateWorkspace} from './corporate.mjs?v=5';
+import {formStudio} from './form-studio.mjs?v=5';
 import {maintenance} from './maintenance-lab.mjs?v=3';
 import {integratedAdministration} from './administration.mjs?v=3';
 
@@ -48,7 +47,7 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
     page=key;query='';filter='';limit=30;
     const shared={root,read,save,esc,icon,icons,btn,heading,field,modal,mount,records,openDestination};
     if(integrated&&['help','users','access'].includes(key))return integratedAdministration(shared,key,flow);
-    if(key==='corporate-requests')return corporateWorkspace(shared,flow);
+    if(key==='corporate-requests')return import('./corporate.mjs?v=6').then(({corporateWorkspace})=>corporateWorkspace(shared,flow));
     if(key==='users'){
       const users=labUsers(read),canManage=labNavigation(read).access;
       const draw=()=>{

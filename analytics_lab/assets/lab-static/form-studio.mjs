@@ -67,7 +67,7 @@ async function loadCorporateDraft(flow){
     if(catalog.companies?.length)companies=catalog.companies.map(company=>company.label);
     const modality=apiModality(flow);
     const target=new URLSearchParams(location.hash.split('?')[1]).get('request');
-    const saved=target?{items:target==='new'?[]:[await corporateApi(Number(target)+'/')]}:await corporateApi(`?origem=${encodeURIComponent(origin)}&modalidade=${encodeURIComponent(modality)}`);
+    const saved=target?{items:target==='new'?[]:[await corporateApi(Number(target)+'/')]}:await corporateApi(`?origem=${encodeURIComponent(origin)}&modalidade=${encodeURIComponent(modality)}&page_size=100`);
     const latest=saved.items.find(item=>item.editable&&item.modality===modality);
     if(target&&target!=='new'&&!latest)return {available:true,denied:true};
     if(!latest)return {available:true,data:null,kmRate:catalog.kmReimbursementRate,attachmentLimits:catalog.attachmentLimits};

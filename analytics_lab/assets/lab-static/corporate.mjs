@@ -1,4 +1,4 @@
-import {corporateApi} from './form-studio.mjs?v=4';
+import {corporateApi} from './form-studio.mjs?v=5';
 import {reportFamilyTabs} from './reports-workspace.mjs?v=10';
 
 const types={alimentacao:['Alimentação','casual-food'],hotel:['Hospedagem','casual-hotel'],estacionamento:['Estacionamento','casual-parking'],uber:['Uber','casual-uber'],quilometragem:['Quilometragem','casual-km'],clientes_parceiros:['Clientes e Parceiros','partners']};
@@ -41,22 +41,25 @@ export async function corporateWorkspace(ui,id){
       if(op==='new')modal('Nova solicitação',create.map(([k,v])=>`<a class="co-choice" href="${edit(k)}">${v[0]} →</a>`).join(''),null);
     });
   const form=root.querySelector('.corporate-filters'),out=root.querySelector('.corporate-results');
-  let serial=0;
+  let serial=0,page=1;
   async function load(){
     const token=++serial;
     filters=Object.fromEntries(new FormData(form));
     if(filters.fim&&filters.inicio>filters.fim){out.textContent='Confira a ordem das datas.';return}
     out.textContent='Consultando…';
     try{
-      const {items}=await corporateApi('?'+new URLSearchParams(filters));
+      const result=await corporateApi('?'+new URLSearchParams({...filters,page:String(page),page_size:'25'}));
+      const {items=[]}=result;
       if(token!==serial)return;
-      out.innerHTML=items.length?`<div class="office-caption">${items.length} no recorte · ${items.filter(i=>i.status==='conferencia_pendente').length} em conferência</div>
+      out.innerHTML=items.length?`<div class="office-caption">${result.total} no recorte · ${result.statusCounts?.conferencia_pendente||0} em conferência</div>
         <div class="corporate-table-wrap"><table class="corporate-table"><thead><tr><th>Solicitação</th><th>Beneficiário / empresa</th><th>Atualização</th><th>Situação</th><th class="numeric">Solicitado</th><th class="numeric">Decidido / aprovado</th><th class="numeric">Saldo</th><th></th></tr></thead>
-      <tbody>${items.map(i=>`<tr><td><strong>${esc(i.identifier)}</strong><small>${esc(i.modalityLabel)} · ${i.itemCount} ${i.itemCount===1?'item':'itens'}</small></td><td>${esc(i.beneficiary||i.data.owner||'A definir')}<small>${esc(i.company||'—')}</small></td><td>${new Date(i.updatedAt).toLocaleDateString('pt-BR')}</td><td>${esc(states[i.status])}</td><td class="numeric">${money(i.requestedTotal)}</td><td class="numeric">${money(i.status==='rascunho'?null:i.summary?.approved)}${i.summary?.provisional?'<small>Provisório</small>':''}</td><td class="numeric">${money(i.summary?.balance)}${i.summary?.provisional?'<small>Saldo parcial estimado</small>':i.summary?.balance!=null?'<small>Final</small>':''}</td><td>${i.summary?`<a class="button" href="${i.status==='aprovado'||i.status==='rejeitado'?'#reports/corporate-final':'#reports/corporate'}/${i.id}">${i.status==='conferencia_pendente'?'Conferir':'Consultar'} →</a>`:'—'}</td></tr>`).join('')}</tbody></table></div>`:'Nenhuma solicitação neste recorte.';
+      <tbody>${items.map(i=>`<tr><td><strong>${esc(i.identifier)}</strong><small>${esc(i.modalityLabel)} · ${i.itemCount} ${i.itemCount===1?'item':'itens'}</small></td><td>${esc(i.beneficiary||i.data.owner||'A definir')}<small>${esc(i.company||'—')}</small></td><td>${new Date(i.updatedAt).toLocaleDateString('pt-BR')}</td><td>${esc(states[i.status])}</td><td class="numeric">${money(i.requestedTotal)}</td><td class="numeric">${money(i.status==='rascunho'?null:i.summary?.approved)}${i.summary?.provisional?'<small>Provisório</small>':''}</td><td class="numeric">${money(i.summary?.balance)}${i.summary?.provisional?'<small>Saldo parcial estimado</small>':i.summary?.balance!=null?'<small>Final</small>':''}</td><td>${i.summary?`<a class="button" href="${i.status==='aprovado'||i.status==='rejeitado'?'#reports/corporate-final':'#reports/corporate'}/${i.id}">${i.status==='conferencia_pendente'?'Conferir':'Consultar'} →</a>`:'—'}</td></tr>`).join('')}</tbody></table></div>
+        <nav class="corporate-pagination" aria-label="Paginação das solicitações"><button type="button" data-page="${page-1}" ${result.hasPrevious?'':'disabled'}>Anterior</button><span>Página ${result.page} de ${result.pages} · ${result.total} solicitações</span><button type="button" data-page="${page+1}" ${result.hasNext?'':'disabled'}>Próxima</button></nav>`:'Nenhuma solicitação neste recorte.';
+      out.querySelectorAll('[data-page]').forEach(button=>button.addEventListener('click',()=>{page=Number(button.dataset.page);load()}));
     }catch(e){out.textContent=e.message}
   }
-  form.onsubmit=e=>{e.preventDefault();load()};
-  form.onreset=e=>{e.preventDefault();for(const el of form.elements)if(el.name)el.value='';load()};
+  form.onsubmit=e=>{e.preventDefault();page=1;load()};
+  form.onreset=e=>{e.preventDefault();for(const el of form.elements)if(el.name)el.value='';page=1;load()};
   load();
 
   function draw(){
