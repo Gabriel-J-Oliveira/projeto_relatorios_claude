@@ -36,6 +36,13 @@ const finalizedSeedConfigs=new Map([
   [1469,{status:'Rejeitado',kind:'rejected',clientCount:2}],
 ]);
 
+export function reportFamilyTabs(active,canCorporate=true){
+  return '<nav class="report-family-tabs" aria-label="Tipo de relatório">'+
+    '<a href="#reports"'+(active==='travel'?' aria-current="page"':'')+'>Relatórios de viagem</a>'+
+    (canCorporate?'<a href="#reports/corporate"'+(active==='corporate'?' aria-current="page"':'')+'>Solicitações corporativas</a>':'')+
+    '</nav>';
+}
+
 export function makeReportRecords(rows,label){
   const records=new Map(),documents=new Map(),territory=new Map();
   for(const row of rows){
@@ -101,7 +108,7 @@ export function selectReportRecords(records,{query='',tech='',client='',status='
   ).sort((a,b)=>(sortRecords[sort]||sortRecords.recent)(a,b)||b.created-a.created);
 }
 
-export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,storage,esc,icon,icons,motion,onCreate,onCorporate,onReview,onConsult,remote=null}){
+export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,storage,esc,icon,icons,motion,onCreate,onCorporate,onReview,onConsult,canCorporate=false,remote=null}){
   const key='editorial-reports-v1',filters={query:'',tech:'',client:'',status:'',start:'',end:'',company:'',type:'',refund:'',beneficiary:'',sort:'recent'};
   let data=storage.get(key,{patches:{},next:2000}),records=[],results=[],page=0,selected=null;
   let requestVersion=0,remotePage=null,remoteOptions=null;
@@ -117,7 +124,7 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
   const motionAllowed=()=>motion()&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
   function init(){
     root.innerHTML='<header class="editorial-heading"><div><p class="eyebrow">'+icon('folder-open')+' Operação</p><h1 id="reports-heading">Relatórios Técnicos</h1></div><div class="editorial-actions">'+
-      button('guide','circle-help','Ver guia',{text:'Ver guia'})+button('corporate','briefcase-business','Solicitações corporativas',{text:'Solicitações corporativas'})+button('new','plus','Novo relatório',{text:'Novo relatório',cls:'editorial-primary'})+'</div></header>'+
+      button('guide','circle-help','Ver guia',{text:'Ver guia'})+button('new','plus','Novo relatório',{text:'Novo relatório',cls:'editorial-primary'})+'</div></header>'+reportFamilyTabs('travel',canCorporate)+
       '<section class="editorial-table" aria-labelledby="editorial-list-title"><header class="editorial-toolbar"><h2 id="editorial-list-title">Listagem de relatórios</h2><div class="editorial-controls">'+
       '<label class="editorial-search">'+icon('search')+'<input id="editorial-query" type="search" aria-label="Buscar relatórios" placeholder="Número, cliente, técnico ou cidade"></label>'+
       '<button type="button" class="button" id="editorial-filter-button" popovertarget="editorial-filters">'+icon('list-filter')+'Filtros <span id="editorial-filter-count" hidden></span></button>'+

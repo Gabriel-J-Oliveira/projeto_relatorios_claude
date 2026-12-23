@@ -1,4 +1,5 @@
 import {corporateApi} from './form-studio.mjs?v=4';
+import {reportFamilyTabs} from './reports-workspace.mjs?v=10';
 
 const types={alimentacao:['Alimentação','casual-food'],hotel:['Hospedagem','casual-hotel'],estacionamento:['Estacionamento','casual-parking'],uber:['Uber','casual-uber'],quilometragem:['Quilometragem','casual-km'],clientes_parceiros:['Clientes e Parceiros','partners']};
 const states={conferencia_pendente:'Conferência pendente',ajuste_pendente:'Ajuste pendente',rascunho:'Rascunho',aprovado:'Aprovado',rejeitado:'Rejeitado'};
@@ -25,7 +26,9 @@ export async function corporateWorkspace(ui,id){
   }
   const options=obj=>Object.entries(obj).map(([value,label])=>({value,label}));
   const create=Object.entries(types).filter(([,v])=>allowed.has(v[1]==='partners'?'partners_create':'casual_create'));
-  mount(heading('Solicitações corporativas','Custos internos · conferência e acerto',btn('back','Relatórios','arrow-left')+(create.length?btn('new','Nova solicitação','plus','primary'):''))+
+  const listActions=create.length?btn('new','Nova solicitação','plus','primary'):'';
+  mount((id?'':reportFamilyTabs('corporate',allowed.has('corporate_list')))+
+    heading('Solicitações corporativas','Custos internos · conferência e acerto',id?btn('back','Solicitações corporativas','arrow-left'):listActions)+
     `<section class="office-paper corporate-query"><form class="corporate-filters">
       ${field('q','Pesquisa',filters.q,'search','placeholder="Número ou colaborador"')}
       ${field('modalidade','Modalidade',filters.modalidade,options({'':'Todas',...Object.fromEntries(Object.entries(types).map(([k,v])=>[k,v[0]])),legado:'Legado'}))}

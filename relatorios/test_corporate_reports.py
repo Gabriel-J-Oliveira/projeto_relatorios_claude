@@ -245,6 +245,40 @@ class CorporateReportApiTests(TestCase):
         self.assertIn("Reembolso aprovado ao colaborador", captured["html"])
         self.assertEqual(b"".join(response.streaming_content), b"%PDF-corporate-final-fixture")
 
+    @skipIf(sys.platform == "win32", "requires the Linux WeasyPrint runtime")
+    def test_final_internal_pdf_renders_with_real_weasyprint(self):
+        data = self.request_data()
+        data["lines"][0]["payer"] = "Colaborador"
+        doc = criar_solicitacao_corporativa(
+            origem="despesas_avulsas", modalidade="alimentacao",
+            criado_por=self.user, dados_formulario=data,
+        )
+        for code in (
+            CodigoPermissao.RELATORIOS_VISUALIZAR,
+            CodigoPermissao.FINANCEIRO_ACESSAR,
+            CodigoPermissao.FINANCEIRO_ALTERAR_VALORES,
+            CodigoPermissao.RELATORIOS_APROVAR,
+        ):
+            self.grant(self.user, code)
+        self.assertEqual(self.client.post(reverse(
+            "relatorios:corporate_request_submit", args=[doc.pk]
+        )).status_code, 200)
+        review_url = reverse("relatorios:corporate_review", args=[doc.pk])
+        record = self.client.get(review_url).json()
+        for action in ("accept", "approve"):
+            response = self.client.post(review_url, {
+                "action": action, "version": record["updatedAt"], "item": record["lines"][0]["id"],
+            }, content_type="application/json")
+            self.assertEqual(response.status_code, 200, response.content[:200])
+            record.update(response.json())
+
+        response = self.client.get(reverse("relatorios:corporate_final_pdf", args=[doc.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        content = b"".join(response.streaming_content)
+        self.assertTrue(content.startswith(b"%PDF-"))
+        self.assertGreater(len(content), 1000)
+
     def test_draft_is_persisted_and_submission_creates_independent_request(self):
         response = self.client.post(
             reverse("relatorios:corporate_requests"),
