@@ -13,6 +13,12 @@ location = /rv-v2/ {
     proxy_redirect off;
 }
 
+location ~ ^/rv-v2/static/relatorios/images/(controlsul-login-(background|logo)-v[0-9]+\.webp)$ {
+    alias /opt/rv-v2/staticfiles/relatorios/images/$1;
+    access_log off;
+    add_header Cache-Control "public, max-age=31536000, immutable";
+}
+
 location ~ ^/rv-v2/static/(.+\.mjs)$ {
     alias /opt/rv-v2/staticfiles/$1;
     default_type application/javascript;

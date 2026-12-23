@@ -5,9 +5,10 @@ Base: DI-04F `bea5358`, branch isolada `codex/perf-02`.
 ## Alterações
 
 - Login usa imagens WebP preservando a aparência e pré-carregando o fundo. As
-  URLs passam pelo manifesto do WhiteNoise e recebem hash de conteúdo para
-  cache longo. O fundo caiu de 610.142 para 19.660 bytes; o logo, de 75.904
-  para 20.284 bytes (94,2% menos bytes em conjunto).
+  URLs têm versão no nome e recebem `Cache-Control: public, max-age=31536000,
+  immutable` na localização Nginx específica. O fundo caiu de 610.142 para
+  19.660 bytes; o logo, de 75.904 para 20.284 bytes (94,2% menos bytes em
+  conjunto).
 - A API corporativa agrega contagens por status e pagina no banco para quem
   tem permissão global de consulta. Os demais escopos mantêm o avaliador por
   objeto, negações explícitas e acesso próprio; apenas a página serializada é
@@ -33,8 +34,8 @@ Base: DI-04F `bea5358`, branch isolada `codex/perf-02`.
 - `analytics_lab.tests.IntegratedLabTests`: 6 passaram.
 - `npm run test:lab:unit`: 35 passaram.
 - `node analytics_lab/test_shell_browser.cjs`: passou em servidor local.
-- `manage.py check` e `collectstatic --dry-run`: passaram; os WebP entram no
-  manifesto de arquivos estáticos versionados.
+- `manage.py check` e `collectstatic`: passaram; os dois WebP foram publicados
+  como recursos estáticos versionados.
 - O cliente Django foi autenticado localmente para os testes. Isso valida a
   sessão e a autorização do RV-v2, não o tempo do handshake AD/LDAP.
 
