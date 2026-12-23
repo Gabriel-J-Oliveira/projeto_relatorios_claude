@@ -1,5 +1,6 @@
 import json
 from io import BytesIO
+from decimal import Decimal
 from django.db import transaction
 from django.views.decorators.cache import never_cache
 from .services import corporate_review as review
@@ -106,6 +107,18 @@ def _owned_request(request, pk):
     return item
 
 
+def _financial_summary(doc, lines, decisions):
+    summary = review.totals(doc, lines, decisions)
+    balance = Decimal(summary["balance"]) if summary["balance"] is not None else None
+    summary["balanceLabel"] = (
+        "Sem acerto definitivo" if balance is None else
+        "A reembolsar ao colaborador" if balance > 0 else
+        "A devolver à empresa" if balance < 0 else
+        "Saldo final zerado"
+    )
+    return summary
+
+
 EDITABLE = (StatusSolicitacaoCorporativa.RASCUNHO, StatusSolicitacaoCorporativa.AJUSTE)
 
 
@@ -198,7 +211,7 @@ def corporate_final_pdf(request, pk):
     history = doc.historico.select_related("ator").order_by("criado_em", "pk")
     html = render_to_string("relatorios/corporate_final_interno.html", {
         "doc": doc, "lines": lines, "history": history,
-        "summary": review.totals(doc, list(doc.itens.all()), saved),
+        "summary": _financial_summary(doc, list(doc.itens.all()), saved),
         "requested": sum((item.valor_solicitado for item in doc.itens.all()), start=0),
         "decisions": saved,
     })
@@ -249,7 +262,7 @@ def _serialize(item, user=None):
         "company": item.get_empresa_grupo_display() or data.get("company"),
         "editable": bool(user and item.criado_por_id == user.pk and item.status in EDITABLE
                          and usuario_tem_permissao(user, CAPACIDADE_POR_ORIGEM[item.origem])),
-        "summary": review.totals(item, lines, review.decisions(item)) if finance else None,
+        "summary": _financial_summary(item, lines, review.decisions(item)) if finance else None,
         "id": item.pk,
         "reference": str(item),
         "identifier": item.identificador,

@@ -7,12 +7,13 @@
 <p>{{ doc.dados_formulario.purpose|default:"" }} · {{ doc.dados_formulario.client|default:"" }} · {{ doc.dados_formulario.city|default:"" }}</p>
 <h2>Resultado financeiro final</h2>
 <table class="summary">
-<tr><td>Solicitado</td><td class="num">R$ {{ requested }}</td></tr>
+<tr><td>Custo empresarial solicitado</td><td class="num">R$ {{ requested }}</td></tr>
 <tr><td>Aprovado</td><td class="num">R$ {{ summary.approved }}</td></tr>
 <tr><td>Removido / rejeitado</td><td class="num">R$ {{ summary.removed }}</td></tr>
 <tr><td>Pago diretamente pela empresa</td><td class="num">R$ {{ summary.companyPaid }}</td></tr>
+<tr><td>Reembolso aprovado ao colaborador</td><td class="num">R$ {{ summary.employee }}</td></tr>
 <tr><td>Adiantamento</td><td class="num">R$ {{ summary.advance }}</td></tr>
-<tr><td><b>Saldo ao colaborador / empresa</b></td><td class="num total">R$ {{ summary.balance|default:"0,00" }}</td></tr>
+<tr><td><b>{{ summary.balanceLabel }}</b></td><td class="num total">{% if summary.balance is not None %}R$ {{ summary.balance }}{% else %}—{% endif %}</td></tr>
 </table>
 <h2>Lançamentos e decisões</h2>
 <table><thead><tr><th>Data / categoria / descrição</th><th>Decisão e justificativa</th><th class="num">Solicitado</th><th class="num">Aprovado</th></tr></thead><tbody>

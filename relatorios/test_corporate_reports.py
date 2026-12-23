@@ -1,7 +1,10 @@
 import json
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from types import SimpleNamespace
 from unittest import skipIf
+from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.exceptions import ValidationError
@@ -195,6 +198,52 @@ class CorporateReportApiTests(TestCase):
         self.assertIsNone(record["summary"]["balance"])
         self.client.force_login(self.other)
         self.assertIn(self.client.get(path).status_code, (403, 404))
+
+    def test_final_consultation_and_internal_pdf_distinguish_employee_reimbursement_and_balance(self):
+        data = self.request_data()
+        data["lines"][0]["payer"] = "Colaborador"
+        doc = criar_solicitacao_corporativa(
+            origem="despesas_avulsas", modalidade="alimentacao",
+            criado_por=self.user, dados_formulario=data,
+        )
+        self.grant(self.user, CodigoPermissao.RELATORIOS_VISUALIZAR)
+        self.grant(self.user, CodigoPermissao.FINANCEIRO_ACESSAR)
+        self.grant(self.user, CodigoPermissao.FINANCEIRO_ALTERAR_VALORES)
+        self.grant(self.user, CodigoPermissao.RELATORIOS_APROVAR)
+        self.assertEqual(self.client.post(reverse(
+            "relatorios:corporate_request_submit", args=[doc.pk]
+        )).status_code, 200)
+
+        review_url = reverse("relatorios:corporate_review", args=[doc.pk])
+        record = self.client.get(review_url).json()
+        for action in ("accept", "approve"):
+            response = self.client.post(review_url, {
+                "action": action, "version": record["updatedAt"], "item": record["lines"][0]["id"],
+            }, content_type="application/json")
+            self.assertEqual(response.status_code, 200, response.content[:200])
+            record.update(response.json())
+
+        final = self.client.get(reverse("relatorios:corporate_final", args=[doc.pk])).json()
+        self.assertEqual(final["summary"]["employee"], "42.35")
+        self.assertEqual(final["summary"]["balance"], "42.35")
+        self.assertEqual(final["summary"]["balanceLabel"], "A reembolsar ao colaborador")
+
+        captured = {}
+        class FakeHTML:
+            def __init__(self, *, string, base_url):
+                captured["html"] = string
+
+            def write_pdf(self):
+                return b"%PDF-corporate-final-fixture"
+
+        with patch.dict(sys.modules, {"weasyprint": SimpleNamespace(HTML=FakeHTML)}):
+            response = self.client.get(reverse("relatorios:corporate_final_pdf", args=[doc.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertIn("private, no-store", response["Cache-Control"])
+        self.assertIn("A reembolsar ao colaborador", captured["html"])
+        self.assertIn("Reembolso aprovado ao colaborador", captured["html"])
+        self.assertEqual(b"".join(response.streaming_content), b"%PDF-corporate-final-fixture")
 
     def test_draft_is_persisted_and_submission_creates_independent_request(self):
         response = self.client.post(
