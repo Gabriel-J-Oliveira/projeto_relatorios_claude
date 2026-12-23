@@ -3383,6 +3383,62 @@ class HistoricoSolicitacaoCorporativa(models.Model):
         ordering = ["criado_em", "pk"]
 
 
+class SnapshotFinanceiroCorporativo(models.Model):
+    """Append-only financial result for one finalized corporate decision."""
+    solicitacao = models.ForeignKey(
+        SolicitacaoCorporativa,
+        on_delete=models.PROTECT,
+        related_name="snapshots_financeiros",
+    )
+    versao = models.PositiveIntegerField()
+    status_final = models.CharField(max_length=30, choices=StatusSolicitacaoCorporativa.choices)
+    payload = models.JSONField()
+    checksum = models.CharField(max_length=64)
+    finalizado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+    )
+    criado_em = models.DateTimeField(auto_now_add=True)
+    anexos = models.ManyToManyField(
+        "AnexoSolicitacaoCorporativa",
+        through="SnapshotAnexoFinanceiroCorporativo",
+        related_name="snapshots_financeiros",
+    )
+
+    class Meta:
+        ordering = ["solicitacao_id", "versao"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["solicitacao", "versao"], name="uniq_corp_snapshot_version"
+            )
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError("Snapshots financeiros corporativos são imutáveis.")
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Snapshots financeiros corporativos não podem ser excluídos.")
+
+
+class SnapshotAnexoFinanceiroCorporativo(models.Model):
+    snapshot = models.ForeignKey(SnapshotFinanceiroCorporativo, on_delete=models.CASCADE)
+    anexo = models.ForeignKey("AnexoSolicitacaoCorporativa", on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=["snapshot", "anexo"], name="uniq_corp_snapshot_attachment"
+        )]
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError("Os comprovantes de um snapshot não podem ser alterados.")
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Os comprovantes de um snapshot não podem ser removidos.")
+
+
 class ItemSolicitacaoCorporativa(models.Model):
     solicitacao = models.ForeignKey(
         SolicitacaoCorporativa, on_delete=models.CASCADE, related_name="itens"

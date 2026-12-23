@@ -1,5 +1,7 @@
 """Adapt authorized travel reports to the original Lab's item-level contract."""
 from decimal import Decimal
+from datetime import date as date_type
+from types import SimpleNamespace
 from django.db.models import Prefetch
 from django.urls import reverse
 
@@ -54,27 +56,56 @@ def corporate_rows(user, *, financial=False):
         )
         if financial and not can_see_finance:
             continue
-        entries = corporate_review.decisions(doc) if can_see_finance else {}
-        participants = list(doc.participantes.values_list("nome", flat=True))
-        beneficiary = doc.beneficiario.nome if doc.beneficiario_id else "Não informado"
-        team = list(dict.fromkeys(([beneficiary] if doc.beneficiario_id else []) + participants))
-        report_id = doc.identificador
-        date = doc.periodo_inicio or doc.criado_em.date()
-        lines = list(doc.itens.all())
+        final = doc.status in (StatusSolicitacaoCorporativa.APROVADO, StatusSolicitacaoCorporativa.REJEITADO)
+        snapshot = corporate_review.latest_final_snapshot(doc) if final else None
+        if final and snapshot is None:
+            raise ValueError(f"Solicitação final {doc.pk} sem snapshot financeiro.")
+        frozen = snapshot.payload if snapshot else None
+        entries = frozen["decisions"] if frozen else (corporate_review.decisions(doc) if can_see_finance else {})
+        participants = frozen.get("participants", []) if frozen else list(doc.participantes.values_list("nome", flat=True))
+        beneficiary = (frozen.get("beneficiary", {}).get("name") or "Não informado") if frozen else (doc.beneficiario.nome if doc.beneficiario_id else "Não informado")
+        team = list(dict.fromkeys(([beneficiary] if beneficiary != "Não informado" else []) + participants))
+        report_id = frozen.get("identifier", doc.identificador) if frozen else doc.identificador
+        date = (frozen.get("period") or [None])[0] if frozen else doc.periodo_inicio
+        if isinstance(date, str):
+            date = date_type.fromisoformat(date)
+        date = date or doc.criado_em.date()
+        if frozen:
+            lines = []
+            for row in frozen["items"]:
+                line = SimpleNamespace(**row)
+                line.pk = row["id"]
+                line.data = date_type.fromisoformat(row["data"]) if row.get("data") else None
+                line.get_categoria_display = lambda row=row: row.get("categoriaLabel", row.get("categoria", ""))
+                line.get_pagador_display = lambda row=row: row.get("pagadorLabel", row.get("pagador", ""))
+                lines.append(line)
+        else:
+            lines = list(doc.itens.all())
         first_item_id = lines[0].pk if lines else None
+        attachments_by_id = {}
+        for attachment in doc.anexos.all():
+            attachments_by_id[attachment.pk] = attachment
         for line in lines:
             row_id = -(2 * 10**12 + doc.pk * 10000 + line.pk)
-            attachments = list(line.anexos.all())
+            if frozen:
+                frozen_attachments = [entry for entry in frozen.get("attachments", [])
+                                      if entry.get("item_id") == line.pk
+                                      or entry.get("chave_formulario") == line.chave_formulario]
+                attachments = [attachments_by_id[entry["id"]] for entry in frozen_attachments
+                               if entry.get("id") in attachments_by_id]
+            else:
+                frozen_attachments = []
+                attachments = list(line.anexos.all())
             row = {
                 "id": row_id,
                 "report": report_id,
                 "requestId": doc.pk,
-                "identifier": doc.identificador,
+                "identifier": report_id,
                 "source": "Solicitação corporativa",
                 "sourceLabel": "Solicitação corporativa",
-                "origin": doc.get_origem_display(),
-                "modality": doc.get_modalidade_display(),
-                "modalityCode": doc.modalidade,
+                "origin": frozen.get("originLabel", doc.get_origem_display()) if frozen else doc.get_origem_display(),
+                "modality": frozen.get("modalityLabel", doc.get_modalidade_display()) if frozen else doc.get_modalidade_display(),
+                "modalityCode": frozen.get("modality", doc.modalidade) if frozen else doc.modalidade,
                 "trip": report_id,
                 "visit": report_id,
                 "date": date,
@@ -82,12 +113,12 @@ def corporate_rows(user, *, financial=False):
                 "tech": beneficiary,
                 "team": team,
                 "beneficiary": beneficiary,
-                "city": doc.cidade or "Não informado",
+                "city": frozen.get("city") or "Não informado" if frozen else (doc.cidade or "Não informado"),
                 "uf": "",
-                "company": doc.get_empresa_grupo_display() or "Não informada",
+                "company": frozen.get("companyLabel", "Não informada") if frozen else (doc.get_empresa_grupo_display() or "Não informada"),
                 "area": "Corporativo",
                 "center": "Não informado",
-                "status": doc.get_status_display(),
+                "status": frozen.get("statusLabel", doc.get_status_display()) if frozen else doc.get_status_display(),
                 "refund": "Custo empresarial",
                 "type": doc.get_origem_display(),
                 "category": line.get_categoria_display(),
@@ -98,9 +129,9 @@ def corporate_rows(user, *, financial=False):
                 "clientAllocations": [],
                 "km": float(line.km_percorrido or 0),
                 "observation": line.observacoes,
-                "reportPurpose": doc.finalidade,
+                "reportPurpose": frozen.get("purpose", "") if frozen else doc.finalidade,
                 "reportObservation": "",
-                "documentType": line.get_tipo_documento_display() if line.tipo_documento else "",
+                "documentType": getattr(line, "tipo_documento_label", line.tipo_documento or ""),
                 "documentNumber": line.numero_documento,
                 "attachments": ([{
                     "name": file.nome_original,
@@ -109,8 +140,8 @@ def corporate_rows(user, *, financial=False):
                     "source": "Solicitação corporativa",
                     "url": reverse("relatorios:corporate_attachment_preview", args=[doc.pk, file.pk]),
                 } for file in attachments] if can_see_finance else []),
-                "hasReceipt": bool(attachments),
-                "receiptStatus": "Comprovante anexado" if attachments else "Sem comprovante",
+                "hasReceipt": bool(frozen_attachments) if frozen else bool(attachments),
+                "receiptStatus": "Comprovante anexado" if (frozen_attachments if frozen else attachments) else "Sem comprovante",
                 "corporateRequest": True,
             }
             if can_see_finance:
@@ -149,7 +180,8 @@ def corporate_rows(user, *, financial=False):
                     employeeReimbursementCents=approved if line.pagador != "empresa" else 0,
                     provisionalCompanyPaidCents=provisional_approved if line.pagador == "empresa" else 0,
                     provisionalEmployeeReimbursementCents=provisional_approved if line.pagador != "empresa" else 0,
-                    advanceCents=cents(doc.adiantamento_informado) if line.pk == first_item_id else 0,
+                    advanceCents=cents(frozen["totals"]["advance"] if frozen else doc.adiantamento_informado)
+                    if line.pk == first_item_id else 0,
                     refusalReason=entry.get("note", "") if entry else "",
                     rejectionReason="Solicitação rejeitada" if doc.status == StatusSolicitacaoCorporativa.REJEITADO else "",
                 )

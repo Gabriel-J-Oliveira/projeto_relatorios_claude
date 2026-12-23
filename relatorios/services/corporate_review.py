@@ -1,10 +1,19 @@
 """Corporate decisions are server-owned, versioned by the append-only audit log."""
+import hashlib
+import hmac
+import json
 import re
+from datetime import date, datetime
 from decimal import Decimal
+from django.db import transaction
+from django.utils import timezone
 
 from django.core.exceptions import PermissionDenied
 
-from relatorios.models import Municipio, StatusSolicitacaoCorporativa as S
+from relatorios.models import (
+    Municipio, SnapshotAnexoFinanceiroCorporativo, SnapshotFinanceiroCorporativo,
+    StatusSolicitacaoCorporativa as S,
+)
 from .permissoes_service import CodigoPermissao as P, usuario_tem_permissao as can
 from .politica_valor_service import calcular_limite_politica_despesa, resolver_politica_despesa
 
@@ -86,7 +95,111 @@ def totals(doc, lines, saved):
                 provisional=not final and bool(approved))
 
 
+def _snapshot_value(value):
+    if isinstance(value, (Decimal, date, datetime)):
+        return value.isoformat() if not isinstance(value, Decimal) else format(value, "f")
+    return value
+
+
+def latest_final_snapshot(doc):
+    cached = getattr(doc, "_final_snapshot_list", None)
+    snapshot = cached[0] if cached else doc.snapshots_financeiros.order_by("-versao").first()
+    if snapshot is None:
+        return None
+    if (snapshot.status_final != doc.status
+            or snapshot.payload.get("status") != doc.status
+            or snapshot.payload.get("version") != snapshot.versao):
+        raise ValueError("O snapshot financeiro não corresponde à versão final da solicitação.")
+    canonical = json.dumps(snapshot.payload, sort_keys=True, separators=(",", ":"), default=str)
+    checksum = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if not hmac.compare_digest(checksum, snapshot.checksum):
+        raise ValueError("Integridade do snapshot financeiro corporativo inválida.")
+    payload_attachment_ids = {
+        entry.get("id") for entry in snapshot.payload.get("attachments", [])
+        if isinstance(entry, dict) and isinstance(entry.get("id"), int)
+    }
+    stored_attachment_ids = set(snapshot.anexos.values_list("pk", flat=True))
+    if payload_attachment_ids != stored_attachment_ids:
+        raise ValueError("Os comprovantes vinculados ao snapshot financeiro estão inconsistentes.")
+    return snapshot
+
+
+def _create_final_snapshot(doc, user, lines, saved):
+    version = (doc.snapshots_financeiros.order_by("-versao")
+               .values_list("versao", flat=True).first() or 0) + 1
+    payload = {
+        "version": version,
+        "identifier": doc.identificador,
+        "origin": doc.origem,
+        "originLabel": doc.get_origem_display(),
+        "modality": doc.modalidade,
+        "status": doc.status,
+        "beneficiary": {
+            "id": doc.beneficiario_id,
+            "name": doc.beneficiario.nome if doc.beneficiario_id else "",
+        },
+        "company": doc.empresa_grupo,
+        "companyLabel": doc.get_empresa_grupo_display(),
+        "purpose": doc.finalidade,
+        "city": doc.cidade,
+        "formData": doc.dados_formulario,
+        "participants": list(doc.participantes.order_by("pk").values_list("nome", flat=True)),
+        "modalityLabel": doc.get_modalidade_display(),
+        "statusLabel": doc.get_status_display(),
+        "period": [_snapshot_value(doc.periodo_inicio), _snapshot_value(doc.periodo_fim)],
+        "advance": _snapshot_value(doc.adiantamento_informado),
+        "decisions": saved,
+        "totals": totals(doc, lines, saved),
+        "items": [{
+            field: _snapshot_value(line.pk if field == "id" else getattr(line, field))
+            for field in (
+                "id", "chave_formulario", "ordem", "categoria", "data", "local",
+                "origem", "destino", "descricao", "valor_solicitado",
+                "hodometro_inicial", "hodometro_final", "km_percorrido",
+                "tarifa_km_snapshot", "politica_snapshot", "entrada_hospedagem",
+                "saida_hospedagem", "condutor", "pagador", "tipo_documento",
+                "numero_documento", "observacoes",
+            )
+        } for line in lines],
+        "attachments": list(doc.anexos.order_by("pk").values(
+            "id", "item_id", "chave_formulario", "nome_original",
+            "tipo_mime", "tamanho_bytes", "sha256",
+        )),
+        "finalizedBy": {"id": user.pk, "username": user.get_username()},
+        "decidedAt": timezone.now().isoformat(),
+        "history": [{
+            "evento": event.evento,
+            "ator_id": event.ator_id,
+            "actor_username": event.ator.get_username() if event.ator_id else "Sistema",
+            "detalhes": event.detalhes,
+            "criado_em": event.criado_em.isoformat(),
+        } for event in doc.historico.select_related("ator").order_by("pk")],
+    }
+    files_by_key = {}
+    for attachment in payload["attachments"]:
+        files_by_key.setdefault(attachment["chave_formulario"], []).append(attachment["nome_original"])
+    for payload_item, line in zip(payload["items"], lines):
+        payload_item["categoriaLabel"] = line.get_categoria_display()
+        payload_item["pagadorLabel"] = line.get_pagador_display()
+        payload_item["tipo_documento_label"] = line.get_tipo_documento_display() if line.tipo_documento else ""
+        payload_item["files"] = files_by_key.get(line.chave_formulario, [])
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    snapshot = SnapshotFinanceiroCorporativo.objects.create(
+        solicitacao=doc, versao=version, status_final=doc.status, payload=payload,
+        checksum=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        finalizado_por=user,
+    )
+    SnapshotAnexoFinanceiroCorporativo.objects.bulk_create([
+        SnapshotAnexoFinanceiroCorporativo(snapshot=snapshot, anexo_id=attachment_id)
+        for attachment_id in (attachment.get("id") for attachment in payload["attachments"])
+        if isinstance(attachment_id, int)
+    ])
+    return snapshot
+
+
+@transaction.atomic
 def decide(doc, user, body):
+    doc = type(doc).objects.select_for_update().get(pk=doc.pk)
     op = body.get("action")
     if op not in actions(user, doc):
         raise PermissionDenied
@@ -111,7 +224,7 @@ def decide(doc, user, body):
         doc.historico.create(ator=user, evento="conferencia", detalhes=dict(
             action=op, item=None, note=note, previous=previous, status=doc.status,
             decisions=saved, totals=totals(doc, lines, saved)))
-        return
+        return doc
     if op in TARGET:
         if op == "approve" and (not lines or any(str(i.pk) not in saved for i in lines)):
             raise ValueError("Confira todos os lançamentos antes de aprovar.")
@@ -142,3 +255,6 @@ def decide(doc, user, body):
     doc.historico.create(ator=user, evento="conferencia", detalhes=dict(
         action=op, item=key, note=note, previous=previous, status=doc.status,
         decisions=saved, totals=totals(doc, lines, saved)))
+    if op in ("approve", "reject"):
+        _create_final_snapshot(doc, user, lines, saved)
+    return doc
