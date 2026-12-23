@@ -70,14 +70,11 @@ def _user_payload(usuario):
 def _arquivo_payload(arquivo):
     if not arquivo:
         return None
-    try:
-        url = arquivo.url
-    except ValueError:
-        url = ""
     return {
         "nome": arquivo.name.rsplit("/", 1)[-1],
         "path": arquivo.name,
-        "url": url,
+        # Private storage paths must never be serialized as public URLs.
+        "url": None,
     }
 
 
