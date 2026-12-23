@@ -15,3 +15,11 @@ A administração usa `manutencao.politicas`, já protegida por `_exigir_manuten
 ## Integração com DI-04C/D
 
 A política é entregue em `corporatePolicy` na resposta da conferência; a regra `policy` existente permanece compatível com o contrato financeiro já homologado. A migration `0070` acrescenta snapshot ao item, então deve ser aplicada após a base DI-04A/B e coordenada com a migration da frente DI-04C/D antes de qualquer homologação compartilhada. Não executar migrations ou publicar esta branch isoladamente.
+
+## Snapshot financeiro final — DI-04E.1
+
+A migration `0071_snapshot_financeiro_corporativo` cria um snapshot versionado ao aprovar ou rejeitar uma solicitação e preenche, de forma idempotente, as solicitações já finalizadas. O payload congela identidade, modalidade, dados do formulário, itens, decisões, políticas/tarifas persistidas, totais, operador, histórico e metadados dos comprovantes; cada versão recebe SHA-256. Aprovação após reabertura cria a próxima versão, sem alterar as anteriores.
+
+Consulta final, PDF interno e linhas corporativas do dashboard leem os dados financeiros da versão final verificada. A ligação relacional do snapshot com seus comprovantes usa `PROTECT`; a remoção de comprovante já referenciado é recusada para preservar o arquivo histórico. Em PostgreSQL, trigger bloqueia `UPDATE` e `DELETE` na tabela de snapshots; o modelo também recusa alteração/exclusão via instância. A validação detecta checksum inválido ou divergência na lista de comprovantes.
+
+A suíte funcional do snapshot roda com SQLite isolado. Os testes de concorrência de decisões dependem de PostgreSQL e são ignorados em SQLite; a migration `0028_repair_trechokm_geocoding_fields` também contém SQL PostgreSQL não executável por SQLite e precisa ser marcada como `--fake` somente nesse teste local após as migrations anteriores, antes de continuar a cadeia. Isso não altera o procedimento de aplicação em PostgreSQL.

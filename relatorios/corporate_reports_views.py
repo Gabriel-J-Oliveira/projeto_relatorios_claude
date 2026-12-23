@@ -1,6 +1,8 @@
 import json
+from datetime import date, datetime
 from io import BytesIO
 from decimal import Decimal
+from types import SimpleNamespace
 from django.db import transaction
 from django.db.models import Count, Prefetch, prefetch_related_objects
 from django.core.paginator import Paginator
@@ -26,6 +28,7 @@ from relatorios.models import (
     ModalidadeSolicitacaoCorporativa,
     OrigemSolicitacaoCorporativa,
     PermissaoUsuarioOverride,
+    SnapshotFinanceiroCorporativo,
     SolicitacaoCorporativa,
     StatusSolicitacaoCorporativa,
     Tecnico,
@@ -120,6 +123,64 @@ def _financial_summary(doc, lines, decisions):
     return summary
 
 
+def _snapshot_summary(snapshot):
+    summary = dict(snapshot.payload["totals"])
+    balance = Decimal(summary["balance"]) if summary.get("balance") is not None else None
+    summary["balanceLabel"] = (
+        "Sem acerto definitivo" if balance is None else
+        "A reembolsar ao colaborador" if balance > 0 else
+        "A devolver à empresa" if balance < 0 else
+        "Saldo final zerado"
+    )
+    return summary
+
+
+def _snapshot_date(value):
+    if not value:
+        return None
+    return datetime.fromisoformat(value) if "T" in value else date.fromisoformat(value)
+
+
+def _snapshot_pdf_context(doc, payload):
+    beneficiary = payload.get("beneficiary", {}).get("name", "")
+    doc_proxy = SimpleNamespace(
+        identificador=payload.get("identifier", doc.identificador),
+        get_modalidade_display=lambda: payload.get("modalityLabel", doc.get_modalidade_display()),
+        get_status_display=lambda: payload.get("statusLabel", doc.get_status_display()),
+        get_empresa_grupo_display=lambda: payload.get("companyLabel", payload.get("company", "")),
+        beneficiario=beneficiary,
+        dados_formulario=payload.get("formData", {}),
+    )
+    rows = []
+    for item in payload.get("items", []):
+        line = SimpleNamespace(
+            get_categoria_display=lambda item=item: item.get("categoriaLabel", item.get("categoria", "")),
+            get_pagador_display=lambda item=item: item.get("pagadorLabel", item.get("pagador", "")),
+            data=_snapshot_date(item.get("data")), local=item.get("local", ""),
+            descricao=item.get("descricao", ""), origem=item.get("origem", ""),
+            destino=item.get("destino", ""),
+            tipo_documento=item.get("tipo_documento_label", item.get("tipo_documento", "")),
+            numero_documento=item.get("numero_documento", ""),
+            entrada_hospedagem=_snapshot_date(item.get("entrada_hospedagem")),
+            saida_hospedagem=_snapshot_date(item.get("saida_hospedagem")),
+            hodometro_inicial=item.get("hodometro_inicial"), hodometro_final=item.get("hodometro_final"),
+            km_percorrido=item.get("km_percorrido"), condutor=item.get("condutor", ""),
+            observacoes=item.get("observacoes", ""), valor_solicitado=Decimal(item["valor_solicitado"]),
+        )
+        rows.append({
+            "item": line,
+            "decision": payload.get("decisions", {}).get(str(item["id"]), {}),
+            "files": item.get("files", []),
+        })
+    history = [SimpleNamespace(
+        get_evento_display=lambda entry=entry: entry["evento"],
+        evento=entry["evento"], criado_em=_snapshot_date(entry["criado_em"]),
+        ator=entry.get("actor_username") or (f"Usuário {entry.get('ator_id')}" if entry.get("ator_id") else "Sistema"),
+        detalhes=entry.get("detalhes", {}),
+    ) for entry in payload.get("history", [])]
+    return doc_proxy, rows, history
+
+
 EDITABLE = (StatusSolicitacaoCorporativa.RASCUNHO, StatusSolicitacaoCorporativa.AJUSTE)
 
 
@@ -148,15 +209,35 @@ def corporate_review(request, pk):
             body = _json_body(request)
             if body.get("version") != doc.atualizado_em.isoformat():
                 return _response_error("Solicitação alterada. Reabra antes de decidir.", 409)
-            review.decide(doc, user, body)
+            doc = review.decide(doc, user, body)
         except ValueError as exc:
             return _response_error(exc)
     if request.GET.get("search"):
         term = request.GET["search"].strip()
         cities = review.Municipio.objects.filter(ativo=True, nome__istartswith=term).order_by("nome", "uf")[:20]
         return JsonResponse({"cities": list(cities.values("nome", "uf", "codigo_ibge"))})
-    saved = review.decisions(doc)
+    snapshot = None
+    if read_only:
+        try:
+            snapshot = review.latest_final_snapshot(doc)
+        except ValueError:
+            return _response_error("O snapshot financeiro não passou na verificação de integridade.", 500)
+    saved = snapshot.payload["decisions"] if snapshot else review.decisions(doc)
     record = _serialize(doc, user)
+    if snapshot:
+        payload = snapshot.payload
+        record.update(
+            company=payload.get("companyLabel", payload.get("company", "")),
+            beneficiary=payload.get("beneficiary", {}).get("name", ""),
+            data=payload.get("formData", {}),
+            summary=_snapshot_summary(snapshot),
+            requestedTotal=str(sum((Decimal(row["valor_solicitado"]) for row in payload["items"]), Decimal("0.00"))),
+            itemCount=len(payload["items"]),
+            snapshotVersion=snapshot.versao,
+            snapshotChecksum=snapshot.checksum,
+            team=payload.get("participants", []),
+            statusLabel=payload.get("statusLabel", doc.get_status_display()),
+        )
     record["history"] = []
     for event in doc.historico.select_related("ator").order_by("-pk"):
         details = event.detalhes
@@ -169,7 +250,16 @@ def corporate_review(request, pk):
         attachments_by_line.setdefault(attachment.chave_formulario, []).append(attachment)
     lines = []
     policy_cache = {}
-    for line in doc.itens.order_by("ordem"):
+    source_lines = ([(SimpleNamespace(**row), row) for row in snapshot.payload["items"]]
+                    if snapshot else [(line, None) for line in doc.itens.order_by("ordem")])
+    for line, frozen in source_lines:
+        line.pk = frozen["id"] if frozen else line.pk
+        line.get_categoria_display = (lambda row=frozen: row.get("categoriaLabel", row.get("categoria", ""))) if frozen else line.get_categoria_display
+        line.get_pagador_display = (lambda row=frozen: row.get("pagadorLabel", row.get("pagador", ""))) if frozen else line.get_pagador_display
+        line.valor_solicitado = Decimal(line.valor_solicitado)
+        if frozen:
+            for field in ("data", "entrada_hospedagem", "saida_hospedagem"):
+                setattr(line, field, _snapshot_date(getattr(line, field)))
         entry = saved.get(str(line.pk))
         city = request.GET.get("city", "") if request.GET.get("item") == str(line.pk) else ""
         if doc.status in (StatusSolicitacaoCorporativa.APROVADO, StatusSolicitacaoCorporativa.REJEITADO):
@@ -191,19 +281,29 @@ def corporate_review(request, pk):
         lines.append(dict(id=line.pk, category=line.get_categoria_display(), date=line.data,
                           place=line.local, origin=line.origem, destination=line.destino,
                           description=line.descricao, notes=line.observacoes, payer=line.get_pagador_display(),
-                          document=f"{line.tipo_documento} {line.numero_documento}".strip(),
+                          document=f"{getattr(line, 'tipo_documento_label', line.tipo_documento)} {line.numero_documento}".strip(),
                           initial=line.hodometro_inicial, final=line.hodometro_final, km=line.km_percorrido,
                           rate=line.tarifa_km_snapshot, driver=line.condutor, amount=line.valor_solicitado,
                           start=line.entrada_hospedagem, end=line.saida_hospedagem,
                           policy=rule, corporatePolicy=line.politica_snapshot,
                           nights=(line.saida_hospedagem-line.entrada_hospedagem).days if line.entrada_hospedagem and line.saida_hospedagem else None,
-                           decision=entry, files=[
-                              dict(name=a.nome_original, type=a.tipo_mime,
-                                   url=reverse("relatorios:corporate_attachment_preview", args=[pk, a.pk]))
-                               for a in attachments_by_line.get(line.chave_formulario, [])]))
-    return JsonResponse(dict(**record, lines=lines, actions=[] if read_only else review.actions(user, doc),
-                             final=read_only,
-                             statusLabel=doc.get_status_display(), team=list(doc.participantes.values_list("nome", flat=True))))
+                           decision=entry,
+                           files=([dict(name=a["nome_original"], type=a["tipo_mime"],
+                                        url=reverse("relatorios:corporate_attachment_preview", args=[pk, a["id"]]))
+                                   for a in snapshot.payload.get("attachments", [])
+                                   if a.get("chave_formulario") == line.chave_formulario]
+                                  if snapshot else [
+                                      dict(name=a.nome_original, type=a.tipo_mime,
+                                           url=reverse("relatorios:corporate_attachment_preview", args=[pk, a.pk]))
+                                      for a in attachments_by_line.get(line.chave_formulario, [])])))
+    record.update(
+        lines=lines,
+        actions=[] if read_only else review.actions(user, doc),
+        final=read_only,
+        statusLabel=record.get("statusLabel", doc.get_status_display()),
+        team=record.get("team", list(doc.participantes.values_list("nome", flat=True))),
+    )
+    return JsonResponse(record)
 
 
 @login_required
@@ -215,21 +315,19 @@ def corporate_final_pdf(request, pk):
         raise Http404
     if not usuario_tem_permissao(request.user, CodigoPermissao.FINANCEIRO_ACESSAR, doc):
         raise PermissionDenied
-    saved = review.decisions(doc)
-    lines = []
-    for item in doc.itens.order_by("ordem"):
-        decision = saved.get(str(item.pk), {})
-        lines.append({
-            "item": item,
-            "decision": decision,
-            "files": list(item.anexos.values_list("nome_original", flat=True)),
-        })
-    history = doc.historico.select_related("ator").order_by("criado_em", "pk")
+    try:
+        snapshot = review.latest_final_snapshot(doc)
+    except ValueError:
+        return _response_error("O snapshot financeiro não passou na verificação de integridade.", 500)
+    if snapshot is None:
+        return _response_error("O resultado final ainda não possui snapshot financeiro.", 409)
+    payload = snapshot.payload
+    doc_context, lines, history = _snapshot_pdf_context(doc, payload)
     html = render_to_string("relatorios/corporate_final_interno.html", {
-        "doc": doc, "lines": lines, "history": history,
-        "summary": _financial_summary(doc, list(doc.itens.all()), saved),
-        "requested": sum((item.valor_solicitado for item in doc.itens.all()), start=0),
-        "decisions": saved,
+        "doc": doc_context, "lines": lines, "history": history,
+        "summary": _snapshot_summary(snapshot),
+        "requested": sum((Decimal(item["valor_solicitado"]) for item in payload["items"]), Decimal("0.00")),
+        "decisions": payload["decisions"],
     })
     from weasyprint import HTML
     response = FileResponse(BytesIO(HTML(string=html, base_url=request.build_absolute_uri("/")).write_pdf()),
@@ -286,33 +384,44 @@ def _serialize(item, user=None):
                                   ("conferencia", "enviada_para_conferencia")), None)
         item._decisions_history = decisions_history
     decisions = decisions_history.detalhes.get("decisions", {}) if decisions_history else {}
+    snapshot = None
+    if item.status in (StatusSolicitacaoCorporativa.APROVADO, StatusSolicitacaoCorporativa.REJEITADO):
+        try:
+            snapshot = review.latest_final_snapshot(item)
+        except ValueError:
+            raise ValidationError("O snapshot financeiro não passou na verificação de integridade.") from None
+    frozen = snapshot.payload if snapshot else None
+    requested_total = (sum((Decimal(row["valor_solicitado"]) for row in frozen["items"]), Decimal("0.00"))
+                       if frozen else sum(i.valor_solicitado for i in lines))
     return {
-        "company": item.get_empresa_grupo_display() or data.get("company"),
+        "company": frozen.get("companyLabel", frozen.get("company", "")) if frozen else (item.get_empresa_grupo_display() or data.get("company")),
         "editable": bool(user and item.criado_por_id == user.pk and item.status in EDITABLE
                          and usuario_tem_permissao(user, CAPACIDADE_POR_ORIGEM[item.origem])),
-        "summary": _financial_summary(item, lines, decisions) if finance else None,
+        "summary": (_snapshot_summary(snapshot) if snapshot else _financial_summary(item, lines, decisions)) if finance else None,
         "id": item.pk,
         "reference": str(item),
         "identifier": item.identificador,
         "origin": item.origem,
-        "modality": item.modalidade,
-        "modalityLabel": item.get_modalidade_display(),
+        "modality": frozen.get("modality", item.modalidade) if frozen else item.modalidade,
+        "modalityLabel": frozen.get("modalityLabel", item.get_modalidade_display()) if frozen else item.get_modalidade_display(),
         "status": item.status,
         "updatedAt": item.atualizado_em.isoformat(),
         "submittedAt": item.enviado_em.isoformat() if item.enviado_em else None,
         "createdAt": item.criado_em.isoformat(),
         "updatedAt": item.atualizado_em.isoformat(),
         "creator": item.criado_por.get_username(),
-        "beneficiary": item.beneficiario.nome if item.beneficiario_id else "",
-        "itemCount": len(lines),
-        "requestedTotal": str(sum(i.valor_solicitado for i in lines)),
+        "beneficiary": frozen.get("beneficiary", {}).get("name", "") if frozen else (item.beneficiario.nome if item.beneficiario_id else ""),
+        "itemCount": len(frozen["items"]) if frozen else len(lines),
+        "requestedTotal": str(requested_total),
         "history": [{
             "event": entry.evento,
             "at": entry.criado_em.isoformat(),
             "actor": entry.ator.get_username() if entry.ator_id else "Sistema",
             "details": {k: v for k, v in entry.detalhes.items() if k != "decisions"} if finance else {},
         } for entry in history[:10]],
-        "data": data,
+        "data": frozen.get("formData", data) if frozen else data,
+        "snapshotVersion": snapshot.versao if snapshot else None,
+        "snapshotChecksum": snapshot.checksum if snapshot else None,
         "schemaVersion": 1,
     }
 
@@ -320,6 +429,9 @@ def _serialize(item, user=None):
 def _prefetch_corporate_list_rows(rows):
     prefetch_related_objects(
         rows, "itens", "anexos",
+        Prefetch("snapshots_financeiros", queryset=SnapshotFinanceiroCorporativo.objects
+                 .prefetch_related("anexos").order_by("-versao")[:1],
+                 to_attr="_final_snapshot_list"),
         Prefetch("historico", queryset=HistoricoSolicitacaoCorporativa.objects
                  .select_related("ator").order_by("-pk")[:10], to_attr="_history_for_list"),
         Prefetch("historico", queryset=HistoricoSolicitacaoCorporativa.objects
@@ -425,6 +537,8 @@ def corporate_requests(request):
                 page = paginator.get_page(page_number)
                 page_rows = page.object_list.prefetch_related(
                     "itens", "anexos",
+                    Prefetch("snapshots_financeiros", queryset=SnapshotFinanceiroCorporativo.objects.order_by("-versao")[:1],
+                             to_attr="_final_snapshot_list"),
                     Prefetch("historico", queryset=HistoricoSolicitacaoCorporativa.objects
                              .select_related("ator").order_by("-pk")[:10], to_attr="_history_for_list"),
                     Prefetch("historico", queryset=HistoricoSolicitacaoCorporativa.objects
@@ -600,6 +714,10 @@ def corporate_attachment_delete(request, pk, attachment_pk):
     if item.status not in EDITABLE:
         return _response_error("Não é possível alterar anexos após o envio.", 409)
     attachment = get_object_or_404(AnexoSolicitacaoCorporativa, pk=attachment_pk, solicitacao=item)
+    if attachment.snapshots_financeiros.exists():
+        return _response_error(
+            "Este comprovante pertence a uma decisão financeira final e foi preservado no histórico.", 409
+        )
     if attachment.arquivo:
         attachment.arquivo.delete(save=False)
     HistoricoSolicitacaoCorporativa.objects.create(

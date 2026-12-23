@@ -1,4 +1,5 @@
 import json
+from importlib import import_module
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -15,6 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from relatorios.models import (
+    AnexoSolicitacaoCorporativa,
     EstadoPermissaoUsuario,
     PermissaoUsuarioOverride,
     PerfilUsuario,
@@ -22,6 +24,7 @@ from relatorios.models import (
     HistoricoSolicitacaoCorporativa,
     ModalidadeSolicitacaoCorporativa,
     SolicitacaoCorporativa,
+    SnapshotFinanceiroCorporativo,
     StatusSolicitacaoCorporativa,
     Tecnico,
 )
@@ -183,6 +186,8 @@ class CorporateReportApiTests(TestCase):
         post("approve")
         self.assertEqual(record["summary"]["balance"], "32.10")
         self.assertEqual(record["summary"]["removed"], "10.25")
+        first_snapshot = SnapshotFinanceiroCorporativo.objects.get(solicitacao=doc, versao=1)
+        self.assertEqual(first_snapshot.status_final, StatusSolicitacaoCorporativa.APROVADO)
         final = self.client.get(reverse("relatorios:corporate_final", args=[doc.pk]))
         self.assertEqual(final.status_code, 200)
         self.assertTrue(final.json()["final"])
@@ -197,6 +202,12 @@ class CorporateReportApiTests(TestCase):
         post("reject")
         self.assertEqual(record["summary"]["approved"], "0.00")
         self.assertIsNone(record["summary"]["balance"])
+        rejected_snapshot = SnapshotFinanceiroCorporativo.objects.get(solicitacao=doc, versao=2)
+        self.assertEqual(rejected_snapshot.status_final, StatusSolicitacaoCorporativa.REJEITADO)
+        self.assertEqual(rejected_snapshot.payload["totals"]["removed"], "42.35")
+        self.assertEqual(first_snapshot.checksum, SnapshotFinanceiroCorporativo.objects.get(
+            solicitacao=doc, versao=1
+        ).checksum)
         self.client.force_login(self.other)
         self.assertIn(self.client.get(path).status_code, (403, 404))
 
@@ -207,6 +218,13 @@ class CorporateReportApiTests(TestCase):
             origem="despesas_avulsas", modalidade="alimentacao",
             criado_por=self.user, dados_formulario=data,
         )
+        attachment = AnexoSolicitacaoCorporativa.objects.create(
+            solicitacao=doc, chave_formulario="meal-1", nome_original="recibo.pdf",
+            tipo_mime="application/pdf", tamanho_bytes=19, sha256="a" * 64,
+            arquivo=SimpleUploadedFile("recibo.pdf", b"%PDF-snapshot-fixture"),
+            enviado_por=self.user,
+        )
+        self.addCleanup(lambda: attachment.arquivo.delete(save=False))
         self.grant(self.user, CodigoPermissao.RELATORIOS_VISUALIZAR)
         self.grant(self.user, CodigoPermissao.FINANCEIRO_ACESSAR)
         self.grant(self.user, CodigoPermissao.FINANCEIRO_ALTERAR_VALORES)
@@ -245,6 +263,162 @@ class CorporateReportApiTests(TestCase):
         self.assertIn("A reembolsar ao colaborador", captured["html"])
         self.assertIn("Reembolso aprovado ao colaborador", captured["html"])
         self.assertEqual(b"".join(response.streaming_content), b"%PDF-corporate-final-fixture")
+
+    def test_final_snapshot_is_source_for_consultation_pdf_and_dashboard_after_reopen(self):
+        data = self.request_data()
+        doc = criar_solicitacao_corporativa(
+            origem="despesas_avulsas", modalidade="alimentacao",
+            criado_por=self.user, dados_formulario=data,
+        )
+        attachment = AnexoSolicitacaoCorporativa.objects.create(
+            solicitacao=doc, chave_formulario="meal-1", nome_original="recibo.pdf",
+            tipo_mime="application/pdf", tamanho_bytes=19, sha256="a" * 64,
+            arquivo=SimpleUploadedFile("recibo.pdf", b"%PDF-snapshot-fixture"),
+            enviado_por=self.user,
+        )
+        self.addCleanup(lambda: attachment.arquivo.delete(save=False))
+        for code in (
+            CodigoPermissao.RELATORIOS_VISUALIZAR,
+            CodigoPermissao.FINANCEIRO_ACESSAR,
+            CodigoPermissao.FINANCEIRO_ALTERAR_VALORES,
+            CodigoPermissao.RELATORIOS_APROVAR,
+            CodigoPermissao.RELATORIOS_REABRIR,
+        ):
+            self.grant(self.user, code)
+        self.assertEqual(self.client.post(reverse(
+            "relatorios:corporate_request_submit", args=[doc.pk]
+        )).status_code, 200)
+        review_url = reverse("relatorios:corporate_review", args=[doc.pk])
+        record = self.client.get(review_url).json()
+        for action in ("accept", "approve"):
+            response = self.client.post(review_url, {
+                "action": action, "version": record["updatedAt"], "item": record["lines"][0]["id"],
+            }, content_type="application/json")
+            self.assertEqual(response.status_code, 200, response.content[:200])
+            record.update(response.json())
+
+        first = SnapshotFinanceiroCorporativo.objects.get(solicitacao=doc, versao=1)
+        self.assertEqual(first.payload["totals"]["approved"], "42.35")
+        original_checksum = first.checksum
+        self.assertEqual(list(first.anexos.values_list("pk", flat=True)), [attachment.pk])
+        snapshot_attachment = first.anexos.through.objects.get(snapshot=first, anexo=attachment)
+        with self.assertRaises(ValidationError):
+            snapshot_attachment.delete()
+        line = doc.itens.get()
+        SolicitacaoCorporativa.objects.filter(pk=doc.pk).update(finalidade="Alteração posterior")
+        type(line).objects.filter(pk=line.pk).update(valor_solicitado="99.00")
+
+        final = self.client.get(reverse("relatorios:corporate_final", args=[doc.pk])).json()
+        self.assertEqual(final["snapshotVersion"], 1)
+        self.assertEqual(final["snapshotChecksum"], original_checksum)
+        self.assertEqual(final["requestedTotal"], "42.35")
+        self.assertEqual(final["summary"]["approved"], "42.35")
+        self.assertEqual(final["lines"][0]["amount"], "42.35")
+
+        from analytics_lab.dashboard_rows import corporate_rows
+        row = next(corporate_rows(self.user, financial=True))
+        self.assertEqual(row["cents"], 4235)
+        self.assertEqual(row["approvedCents"], 4235)
+
+        captured = {}
+        class FakeHTML:
+            def __init__(self, *, string, base_url):
+                captured["html"] = string
+
+            def write_pdf(self):
+                return b"%PDF-snapshot"
+
+        with patch.dict(sys.modules, {"weasyprint": SimpleNamespace(HTML=FakeHTML)}):
+            pdf = self.client.get(reverse("relatorios:corporate_final_pdf", args=[doc.pk]))
+        self.assertEqual(pdf.status_code, 200)
+        self.assertIn("R$ 42.35", captured["html"])
+        self.assertNotIn("R$ 99.00", captured["html"])
+
+        record = self.client.get(review_url).json()
+        reopened = self.client.post(review_url, {
+            "action": "reopen", "version": record["updatedAt"], "note": "Reabertura de teste",
+        }, content_type="application/json")
+        self.assertEqual(reopened.status_code, 200)
+        self.assertEqual(SnapshotFinanceiroCorporativo.objects.filter(solicitacao=doc).count(), 1)
+        self.assertEqual(SnapshotFinanceiroCorporativo.objects.get(pk=first.pk).checksum, original_checksum)
+        delete = self.client.delete(reverse(
+            "relatorios:corporate_attachment_delete", args=[doc.pk, attachment.pk]
+        ))
+        self.assertEqual(delete.status_code, 409)
+        self.assertTrue(attachment.arquivo.storage.exists(attachment.arquivo.name))
+
+        record = reopened.json()
+        for action in ("accept", "approve"):
+            response = self.client.post(review_url, {
+                "action": action, "version": record["updatedAt"], "item": record["lines"][0]["id"],
+            }, content_type="application/json")
+            self.assertEqual(response.status_code, 200, response.content[:200])
+            record.update(response.json())
+        snapshots = list(SnapshotFinanceiroCorporativo.objects.filter(solicitacao=doc).order_by("versao"))
+        self.assertEqual([snapshot.versao for snapshot in snapshots], [1, 2])
+        self.assertEqual(snapshots[0].checksum, original_checksum)
+        self.assertEqual(snapshots[1].payload["totals"]["approved"], "99.00")
+        self.assertEqual(list(snapshots[1].anexos.values_list("pk", flat=True)), [attachment.pk])
+        with self.assertRaises(ValidationError):
+            snapshots[0].delete()
+
+    def test_snapshot_checksum_corruption_blocks_final_financial_response(self):
+        data = self.request_data()
+        doc = criar_solicitacao_corporativa(
+            origem="despesas_avulsas", modalidade="alimentacao",
+            criado_por=self.user, dados_formulario=data,
+        )
+        for code in (CodigoPermissao.RELATORIOS_VISUALIZAR, CodigoPermissao.FINANCEIRO_ACESSAR,
+                     CodigoPermissao.FINANCEIRO_ALTERAR_VALORES, CodigoPermissao.RELATORIOS_APROVAR):
+            self.grant(self.user, code)
+        self.client.post(reverse("relatorios:corporate_request_submit", args=[doc.pk]))
+        path = reverse("relatorios:corporate_review", args=[doc.pk])
+        record = self.client.get(path).json()
+        for action in ("accept", "approve"):
+            response = self.client.post(path, {
+                "action": action, "version": record["updatedAt"], "item": record["lines"][0]["id"],
+            }, content_type="application/json")
+            record.update(response.json())
+        snapshot = SnapshotFinanceiroCorporativo.objects.get(solicitacao=doc)
+        payload = dict(snapshot.payload)
+        payload["totals"] = dict(payload["totals"], approved="0.01")
+        SnapshotFinanceiroCorporativo.objects.filter(pk=snapshot.pk).update(payload=payload)
+        response = self.client.get(reverse("relatorios:corporate_final", args=[doc.pk]))
+        self.assertEqual(response.status_code, 500)
+
+    def test_snapshot_migration_backfills_final_records_and_is_idempotent(self):
+        doc = criar_solicitacao_corporativa(
+            origem="despesas_avulsas", modalidade="alimentacao",
+            criado_por=self.user, dados_formulario=self.request_data(),
+        )
+        item = doc.itens.get()
+        attachment = AnexoSolicitacaoCorporativa.objects.create(
+            solicitacao=doc, chave_formulario=item.chave_formulario,
+            nome_original="migration-receipt.pdf", tipo_mime="application/pdf",
+            tamanho_bytes=19, sha256="b" * 64,
+            arquivo=SimpleUploadedFile("migration-receipt.pdf", b"%PDF-migration"),
+            enviado_por=self.user,
+        )
+        self.addCleanup(lambda: attachment.arquivo.delete(save=False))
+        SolicitacaoCorporativa.objects.filter(pk=doc.pk).update(status="aprovado")
+        HistoricoSolicitacaoCorporativa.objects.create(
+            solicitacao=doc, ator=self.user, evento="conferencia",
+            detalhes={"status": "aprovado", "action": "approve",
+                      "decisions": {str(item.pk): {"action": "approve", "amount": "42.35"}}},
+        )
+
+        migration = import_module("relatorios.migrations.0071_snapshot_financeiro_corporativo")
+        from django.apps import apps
+        migration.backfill_final_snapshots(apps, SimpleNamespace(connection=connection))
+        snapshot = SnapshotFinanceiroCorporativo.objects.get(solicitacao=doc)
+        doc.refresh_from_db()
+        self.assertEqual(snapshot.payload["totals"]["approved"], "42.35")
+        self.assertEqual(snapshot.finalizado_por, self.user)
+        self.assertEqual(list(snapshot.anexos.values_list("pk", flat=True)), [attachment.pk])
+        from relatorios.services.corporate_review import latest_final_snapshot
+        self.assertEqual(latest_final_snapshot(doc).pk, snapshot.pk)
+        migration.backfill_final_snapshots(apps, SimpleNamespace(connection=connection))
+        self.assertEqual(SnapshotFinanceiroCorporativo.objects.filter(solicitacao=doc).count(), 1)
 
     @skipIf(sys.platform == "win32", "requires the Linux WeasyPrint runtime")
     def test_final_internal_pdf_renders_with_real_weasyprint(self):
@@ -713,3 +887,46 @@ class CorporateReferenceConcurrencyTests(TransactionTestCase):
             identifiers = list(pool.map(create_one, range(workers)))
         self.assertEqual(len(set(identifiers)), workers)
         self.assertEqual(set(identifiers), {f"DA-{number:04d}" for number in range(1, workers + 1)})
+
+
+@skipIf(connection.vendor != "postgresql", "Finalização concorrente exige os locks de linha do PostgreSQL.")
+class CorporateSnapshotConcurrencyTests(TransactionTestCase):
+    def test_parallel_final_decisions_create_one_version_only(self):
+        from relatorios.services.corporate_review import decide
+
+        user = get_user_model().objects.create_user(username="snapshot-parallel", password="test")
+        for code in (CodigoPermissao.FINANCEIRO_ACESSAR, CodigoPermissao.RELATORIOS_APROVAR,
+                     CodigoPermissao.RELATORIOS_REJEITAR):
+            PermissaoUsuarioOverride.objects.create(
+                usuario=user, codigo=code, estado=EstadoPermissaoUsuario.PERMITIR
+            )
+        doc = criar_solicitacao_corporativa(
+            origem="despesas_avulsas", modalidade="alimentacao", criado_por=user,
+            dados_formulario={"owner": "", "company": "controlsul", "lines": [{
+                "id": "parallel-item", "category": "Alimentação", "amount": "18.50",
+                "payer": "Colaborador", "date": timezone.localdate().isoformat(),
+            }]},
+        )
+        line = doc.itens.get()
+        doc.status = StatusSolicitacaoCorporativa.CONFERENCIA
+        doc.save(update_fields=["status", "atualizado_em"])
+        doc.historico.create(evento="conferencia", detalhes={
+            "decisions": {str(line.pk): {"action": "accept", "amount": "18.50", "note": "ok", "policy": None}}
+        })
+        barrier = Barrier(2)
+
+        def finalize(action):
+            close_old_connections()
+            barrier.wait(timeout=10)
+            try:
+                return decide(doc, user, {"action": action, "note": "decisão concorrente"}).status
+            except Exception as exc:
+                return type(exc).__name__
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(finalize, ("approve", "reject")))
+        self.assertEqual(len(outcomes), 2)
+        self.assertEqual(SnapshotFinanceiroCorporativo.objects.filter(solicitacao=doc).count(), 1)
+        self.assertEqual(SnapshotFinanceiroCorporativo.objects.get(solicitacao=doc).versao, 1)
