@@ -420,14 +420,18 @@ async function main() {
 
     await sampleOperation(browser, 'Navegação prolongada · 20 ciclos', async page => {
       const heaps = [];
+      const started = now();
       for (let i = 0; i < 20; i++) {
         const target = i % 2 ? 'reports' : 'overview';
         await navigationOperation(page, target, target === 'reports' ? 'reports' : 'dashboard');
         heaps.push(await page.evaluate(() => performance.memory?.usedJSHeapSize || null));
       }
-      return { usableMs: Number((await page.evaluate(() => performance.now())).toFixed(1)), heapStart: heaps.find(Boolean) || null,
-        heapEnd: [...heaps].reverse().find(Boolean) || null, heapSamples: heaps.filter(Boolean).length };
-    }, { samples: 1 });
+      const heapStart = heaps.find(Boolean) || null;
+      const heapEnd = [...heaps].reverse().find(Boolean) || null;
+      return { usableMs: Number((now() - started).toFixed(1)), heapStart, heapEnd,
+        heapDeltaBytes: heapStart && heapEnd ? heapEnd - heapStart : null,
+        heapSamples: heaps.filter(Boolean).length };
+    }, { samples: 3 });
 
     await sampleOperation(browser, 'Concorrência controlada · 3 sessões somente leitura', async () => {
       const starts = [0, 1, 2].map(async () => {

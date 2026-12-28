@@ -18,12 +18,12 @@ Para repetir uma operação isolada, defina `RV_V2_PERF_ONLY` com o nome da oper
 
 ## Resultados
 
-- 41 grupos de operação consolidados. A maior parte das rotas tem três amostras; P95 não é inferido para esses grupos.
+- 42 grupos de operação consolidados. A maior parte das rotas tem três amostras; P95 não é inferido para esses grupos.
 - Sem erros de console e sem respostas HTTP ≥400 na baseline. Três requisições `ERR_ABORTED` foram observadas ao desmontar o iframe de preview PDF durante a navegação para fora da conferência; não houve status HTTP de erro correspondente.
 - Login GET frio: mediana 1,782 s, P95 3,120 s (5 amostras), FCP mediano 1,240 s, aproximadamente 725 KB de recursos. Recarregamento com cache: mediana 2,136 s, P95 2,740 s e cerca de 3,7 KB transferidos.
 - Shell autenticado: mediana 4,271 s, P95 4,405 s; UI utilizável em 1,399 s; aproximadamente 6,15 MB observados e 12 long tasks medianas.
 - Dashboard Visão geral: conclusão mediana 6,064 s; UI utilizável 5,568 s; aproximadamente 6,15 MB, 12 long tasks medianas e 2,874 s acumulados de long tasks. As abas Financeiro, Clientes e Explorador concluíram em 4,393 s, 4,742 s e 4,560 s, respectivamente.
-- A troca das abas do Dashboard (quatro estados) levou mediana de 9,477 s; aparência (tema e paleta) 9,257 s. A operação de 20 ciclos de navegação levou 18,763 s (uma amostra, resultado indicativo).
+- A troca das abas do Dashboard (quatro estados) levou mediana de 9,477 s; aparência (tema e paleta) 9,257 s. Vinte ciclos de navegação levaram mediana de 20,410 s em três amostras, com 70–83 long tasks e heap final igual ao inicial na precisão observada em cada amostra. O heap inicial variou entre contextos (24,5–31,2 MB), então isso não é suficiente para concluir ausência de vazamento.
 - Rotas comuns: Relatórios 2,722 s, Solicitações corporativas 2,335 s, Histórico legado 2,319 s, Adiantamentos 2,441 s, Clientes 1,971 s, Manutenção 2,963 s, Usuários 2,252 s e Permissões 2,374 s.
 - Consulta final do relatório 327: 3,090 s; conferência do relatório pendente 341: 2,120 s. O relatório 327 está finalizado; não foi usado como alvo de decisão financeira.
 - Requisição autenticada direta ao preview PDF: cinco respostas 200, `application/pdf`, 695.475 bytes e `Cache-Control: private, no-store, max-age=0`; mediana 769 ms, P95 1,545 ms.
