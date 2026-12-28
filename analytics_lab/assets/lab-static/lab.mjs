@@ -7,7 +7,7 @@ import {alpha,statusPalette} from './chart-styles.mjs?v=12';
 import {createStudio} from './chart-studio.mjs?v=13';
 import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance,sidebarDefaults,globalPalettes,globalPaletteKey,sidebarFinishes,sidebarMarkerSpeed,readPagePreferences} from './identity.mjs?v=13';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
-import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=10';
+import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=11';
   import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=22';
 import {createLivingReport} from './report-create-v2.mjs?v=2';
 import {createFinancialReview} from './financial-review.mjs?v=3';
@@ -35,12 +35,21 @@ const nav={
   clients:['Clientes','building-2','Histórico operacional, custos atribuídos e deslocamentos por cliente.'],
   explorer:['Explorador','compass','Métricas, agrupamentos e registros em uma análise.'],
 };
-import {directory} from './directory.mjs?v=11';
+import {directory} from './directory.mjs?v=12';
 import {labNavigation} from './access-lab.mjs';
 const allowed=integrated
   ?Object.fromEntries((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,true]))
   :labNavigation((key,fallback)=>local.get('office.'+key,fallback));
 function workspaceURL(destination){
+  const family=$('report-family');
+  family.hidden=!(integrated&&allowed.corporate_list&&['reports','reports/corporate'].includes(destination));
+  if(!family.hidden){
+    family.dataset.active=destination==='reports'?'travel':'corporate';
+    for(const link of family.querySelectorAll('a')){
+      if(link.hash==='#'+destination)link.setAttribute('aria-current','page');
+      else link.removeAttribute('aria-current');
+    }
+  }
   const hash='#'+destination;
   if(location.hash!==hash)history[integrated&&location.hash&&!restoringRoute?'pushState':'replaceState'](null,'',hash);
 }
@@ -127,7 +136,7 @@ async function travelRequest(path='',options={}){
   return payload;
 }
 const reportsWorkspace=createReportsWorkspace({root:$('reports-workspace'),dialog:$('reports-dialog'),popover:$('reports-popover'),
-  scroller:$('main-scroll'),getRecords:reportRecords,storage:local,esc,icon,icons,motion,onCreate:trigger=>showCreationMenu(false,trigger),onCorporate:showCorporateRequests,canCorporate:integrated&&allowed.corporate_list,
+  scroller:$('main-scroll'),getRecords:reportRecords,storage:local,esc,icon,icons,motion,onCreate:trigger=>showCreationMenu(false,trigger),
   remote:integrated?{list:params=>travelRequest('?'+new URLSearchParams(params)),action:(id,action)=>travelRequest(id+'/'+action+'/',{method:'POST'}),edit:id=>showReportCreate(id),detail:id=>travelRequest(id+'/detail/'),open:record=>record.total!=null&&['Conferência pendente','Ajuste pendente'].includes(record.status)?showFinancialReview(record):showIntegratedReport(record.id)}:null,
   onReview:(record,trigger)=>showFinancialReview(record,trigger),onConsult:(record,trigger)=>showFinancialConsultation(record,trigger)});
 async function reviewRequest(url,body){

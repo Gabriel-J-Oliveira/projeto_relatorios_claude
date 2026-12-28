@@ -41,7 +41,11 @@ from relatorios.services.corporate_reports_service import (
     enviar_para_conferencia,
     sha256_arquivo,
 )
-from relatorios.services.permissoes_service import CodigoPermissao, usuario_tem_permissao
+from relatorios.services.permissoes_service import (
+    CodigoPermissao,
+    snapshot_overrides_para_consulta,
+    usuario_tem_permissao,
+)
 from relatorios.services.km_financeiro_service import valor_km_reembolso_tecnico
 from relatorios.validators import obter_tipo_mime_anexo, validar_anexo_upload
 
