@@ -541,7 +541,8 @@ async function main() {
       endpointMap.get(key).push(request.elapsedMs);
     }
     const endpoints = [...endpointMap].map(([endpoint, values]) => ({ endpoint, ...stats(values) })).sort((a, b) => b.median - a.median);
-    const data = { generatedAt: new Date().toISOString(), base: base.href, release: 'f9010f7', sampleCount,
+    const data = { generatedAt: new Date().toISOString(), base: base.href,
+      release: process.env.RV_V2_PERF_RELEASE || 'unknown', sampleCount,
       operations, endpoints, failures: mergedFailures, totals, animationInventory,
       notes: ['Autenticação AD excluída; login GET e retomada de sessão observados.',
         'Medições de endpoint são round-trip browser (rede + servidor), não SQL isolado.',

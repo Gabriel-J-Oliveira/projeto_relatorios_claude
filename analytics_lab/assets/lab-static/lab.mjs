@@ -20,7 +20,18 @@ const financeNotice='Dados financeiros indisponíveis para o escopo exibido.';
 
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon=name=>'<i data-lucide="'+name+'" aria-hidden="true"></i>';
-const icons=()=>window.lucide?.createIcons();
+let lucideLoad;
+const icons=()=>{
+  if(window.lucide)return window.lucide.createIcons();
+  lucideLoad??=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.src=new URL('./vendor/lucide.js',import.meta.url).href;
+    script.onload=()=>resolve();
+    script.onerror=()=>resolve();
+    document.head.append(script);
+  });
+  return lucideLoad.then(()=>window.lucide?.createIcons());
+};
 const btn=(action,ico,title,visible=false)=>'<button type="button" class="'+(visible?'button':'icon-button')+'" data-action="'+action+'" title="'+esc(title)+'" aria-label="'+esc(title)+'">'+icon(ico)+(visible?esc(title):'')+'</button>';
 const options=(opts,selected)=>Object.entries(opts).map(([k,v])=>'<option value="'+esc(k)+'"'+(String(selected)===k?' selected':'')+'>'+esc(v)+'</option>').join('');
 const select=(id,opts,selected)=>'<select id="'+id+'">'+options(opts,selected)+'</select>';
