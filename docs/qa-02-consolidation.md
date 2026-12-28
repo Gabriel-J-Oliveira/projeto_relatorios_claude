@@ -31,11 +31,13 @@
   removidos pelo comando restrito `limpar_relatorios_e2e --confirmar`; a
   verificação subsequente `--dry-run` encontrou zero registros. Nenhum registro
   importado da produção ou inserido manualmente foi alvo da limpeza.
-- Três cenários restantes revelaram um erro de expectativa do runner (rota
-  inicial de lazy loading), outro estado de menu (modalidade) e um asset real
-  ausente (`/rv-v2/static/images/favicon.ico`). O runner foi ajustado para
-  iniciar na rota observada, testar o submenu aberto e capturar URLs de falhas
-  sanitizadas. A repetição final deve ser feita após nova sessão autenticada.
+- Shell/navegação e modalidades passaram após a correção do asset e dos
+  seletores do teste. O caso lazy-loading então revelou duas requisições reais
+  prematuras: `init()` carregava os datasets do dashboard antes de avaliar a
+  rota restaurada. A inicialização agora consulta os datasets somente se o
+  dashboard for a rota inicial; em rotas internas, busca-os ao abrir Dashboard.
+  A repetição direcionada passou: zero datasets em Relatórios e duas chamadas
+  ao entrar no Dashboard. Resultado consolidado dos três cenários: 3/3.
 - O asset ausente decorreu da falta de `BASE_DIR/static` em `STATICFILES_DIRS`
   das settings isoladas. A correção foi adicionada às settings da RV-v2, com
   prioridade para os assets do Lab em colisões, sem alterar a V1. `findstatic`
@@ -43,8 +45,12 @@
   bundle versionado.
 
 O runner é `analytics_lab/test_qa01_browser.cjs`; o caso de escrita usa
-`test_integrated_review_browser.cjs`. A autenticação é mantida apenas em
-memória. O filtro `RV_V2_E2E_ONLY` permite repetir somente cenários afetados.
+`test_integrated_review_browser.cjs`. O runner valida primeiro o shell e o
+usuário no estado salvo; a sessão fica em
+`%USERPROFILE%\.codex\secure\rv-v2-qa\storage-state.json`, fora do repositório,
+com ACL limitada à conta local. Se o estado expirar, solicita login manual uma
+vez e revalida antes de executar. `RV_V2_E2E_ONLY` repete cenários seletivos;
+o relatório mantém os resultados prévios e substitui apenas os casos repetidos.
 
 ## Publicação
 
@@ -54,7 +60,7 @@ memória. O filtro `RV_V2_E2E_ONLY` permite repetir somente cenários afetados.
   `/opt/rv-v2/backups/rv-v2-pre-qa02-db-20261228T134931Z.dump`.
 - Backup pré-publicação do código:
   `/opt/rv-v2/backups/rv-v2-pre-qa02-code-20261228T135117Z.tar.gz`.
-- SHA atual: `2ba11bf8968507157b6799a5cd0d0c6abcb9ac38`.
+- SHA atual: `f9010f7bd90ca4a8ca5426ffad5f5a4de408bc77`.
 - `rv-v2.service` ativo; login GET 200, acesso não autenticado ao Lab 302 e
   assets Lab sob `/rv-v2/static/` 200. Configuração AD e ERP produtivo
   permaneceram intocados.
@@ -62,7 +68,13 @@ memória. O filtro `RV_V2_E2E_ONLY` permite repetir somente cenários afetados.
   assets no primeiro passe e `findstatic` confirmou `images/favicon.ico` de
   `app/static` e `lab-static/lab.mjs` de `analytics_lab/assets`. Ambos respondem
   HTTP 200; o hash do módulo coletado corresponde ao bundle versionado.
-- A repetição final dos três cenários foi iniciada, mas a janela Playwright
-  permaneceu no login e expirou após 300 s. Ficou registrada como dependente da
-  autenticação manual nessa janela; saúde do serviço e verificações locais
-  permaneceram aprovadas.
+- A repetição final dos três cenários usou o storageState; o preflight confirmou
+  autenticação pelo seletor `#navigation` e pelo nome de usuário,
+  e armazenada localmente fora do Git. Os três cenários direcionados foram
+  consolidados em `artifacts/playwright/qa-01/index.html`; as evidências
+  diagnósticas anteriores permanecem linkadas no índice.
+- A prévia final `limpar_relatorios_e2e --dry-run` na base isolada retornou
+  nenhum artefato; nenhum dado foi apagado nesta rodada.
+- Pacote navegável do relatório, JSON, screenshots e traces copiado para
+  `C:\Users\gabriel.oliveira\Downloads\RV-v2-QA-02` com ACL restrita à conta
+  local. O `storage-state.json` permanece fora da pasta do projeto e do Git.
