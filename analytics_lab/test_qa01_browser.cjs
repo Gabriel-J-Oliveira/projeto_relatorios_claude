@@ -13,6 +13,7 @@ const output=path.resolve(process.env.RV_V2_E2E_ARTIFACTS||'artifacts/playwright
 fs.mkdirSync(output,{recursive:true});
 const results=[];
 let browser;
+let manualAuthFailure;
 
 const html=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const safeUrl=value=>{try{const u=new URL(value);return u.origin+u.pathname}catch{return String(value)}};
@@ -28,13 +29,25 @@ async function authenticate(page){
   if(injected){await page.goto(new URL('analytics-lab/#overview',base).href);return;}
   if(process.env.RV_V2_E2E_MANUAL_AUTH==='1'){
     assert(homol,'Manual authentication is restricted to the authorized RV-v2 homol target.');
+    if(manualAuthFailure)throw new Error('A autenticação manual inicial falhou; os demais casos protegidos foram encerrados sem repetir o login.');
     const loginUrl=new URL('login/',base);
     loginUrl.searchParams.set('next','/rv-v2/analytics-lab/#overview');
     await page.goto(loginUrl.href);
     console.log('Aguardando autenticação manual no navegador de homologação. Nenhuma credencial será lida pelo runner.');
-    await page.waitForURL(url=>url.pathname.includes('/rv-v2/analytics-lab/'),{timeout:300000});
-    const session=(await page.context().cookies(base.origin)).find(cookie=>cookie.name==='rv_v2_session');
-    assert(session?.value,'A sessão autenticada do RV-v2 não foi criada.');
+    try {
+      await page.waitForURL(url=>url.pathname.includes('/rv-v2/analytics-lab/'),{
+        waitUntil:'domcontentloaded',timeout:300000,
+      });
+    } catch(error) {
+      manualAuthFailure=error;
+      throw error;
+    }
+    const session=(await page.context().cookies(new URL('analytics-lab/',base).href))
+      .find(cookie=>cookie.name==='rv_v2_session');
+    if(!session?.value){
+      manualAuthFailure=new Error('Cookie de sessão rv-v2 não encontrado no escopo /rv-v2/.');
+      throw manualAuthFailure;
+    }
     process.env.RV_V2_TEST_SESSION=session.value;
     return;
   }
