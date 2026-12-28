@@ -36,9 +36,11 @@
   ausente (`/rv-v2/static/images/favicon.ico`). O runner foi ajustado para
   iniciar na rota observada, testar o submenu aberto e capturar URLs de falhas
   sanitizadas. A repetição final deve ser feita após nova sessão autenticada.
-- O asset ausente decorre da falta de `BASE_DIR/static` em `STATICFILES_DIRS`
-  das settings isoladas. A correção foi adicionada às settings da RV-v2, sem
-  alterar a V1.
+- O asset ausente decorreu da falta de `BASE_DIR/static` em `STATICFILES_DIRS`
+  das settings isoladas. A correção foi adicionada às settings da RV-v2, com
+  prioridade para os assets do Lab em colisões, sem alterar a V1. `findstatic`
+  confirmou a origem esperada e o SHA-256 de `lab.mjs` coletado corresponde ao
+  bundle versionado.
 
 O runner é `analytics_lab/test_qa01_browser.cjs`; o caso de escrita usa
 `test_integrated_review_browser.cjs`. A autenticação é mantida apenas em
@@ -52,9 +54,15 @@ memória. O filtro `RV_V2_E2E_ONLY` permite repetir somente cenários afetados.
   `/opt/rv-v2/backups/rv-v2-pre-qa02-db-20261228T134931Z.dump`.
 - Backup pré-publicação do código:
   `/opt/rv-v2/backups/rv-v2-pre-qa02-code-20261228T135117Z.tar.gz`.
-- Aplicação publicada antes das correções QA: `b983d1774d095d0897029c3722a5e052f442aeaf`.
+- SHA atual: `2ba11bf8968507157b6799a5cd0d0c6abcb9ac38`.
 - `rv-v2.service` ativo; login GET 200, acesso não autenticado ao Lab 302 e
   assets Lab sob `/rv-v2/static/` 200. Configuração AD e ERP produtivo
   permaneceram intocados.
-- Próximo deploy deve publicar as settings estáticas corrigidas, executar
-  `collectstatic` no ambiente RV-v2 e confirmar o favicon e a rodada direcionada.
+- Settings publicadas somente em `/opt/rv-v2/app`; `collectstatic` copiou 188
+  assets no primeiro passe e `findstatic` confirmou `images/favicon.ico` de
+  `app/static` e `lab-static/lab.mjs` de `analytics_lab/assets`. Ambos respondem
+  HTTP 200; o hash do módulo coletado corresponde ao bundle versionado.
+- A repetição final dos três cenários foi iniciada, mas a janela Playwright
+  permaneceu no login e expirou após 300 s. Ficou registrada como dependente da
+  autenticação manual nessa janela; saúde do serviço e verificações locais
+  permaneceram aprovadas.
