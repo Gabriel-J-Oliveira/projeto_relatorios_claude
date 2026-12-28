@@ -2926,15 +2926,17 @@ async function init(){
       restoreIntegratedRoute();
       icons();
     }
-    const source=integrated?dashboardRowsFor('operational').catch(()=>null):null;
-    const financeSource=integrated?dashboardRowsFor('financial').catch(()=>null):null;
+    const loadDashboard=integrated&&state.workspace==='dashboard';
+    if(integrated&&!loadDashboard)dashboardRefreshPending=true;
+    const source=loadDashboard?dashboardRowsFor('operational').catch(()=>null):null;
+    const financeSource=loadDashboard?dashboardRowsFor('financial').catch(()=>null):null;
     const r=await fetch(geoAsset('catalog.json'));if(!r.ok)throw new Error('catálogo');
     geo=await r.json();
     if(integrated){
-      const operational=await source;
+      const operational=source?await source:null;
       rows=operational||[];
       state.geo.metric='km';
-      if(!operational){$('error').hidden=false;$('error').textContent='Indicadores operacionais indisponíveis.';}
+      if(source&&!operational){$('error').hidden=false;$('error').textContent='Indicadores operacionais indisponíveis.';}
       labels={};
       const codes=new Map();
       for(const [code,uf,name,,,cities] of geo){
@@ -2943,7 +2945,7 @@ async function init(){
       }
       for(const row of rows)row.state=codes.get(row.uf)||'Não localizado';
       operationalReady=Array.isArray(operational);
-      operationalLoaded=true;
+      operationalLoaded=Boolean(source);
     }else{
       ({rows,labels}=generate(geo));rows.push(...local.get(draftKey,[]));
     }
@@ -2956,7 +2958,7 @@ async function init(){
     const destination=location.hash.slice(1);
     if(integrated){
       if(state.workspace==='dashboard')navigate(state.page);
-      financeSource.then(financial=>{
+      financeSource?.then(financial=>{
         if(dashboardRefreshVersion)return;
         mergeFinancialRows(financial);
         if(!financeReady)return;
