@@ -8,7 +8,8 @@
   "scripts": {
     "test:lab:unit": "node --test analytics_lab/test_data.mjs analytics_lab/test_finance.mjs analytics_lab/test_chart_styles.mjs analytics_lab/test_metric_spotlight.mjs",
     "smoke:lab:visual": "node scripts/run-analytics-lab-smoke.cjs",
-    "install:playwright-browser": "playwright install chromium"
+    "install:playwright-browser": "playwright install chromium",
+    "perf:rv-v2": "node analytics_lab/test_perf03_browser.cjs"
   },
   "devDependencies": {
     "playwright": "1.63.0"

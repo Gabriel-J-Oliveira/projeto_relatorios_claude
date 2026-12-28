@@ -16,6 +16,7 @@ venv/
 .venv/
 node_modules/
 artifacts/playwright/
+artifacts/perf-03/
 playwright-report/
 test-results/
 

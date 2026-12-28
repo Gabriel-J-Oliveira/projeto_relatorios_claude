@@ -5,6 +5,18 @@ const { chromium } = require('playwright');
 const { randomUUID } = require('node:crypto');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const fs = require('node:fs');
+const perfRequests = [];
+const perfTracePath = process.env.RV_V2_PERF_TRACE_PATH;
+const perfNow = () => Number(process.hrtime.bigint()) / 1e6;
+function logPerf(method, value, elapsedMs, status, bytes = null) {
+  if (!perfTracePath) return;
+  try { const u = new URL(value); if (u.origin !== base.origin) return;
+    const route = u.pathname.replace(/\/(travel|review)\/\d+(?=\/)/g, '/$1/:id')
+      .replace(/\/anexos\/\d+(?=\/)/g, '/anexos/:id');
+    perfRequests.push({ method, path: route, elapsedMs: Number(elapsedMs.toFixed(1)), status,
+      bytes: Number(bytes) || null }); } catch {}
+}
 
 const base = new URL(process.env.RV_V2_TEST_URL || 'http://127.0.0.1:8187/');
 const username = process.env.RV_V2_TEST_USERNAME || 'browser-fixture';
@@ -20,6 +32,13 @@ const url = path => new URL(path, base).href;
 async function login(browser) {
   const page = await browser.newPage({ reducedMotion: 'reduce', ignoreHTTPSErrors:publishedHomol });
   page.setDefaultTimeout(10000);
+  const starts = new WeakMap();
+  page.on('request', request => starts.set(request, perfNow()));
+  page.on('response', response => {
+    const start = starts.get(response.request());
+    if (start != null) logPerf(response.request().method(), response.url(), perfNow() - start,
+      response.status(), response.headers()['content-length']);
+  });
   // Do not load external assets or follow a login redirect outside this fixture.
   await page.route('**/*', route => new URL(route.request().url()).origin === base.origin
     ? route.continue() : route.abort());
@@ -48,7 +67,17 @@ async function json(response) {
   return data;
 }
 
-const get = (page, path) => page.request.get(url(api + path)).then(json);
+async function getMeasured(page, endpoint, method = 'GET', options = {}) {
+  const start = perfNow();
+  const response = await page.request.get(endpoint, options);
+  logPerf(method, endpoint, perfNow() - start, response.status(), response.headers()['content-length']);
+  return response;
+}
+
+const get = async (page, path) => {
+  const endpoint = url(api + path), response = await getMeasured(page, endpoint);
+  return json(response);
+};
 
 function waitPost(page, path) {
   return page.waitForResponse(response => response.request().method() === 'POST' &&
@@ -105,7 +134,8 @@ async function seedReport(page, action) {
   const title = 'RV-V2-E2E ' + randomUUID().slice(0, 8), day = '2025-12-16';
   const ids = selected.map(client => client.id).join(',');
   const csrf = await page.evaluate(() => window.LAB_BOOTSTRAP.csrfToken);
-  const response = await page.request.post(url(api + 'travel/create/'), {
+  const createEndpoint = url(api + 'travel/create/'), createStart = perfNow();
+  const response = await page.request.post(createEndpoint, {
     maxRedirects: 0,
     headers: {
       'X-CSRFToken': csrf, 'X-Requested-With': 'XMLHttpRequest',
@@ -128,6 +158,7 @@ async function seedReport(page, action) {
       'trechos-TOTAL_FORMS': '0', 'trechos-INITIAL_FORMS': '0',
     },
   });
+  logPerf('POST', createEndpoint, perfNow() - createStart, response.status(), response.headers()['content-length']);
   return json(response);
 }
 
@@ -206,7 +237,7 @@ test('review persists partial value, removal, restoration, allocation, approval 
     assert(consultation.data.documents.some(file => file.label === 'PDF interno'));
     assert(consultation.data.documents.some(file => file.label === 'ZIP de clientes'));
     for (const document of consultation.data.documents) {
-      const response = await page.request.get(new URL(document.url, base).href);
+      const response = await getMeasured(page, new URL(document.url, base).href);
       assert.equal(response.status(), 200, document.label);
       assert.match(response.headers()['content-type'], /pdf|zip/i,
         `${document.label}: ${document.url} -> ${response.url()} HTTP ${response.status()} ${response.headers()['content-type']}`);
@@ -290,7 +321,7 @@ test('editor recovers autosave across steps and persists the receipt independent
     const download = preview.getByRole('link', { name: 'Baixar' });
     const href = await download.getAttribute('href');
     assert.equal(href, file.download);
-    const fileResponse = await page.request.get(new URL(href, base).href);
+    const fileResponse = await getMeasured(page, new URL(href, base).href);
     assert.equal(fileResponse.status(), 200);
     assert.match(fileResponse.headers()['content-disposition'], /attachment/i);
     assert.deepEqual(await fileResponse.body(), png);
@@ -324,8 +355,15 @@ test('editor recovers autosave across steps and persists the receipt independent
     const after = (await get(page, travel + 'edit/')).data.report.despesas[0];
     assert.equal(after.id, expense.id);
     assert.deepEqual(after.files, []);
-    assert.equal((await page.request.get(new URL(href, base).href)).status(), 404);
+    assert.equal((await getMeasured(page, new URL(href, base).href)).status(), 404);
   } finally {
     await browser.close();
+  }
+});
+
+test.after(() => {
+  if (perfTracePath) {
+    fs.mkdirSync(require('node:path').dirname(perfTracePath), { recursive: true });
+    fs.writeFileSync(perfTracePath, JSON.stringify({ generatedAt: new Date().toISOString(), requests: perfRequests }, null, 2));
   }
 });
