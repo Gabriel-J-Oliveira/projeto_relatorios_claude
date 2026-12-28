@@ -89,9 +89,16 @@ def valor_km_cliente_contratual(cliente):
 
 def clientes_do_trecho(trecho):
     """Clientes do próprio trecho, com fallback legado somente para cliente único."""
+    prefetch_cache = getattr(trecho, "_prefetched_objects_cache", {})
+    vinculos_prefetched = prefetch_cache.get("clientes_vinculados")
+    vinculos = (
+        vinculos_prefetched
+        if vinculos_prefetched is not None
+        else trecho.clientes_vinculados.select_related("cliente").all()
+    )
     vinculados = [
         vinculo.cliente
-        for vinculo in trecho.clientes_vinculados.select_related("cliente").all()
+        for vinculo in vinculos
     ]
     if vinculados:
         por_id = {cliente.pk: cliente for cliente in vinculados}
@@ -186,9 +193,16 @@ def ratear_km_trecho(km, clientes):
 
 def rateios_efetivos_trecho(trecho):
     """Retorna a referência canônica e preserva finais manuais persistidos."""
+    prefetch_cache = getattr(trecho, "_prefetched_objects_cache", {})
+    rateios_prefetched = prefetch_cache.get("rateios")
+    rateios = (
+        rateios_prefetched
+        if rateios_prefetched is not None
+        else trecho.rateios.select_related("cliente").all()
+    )
     existentes = {
         rateio.cliente_id: rateio
-        for rateio in trecho.rateios.select_related("cliente").all()
+        for rateio in rateios
     }
     rejeitado = bool(
         getattr(trecho, "rejeitado", False)

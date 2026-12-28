@@ -37,7 +37,13 @@ const routeCases = [
 ];
 
 const now = () => Number(process.hrtime.bigint()) / 1e6;
-const safePath = value => { try { return new URL(value).pathname; } catch { return String(value); } };
+const safePath = value => {
+  try {
+    const url = new URL(value);
+    const detail = url.pathname.endsWith('/api/dashboard/') ? url.searchParams.get('detail') : null;
+    return url.pathname + (detail && ['operational', 'financial', 'items'].includes(detail) ? `?detail=${detail}` : '');
+  } catch { return String(value); }
+};
 const percentile = (values, p) => {
   if (values.length < 5) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -359,6 +365,16 @@ async function main() {
       return { usableMs: Number((now() - start).toFixed(1)), route: new URL(page.url()).hash };
     });
 
+    for (const tab of ['expenses', 'clients', 'explorer']) {
+      await sampleOperation(browser, `Dashboard · aba individual · ${tab}`, async page => {
+        await navigationOperation(page, 'overview', 'dashboard');
+        const started = now();
+        await page.locator(`#view-${tab}-tab`).click();
+        await page.locator(`#content[data-page="${tab}"][aria-busy="false"]`).waitFor({ timeout: 45000 });
+        return { usableMs: Number((now() - started).toFixed(1)), target: tab };
+      });
+    }
+
     await sampleOperation(browser, 'Relatórios · pesquisa e paginação', async page => {
       await navigationOperation(page, 'reports', 'reports');
       const started = now();
@@ -416,6 +432,31 @@ async function main() {
       const dark = page.locator('#appearance-panel [data-appearance-theme="dark"]');
       await dark.click();
       return { usableMs: Number((now() - start).toFixed(1)), paletteCount: await page.locator('#appearance-palettes input[name="appearance-palette"]').count() };
+    });
+
+    for (const theme of ['dark', 'light']) {
+      await sampleOperation(browser, `Aparência · tema individual · ${theme}`, async page => {
+        await navigationOperation(page, 'overview', 'dashboard');
+        await page.locator('#appearance').click();
+        await page.locator('#appearance-panel').waitFor({ state: 'visible' });
+        const started = now();
+        await page.locator(`#appearance-panel [data-appearance-theme="${theme}"]`).click();
+        await page.waitForFunction(expected => document.documentElement.dataset.theme === expected, theme, { timeout: 15000 });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        return { usableMs: Number((now() - started).toFixed(1)), theme };
+      });
+    }
+    await sampleOperation(browser, 'Aparência · paleta individual', async page => {
+      await navigationOperation(page, 'overview', 'dashboard');
+      await page.locator('#appearance').click();
+      await page.locator('#appearance-panel').waitFor({ state: 'visible' });
+      const started = now();
+      const palette = page.locator('#appearance-palettes input[name="appearance-palette"]:not(:checked)').first();
+      const current = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
+      await palette.check({ force: true });
+      await page.waitForFunction(previous => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() !== previous, current, { timeout: 15000 });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      return { usableMs: Number((now() - started).toFixed(1)), palette: await palette.inputValue() };
     });
 
     await sampleOperation(browser, 'Navegação prolongada · 20 ciclos', async page => {

@@ -13,6 +13,7 @@ from relatorios.services.autorizacao_service import usuario_pode_ver_dados_finan
 from relatorios.services.permissoes_service import CodigoPermissao, usuario_tem_permissao
 from relatorios.services.dashboard_service import filtros_dashboard, get_dashboard_queryset
 from relatorios.services.km_financeiro_service import clientes_do_trecho, ratear_km_trecho
+from relatorios.services.politica_valor_service import cache_valor_km_control_sul_na_operacao
 
 
 def cents(amount):
@@ -20,6 +21,11 @@ def cents(amount):
 
 
 def dashboard_rows(user, *, financial=False):
+    with cache_valor_km_control_sul_na_operacao():
+        yield from _dashboard_rows(user, financial=financial)
+
+
+def _dashboard_rows(user, *, financial=False):
     filters = filtros_dashboard(user, {})
     filters.update(data_inicio=None, data_fim=None)
     reports = get_dashboard_queryset(user, filters).select_related(

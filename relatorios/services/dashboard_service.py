@@ -28,6 +28,9 @@ from relatorios.services.autorizacao_service import (
 )
 from relatorios.services.permissoes_service import motor_central_ativo_para
 from relatorios.services.km_financeiro_service import rateios_efetivos_trecho
+from relatorios.services.politica_valor_service import (
+    cache_valor_km_control_sul_na_operacao,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -396,6 +399,11 @@ def _dashboard_cache_ttl():
 
 
 def get_dashboard_data(user, params):
+    with cache_valor_km_control_sul_na_operacao():
+        return _get_dashboard_data(user, params)
+
+
+def _get_dashboard_data(user, params):
     filtros = filtros_dashboard(user, params)
     cache_key = _dashboard_cache_key(user, filtros)
     cached = cache.get(cache_key)

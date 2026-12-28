@@ -1,6 +1,8 @@
 import logging
 import re
 import unicodedata
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -19,6 +21,23 @@ from relatorios.models import (
 
 
 logger = logging.getLogger(__name__)
+
+_valor_km_control_sul_cache = ContextVar("valor_km_control_sul_cache", default=None)
+
+
+@contextmanager
+def cache_valor_km_control_sul_na_operacao():
+    """Memoiza leituras da tarifa apenas durante uma operação síncrona."""
+    cache = _valor_km_control_sul_cache.get()
+    if cache is not None:
+        yield
+        return
+
+    token = _valor_km_control_sul_cache.set({})
+    try:
+        yield
+    finally:
+        _valor_km_control_sul_cache.reset(token)
 
 TIPOS_DESPESA_SEM_POLITICA = {TipoDespesa.PASSAGEM, TipoDespesa.TRANSPORTE}
 TIPOS_DESPESA_POLITICA_POR_TECNICO = {
@@ -291,10 +310,20 @@ def resolver_politica_despesa(
 
 
 def valor_km_control_sul(data=None):
-    politica = _buscar_chave("VALOR_KM_CONTROLSUL", data or timezone.localdate())
-    if politica and politica.valor_km:
-        return _money(politica.valor_km) or Decimal("1.35")
-    return Decimal("1.35")
+    data = data or timezone.localdate()
+    cache = _valor_km_control_sul_cache.get()
+    if cache is not None and data in cache:
+        return cache[data]
+
+    politica = _buscar_chave("VALOR_KM_CONTROLSUL", data)
+    valor = (
+        _money(politica.valor_km) or Decimal("1.35")
+        if politica and politica.valor_km
+        else Decimal("1.35")
+    )
+    if cache is not None:
+        cache[data] = valor
+    return valor
 
 
 def resolver_politica_corporativa(*, modalidade, data, empresa_grupo=""):
