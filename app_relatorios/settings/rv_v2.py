@@ -43,6 +43,7 @@ SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 USE_X_FORWARDED_HOST = True
 STATIC_URL = f"{FORCE_SCRIPT_NAME}/static/"
 STATIC_ROOT = Path(os.environ.get("RV_V2_STATIC_ROOT", "/opt/rv-v2/staticfiles"))
+STATICFILES_DIRS = [BASE_DIR / "static", BASE_DIR / "analytics_lab" / "assets"]
 MEDIA_URL = f"{FORCE_SCRIPT_NAME}/media/"
 MEDIA_ROOT = Path(os.environ.get("RV_V2_MEDIA_ROOT", "/var/lib/rv-v2/media"))
 ANEXOS_URL = f"{FORCE_SCRIPT_NAME}/anexos/"

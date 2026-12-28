@@ -24,14 +24,14 @@ async function addCookie(context){
     path:'/rv-v2/',secure:true,httpOnly:true,sameSite:'Lax'}]);
   return true;
 }
-async function authenticate(page){
+async function authenticate(page,target='overview'){
   const injected=await addCookie(page.context());
-  if(injected){await page.goto(new URL('analytics-lab/#overview',base).href);return;}
+  if(injected){await page.goto(new URL(`analytics-lab/#${target}`,base).href);return;}
   if(process.env.RV_V2_E2E_MANUAL_AUTH==='1'){
     assert(homol,'Manual authentication is restricted to the authorized RV-v2 homol target.');
     if(manualAuthFailure)throw new Error('A autenticação manual inicial falhou; os demais casos protegidos foram encerrados sem repetir o login.');
     const loginUrl=new URL('login/',base);
-    loginUrl.searchParams.set('next','/rv-v2/analytics-lab/#overview');
+    loginUrl.searchParams.set('next',`/rv-v2/analytics-lab/#${target}`);
     await page.goto(loginUrl.href);
     console.log('Aguardando autenticação manual no navegador de homologação. Nenhuma credencial será lida pelo runner.');
     try {
@@ -67,13 +67,15 @@ async function measure(page){
   });
 }
 async function runCase(group,name,callback){
+  const selected=(process.env.RV_V2_E2E_ONLY||'').split(',').map(value=>value.trim()).filter(Boolean);
+  if(selected.length&&!selected.includes(name))return;
   const record={group,name,status:'pass',started:new Date().toISOString(),errors:[],failedRequests:[],httpFailures:[],metrics:{}};
   const context=await browser.newContext({viewport:{width:1440,height:900},ignoreHTTPSErrors:homol});
   const page=await context.newPage();
   await page.addInitScript(()=>{window.__qaLcp=null;new PerformanceObserver(list=>{for(const entry of list.getEntries())window.__qaLcp=Math.round(entry.startTime)}).observe({type:'largest-contentful-paint',buffered:true});});
   await context.tracing.start({screenshots:true,snapshots:true,sources:false});
   page.on('pageerror',error=>record.errors.push(error.message));
-  page.on('console',message=>{if(message.type()==='error')record.errors.push(message.text());});
+  page.on('console',message=>{if(message.type()==='error')record.errors.push({text:message.text(),url:message.location().url?safeUrl(message.location().url):''});});
   page.on('requestfailed',request=>record.failedRequests.push({url:safeUrl(request.url()),reason:request.failure()?.errorText||'failed'}));
   page.on('response',response=>{if(response.status()>=400)record.httpFailures.push({url:safeUrl(response.url()),status:response.status()});});
   try{
@@ -84,6 +86,8 @@ async function runCase(group,name,callback){
     assert.deepEqual(record.httpFailures,[],'Browser received unsuccessful HTTP responses.');
   }catch(error){
     record.status='fail';record.error=error.stack||String(error);
+    try{record.resourceFailures=await page.evaluate(()=>performance.getEntriesByType('resource')
+      .filter(entry=>entry.responseStatus>=400).map(entry=>({url:new URL(entry.name).origin+new URL(entry.name).pathname,status:entry.responseStatus})));}catch{}
     const stem=`${String(results.length+1).padStart(2,'0')}-${name.toLowerCase().replace(/[^a-z0-9]+/g,'-')}`;
     try{await page.screenshot({path:path.join(output,stem+'.png'),fullPage:true});record.screenshot=stem+'.png';}catch{}
     try{await context.tracing.stop({path:path.join(output,stem+'.zip')});record.trace=stem+'.zip';}catch{}
@@ -96,7 +100,7 @@ async function runCase(group,name,callback){
 function writeReport(){
   const groups=new Map();for(const item of results){if(!groups.has(item.group))groups.set(item.group,[]);groups.get(item.group).push(item);}
   const passed=results.filter(item=>item.status==='pass').length,failed=results.length-passed;
-  const cards=[...groups].map(([group,items])=>`<section><h2>${html(group)}</h2>${items.map(item=>`<article class="${item.status}"><h3>${item.status==='pass'?'✓':'✕'} ${html(item.name)}</h3><p>${html(JSON.stringify(item.metrics))}</p>${item.errors.length?`<pre>${html(item.errors.join('\n'))}</pre>`:''}${item.failedRequests.length?`<pre>Falhas de rede: ${html(JSON.stringify(item.failedRequests))}</pre>`:''}${item.httpFailures.length?`<pre>HTTP: ${html(JSON.stringify(item.httpFailures))}</pre>`:''}${item.error?`<details open><summary>Resultado esperado versus obtido</summary><pre>${html(item.error)}</pre></details>`:''}${item.screenshot?`<p><a href="${html(item.screenshot)}">Screenshot</a> · <a href="${html(item.trace)}">Trace</a></p>`:''}</article>`).join('')}</section>`).join('');
+  const cards=[...groups].map(([group,items])=>`<section><h2>${html(group)}</h2>${items.map(item=>`<article class="${item.status}"><h3>${item.status==='pass'?'✓':'✕'} ${html(item.name)}</h3><p>${html(JSON.stringify(item.metrics))}</p>${item.errors.length?`<pre>${html(JSON.stringify(item.errors,null,2))}</pre>`:''}${item.resourceFailures?.length?`<pre>Recursos HTTP: ${html(JSON.stringify(item.resourceFailures))}</pre>`:''}${item.failedRequests.length?`<pre>Falhas de rede: ${html(JSON.stringify(item.failedRequests))}</pre>`:''}${item.httpFailures.length?`<pre>HTTP: ${html(JSON.stringify(item.httpFailures))}</pre>`:''}${item.error?`<details open><summary>Resultado esperado versus obtido</summary><pre>${html(item.error)}</pre></details>`:''}${item.screenshot?`<p><a href="${html(item.screenshot)}">Screenshot</a> · <a href="${html(item.trace)}">Trace</a></p>`:''}</article>`).join('')}</section>`).join('');
   const document=`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>RV-v2 · QA-01</title><style>body{font:15px system-ui;max-width:1050px;margin:2rem auto;padding:0 1rem;background:#f5f7fa;color:#182430}h1{margin-bottom:.25rem}.summary{color:#536575}section{margin:2rem 0}article{background:white;border:1px solid #dbe2e9;border-left:5px solid #22865a;border-radius:8px;padding:1rem;margin:.7rem 0}.fail{border-left-color:#c43f43}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7fa;padding:.7rem;border-radius:6px}a{color:#145a91}</style><h1>Homologação automatizada RV-v2</h1><p class="summary">${html(new Date().toISOString())} · ${passed} aprovados · ${failed} falhos · ${html(base.origin+base.pathname)}</p>${cards}</html>`;
   fs.writeFileSync(path.join(output,'index.html'),document);
   fs.writeFileSync(path.join(output,'results.json'),JSON.stringify(results,null,2));
@@ -118,8 +122,7 @@ async function main(){
   await runCase('Carregamento sob demanda','Rotas internas não iniciam datasets do Dashboard',async(page,record)=>{
     const requested=[];
     page.on('request',request=>{if(request.url().includes('/api/dashboard/')&&request.url().includes('detail='))requested.push(safeUrl(request.url()));});
-    await authenticate(page);
-    await page.goto(new URL('analytics-lab/#reports',base).href);
+    await authenticate(page,'reports');
     await page.locator('#reports-workspace').waitFor();
     assert.deepEqual(requested,[],'Dashboard datasets were fetched before the user opened Dashboard.');
     await page.locator('#navigation [data-action="workspace:dashboard"]').click();
@@ -132,13 +135,12 @@ async function main(){
     await page.goto(new URL('analytics-lab/#reports',base).href);
     await page.locator('#reports-workspace').waitFor();
     await page.getByRole('button',{name:'Novo relatório'}).click();
+    await page.locator('#draft-dialog[open]').waitFor();
     await page.locator('[data-action="create-menu-submenu"]').click();
     for(const action of ['food','hotel','parking','uber','km'])
-      await page.locator(`[data-action="create-flow:casual-${action}"]`).waitFor();
+      await page.locator(`[data-action="create-flow:casual-${action}"]:visible`).waitFor();
     await page.keyboard.press('Escape');
-    await page.getByRole('button',{name:'Novo relatório'}).click();
-    await page.locator('[data-action="create-menu-submenu"]').click();
-    await page.locator('[data-action="create-flow:partners"]').waitFor();
+    await page.locator('[data-action="create-flow:partners"]:visible').waitFor();
   });
   await runCase('Administração e permissões','Telas protegidas disponíveis no bootstrap',async(page)=>{
     await authenticate(page);

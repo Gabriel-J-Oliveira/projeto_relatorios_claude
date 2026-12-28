@@ -2,55 +2,59 @@
 
 ## Base e integração
 
-- Base funcional: `codex/di-04f-integration` (`29d1401`), correspondente à
-  integração corporativa publicada no serviço isolado `rv-v2`.
-- QA-01: `codex/qa-01` (`aaa5bd7`), incorporada em `50430e6`. Inclui o runner
-  Playwright, relatório HTML e fallback compatível com os tipos de comprovante
-  corporativo no serializer do Dashboard.
-- DI-04E.1: `codex/di-04e1-corporate-integrity` (`85245f1`), incorporada em
-  `d302903`. Inclui snapshot financeiro corporativo versionado e migration
+- Base funcional: `codex/di-04f-integration` (`29d1401`), publicada no serviço
+  isolado `rv-v2`.
+- QA-01 (`codex/qa-01`, `aaa5bd7`) integrada em `50430e6`, com runner
+  Playwright, relatório HTML e fallback de comprovantes corporativos.
+- DI-04E.1 (`codex/di-04e1-corporate-integrity`, `85245f1`) integrada em
+  `d302903`, incluindo snapshot financeiro corporativo e migration
   `0071_snapshot_financeiro_corporativo`.
-- Correções visuais DI-04F que ainda estavam no checkout de trabalho foram
-  transferidas para a worktree isolada QA-02; não foram alterados os arquivos
-  nem o checkout daquela sessão.
-- `origin/main` aponta para `27db531` e não é ancestral da base RV-v2. A
-  comparação mostra remoções extensas de módulos e arquivos da V2. Não foi
-  mesclada, pois substituiria a linha funcional de homologação por uma base
-  divergente e removeria o escopo a preservar.
-- A revisão publicada deve ser identificada pelo SHA e pelo conteúdo servido,
-  não apenas pelo texto histórico de `/opt/rv-v2/REVISION`.
+- Correções DI-04F da worktree independente foram transferidas sem alterar
+  aquele checkout.
+- `origin/main` (`27db531`) não é ancestral da base RV-v2 e sua integração
+  removeria módulos V2. Não foi mesclada.
 
 ## Validação local
 
-- `manage.py check` com settings SQLite isolado: aprovado.
-- Testes Django corporativos e Analytics Lab: 48 aprovados, 3 skips esperados
-  (coberturas específicas de PostgreSQL/WeasyPrint indisponíveis no Windows).
-- `npm run test:lab:unit`: 35/35 aprovados.
-- `node --check` nos runners QA-01 e integrado e nos módulos JS alterados:
-  aprovado.
-- `makemigrations --check --dry-run`: sem alterações de modelo. A checagem de
-  histórico PostgreSQL local não foi possível porque não há PostgreSQL local.
-- `git diff --check`: aprovado.
+- Django: 48 testes aprovados, 3 skips esperados (dependências de
+  PostgreSQL/WeasyPrint específicas do Linux).
+- Analytics Lab unit: 35/35 aprovados.
+- `manage.py check`, verificações JS, `makemigrations --check --dry-run` e
+  `git diff --check`: aprovados; sem alterações de modelo.
 
 ## Homologação autenticada
 
-O runner existente é `analytics_lab/test_qa01_browser.cjs`; o caso de escrita
-usa `test_integrated_review_browser.cjs` e exige login autorizado e a flag de
-escrita explícita para o host RV-v2. Ele mantém cookies apenas em memória e
-produz `artifacts/playwright/qa-01/index.html`, `results.json` e evidências de
-falha.
+- A primeira rodada Playwright passou pelos indicadores do Dashboard e pelo
+  fluxo financeiro integrado: aprovação parcial, rateio, snapshots, anexos,
+  PDFs/ZIP e limpeza de teste. O Dashboard não retornou HTTP 500.
+- Os registros E2E 342 e 343, criados nessa rodada em `rv_v2_homol`, foram
+  removidos pelo comando restrito `limpar_relatorios_e2e --confirmar`; a
+  verificação subsequente `--dry-run` encontrou zero registros. Nenhum registro
+  importado da produção ou inserido manualmente foi alvo da limpeza.
+- Três cenários restantes revelaram um erro de expectativa do runner (rota
+  inicial de lazy loading), outro estado de menu (modalidade) e um asset real
+  ausente (`/rv-v2/static/images/favicon.ico`). O runner foi ajustado para
+  iniciar na rota observada, testar o submenu aberto e capturar URLs de falhas
+  sanitizadas. A repetição final deve ser feita após nova sessão autenticada.
+- O asset ausente decorre da falta de `BASE_DIR/static` em `STATICFILES_DIRS`
+  das settings isoladas. A correção foi adicionada às settings da RV-v2, sem
+  alterar a V1.
 
-Os relatórios criados pelo caso integrado usam o prefixo `RV-V2-E2E`. A
-limpeza é restrita a `rv_v2_homol` pelo comando
-`limpar_relatorios_e2e --confirmar`; o wrapper do host executa a limpeza mesmo
-se o Node sair com erro. Após uma execução do runner Playwright na estação, a
-mesma limpeza restrita deve ser executada no host em bloco de finalização, e
-os IDs/contagem devem ser verificados antes/depois. Não se deve usar a limpeza
-em outra base.
+O runner é `analytics_lab/test_qa01_browser.cjs`; o caso de escrita usa
+`test_integrated_review_browser.cjs`. A autenticação é mantida apenas em
+memória. O filtro `RV_V2_E2E_ONLY` permite repetir somente cenários afetados.
 
 ## Publicação
 
-Preencher esta seção com o SHA implantado, backup, migrations, health checks,
-ativos servidos e resultado do runner autenticado após a publicação. Não
-considerar a homologação automatizada concluída antes dessa validação.
-
+- Banco isolado: `rv_v2_homol`; migration `0071_snapshot_financeiro_corporativo`
+  aplicada somente nele.
+- Backup pré-publicação do banco:
+  `/opt/rv-v2/backups/rv-v2-pre-qa02-db-20261228T134931Z.dump`.
+- Backup pré-publicação do código:
+  `/opt/rv-v2/backups/rv-v2-pre-qa02-code-20261228T135117Z.tar.gz`.
+- Aplicação publicada antes das correções QA: `b983d1774d095d0897029c3722a5e052f442aeaf`.
+- `rv-v2.service` ativo; login GET 200, acesso não autenticado ao Lab 302 e
+  assets Lab sob `/rv-v2/static/` 200. Configuração AD e ERP produtivo
+  permaneceram intocados.
+- Próximo deploy deve publicar as settings estáticas corrigidas, executar
+  `collectstatic` no ambiente RV-v2 e confirmar o favicon e a rodada direcionada.
