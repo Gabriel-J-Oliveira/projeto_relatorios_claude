@@ -21,7 +21,7 @@ No Admin, falha documental e envio incerto têm ações distintas. A segunda inf
 
 Migration `0072_perf05_durable_finalization` deve ser aplicada exclusivamente ao banco `rv_v2_homol`, após dump validado. Ela copia os snapshots atuais para versão 1 sem criar notificações retroativas e instala trigger PostgreSQL de imutabilidade. O gatilho só aceita remoção na rotina E2E confirmada, dentro da conexão da homologação.
 
-O worker é definido por `deploy/rv-v2/rv-v2-finalization-worker.service`. Usa `app_relatorios.settings.rv_v2`, que mantém `django.core.mail.backends.locmem.EmailBackend`; não envia e-mails reais. Antes de operar, instalar a unidade, executar `systemctl daemon-reload`, habilitar/iniciar e acompanhar `journalctl -u rv-v2-finalization-worker` e `manage.py finalization_queue_status --check --recent 20`.
+O worker é definido por `deploy/rv-v2/rv-v2-finalization-worker.service` e usa o mesmo módulo privado de settings já configurado no serviço web via `PYTHONPATH=/etc/rv-v2`, sem editar esse arquivo nem o drop-in de autenticação. O backend de e-mail da configuração V2 permanece `django.core.mail.backends.locmem.EmailBackend`; não envia e-mails reais. Antes de operar, instalar a unidade, executar `systemctl daemon-reload`, habilitar/iniciar e acompanhar `journalctl -u rv-v2-finalization-worker` e `manage.py finalization_queue_status --check --recent 20`.
 
 O worker grava PDFs/ZIPs no storage privado configurado pela V2. Nunca publicar as URLs de arquivo nem mudar a configuração de storage para tornar os documentos públicos.
 
