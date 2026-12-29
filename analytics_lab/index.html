@@ -34,6 +34,13 @@
   <script type="module" src="lab-static/lab.mjs?v=76"></script>
 </head>
 <body>
+  <script>try {
+    if (location.pathname === '/rv-v2/analytics-lab/' && sessionStorage.getItem('rv-v2:entry')) {
+      const sweep = document.createElement('script');
+      sweep.src = 'lab-static/entry-sweep.js';
+      document.head.append(sweep);
+    }
+  } catch { /* Storage is optional. */ }</script>
   <div class="shell">
     <aside class="sidebar">
       <a class="brand" href="./"><span class="brand-icon"><i data-lucide="chart-no-axes-combined"></i></span><span><strong>Analytics Lab</strong><small>CONTROLSUL / RV</small></span></a>

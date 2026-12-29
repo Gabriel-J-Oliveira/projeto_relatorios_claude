@@ -1,0 +1,75 @@
+{% load static %}
+<style>
+@font-face{font-family:Geist;src:url("{% static 'lab-static/fonts/geist-latin.woff2' %}") format('woff2');font-display:swap}
+*{box-sizing:border-box}
+body{margin:0;background:#010915;color:#f5fbff;font:15px/1.5 Geist,Arial,sans-serif;color-scheme:dark}
+body:before{content:"";position:fixed;inset:0;background:url("{% static 'lab-static/controlsul-sweep.webp' %}") center/cover no-repeat;z-index:-1}
+main{min-height:100svh;display:flex;flex-direction:column;justify-content:space-between;gap:48px;padding:clamp(28px,6vh,72px) 9%}
+.brand{width:186px;filter:brightness(1.58)}
+section{width:min(394px,100%);margin:0 0 0 2%}
+h1{font-size:36px;line-height:1.16;margin:0 0 10px;font-weight:600}
+p{margin:0;color:#b3c2d3}
+form{margin-top:32px}
+label{display:block;margin:20px 0 8px;font-size:14px;font-weight:550}
+.field,button,footer{display:flex;align-items:center;gap:12px}
+.field{height:54px;border:1px solid #abbdd04a;background:#122334b3;border-radius:12px;padding:0 15px;color:#a6bed0;transition:border-color .18s,box-shadow .18s}
+.field:focus-within{border-color:#4fd4ef;box-shadow:0 0 0 3px #38d4ff1a;color:#67d9f4}
+input,button{font:inherit;background:none;border:0;color:inherit;padding:0}
+input{min-width:0;flex:1;height:100%;outline:none}
+input::placeholder{color:#94a6bb}
+button{cursor:pointer;justify-content:center}
+button:focus-visible{outline:3px solid white;outline-offset:3px}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#reveal{width:38px;height:44px;margin-right:-8px}
+#reveal:hover{color:white}
+#access{background:linear-gradient(110deg,#70e5fa,#23c1ec);color:#002337;width:100%;height:54px;border-radius:12px;font-weight:650;margin-top:28px;box-shadow:inset 0 1px #ffffff82,0 6px 26px #008fd324;transition:filter .2s}
+#access:hover{filter:brightness(1.09)}
+#access svg{transition:transform .25s}
+#access:hover svg{transform:translateX(4px)}
+footer{color:#96acbf;font-size:13px;gap:8px}
+footer svg{width:16px}
+.notice{padding:12px 15px;margin-top:18px;background:#172e42;border-radius:10px}
+[role=alert]{background:#401d2c;color:#ffd1d4}
+@media(max-aspect-ratio:3/2){body:before{background-size:100% auto;background-position:50% 47%;mask-image:linear-gradient(transparent,black 22%,black 78%,transparent)}main{padding-inline:6%}section{margin:0;width:min(40vw,380px)}}
+@media(max-width:850px),(max-aspect-ratio:1/1){
+ main{padding:32px max(24px,calc((100% - 390px)/2));gap:40px}
+ section{width:100%;margin:0}h1{font-size:30px}.brand{width:160px}
+ body:before{background-size:cover;background-position:65% center;opacity:.32;mask-image:linear-gradient(black,transparent 47%,#0005)}
+ .field{background:#0c1a29}input{font-size:16px}
+}
+@media(max-height:560px){
+ main{padding-block:16px;gap:16px}form{margin-top:14px}label{margin:10px 0 5px}
+ #access{margin-top:16px;height:46px}.field{height:46px}h1{font-size:27px;margin-bottom:4px}
+}
+button[hidden]{display:none}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<main>
+  <img class="brand" src="{% static 'lab-static/controlsul-wordmark.webp' %}" alt="Controlsul" width="186" height="33" style="height:auto">
+  <section aria-labelledby="title">
+    <h1 id="title">Relatórios de viagem</h1>
+    <p>Entre com sua conta Controlsul.</p>
+    {% if form.errors %}<div class="notice" role="alert">Usuário ou senha inválidos.</div>{% endif %}
+    {% if csrf_refresh_message %}<div class="notice" role="status">{{ csrf_refresh_message }}</div>{% endif %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ next }}">
+      <label for="{{ form.username.id_for_label }}">Usuário</label>
+      <div class="field">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"/></svg>
+        <input id="{{ form.username.id_for_label }}" name="{{ form.username.html_name }}" autocomplete="username" placeholder="Seu usuário" required autofocus>
+      </div>
+      <label for="{{ form.password.id_for_label }}">Senha</label>
+      <div class="field">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/></svg>
+        <input type="password" id="{{ form.password.id_for_label }}" name="{{ form.password.html_name }}" autocomplete="current-password" placeholder="Sua senha" required>
+        <button type="button" id="reveal" aria-label="Mostrar senha" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/><path id="slash" d="M3 3L21 21" visibility="hidden"/></svg>
+        </button>
+      </div>
+      <button id="access" type="submit">Acessar sistema <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+    </form>
+  </section>
+  <footer><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 4 5v7q0 6 8 10 8-4 8-10V5Z M9 12l2 2 4-4"/></svg>Acesso restrito a usuários autorizados</footer>
+</main>
+<script defer src="{% static 'lab-static/entry-sweep.js' %}"></script>
