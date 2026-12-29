@@ -7097,6 +7097,50 @@ class RelatorioTecnicoFlowTests(TestCase):
             self.assertEqual(segunda.status, TarefaFinalizacaoRelatorio.Status.ENVIADO)
             self.assertEqual(payloads[1]["despesas"][0]["valor_solicitado"], "65.00")
 
+    def test_notificacao_snapshot_formata_decimais_json_no_transporte_local(self):
+        from django.core import mail
+        from django.test import override_settings
+
+        from relatorios.services.email_service import (
+            _formatar_moeda,
+            notificar_relatorio_aprovado_snapshot,
+        )
+
+        relatorio = self.criar_relatorio("RT-2026-ASYNC-EMAIL")
+        payload = {
+            "relatorio": {
+                "numero": relatorio.numero,
+                "identificador": relatorio.identificador,
+                "data_inicio": "2026-05-02",
+                "data_fim": "2026-05-03",
+                "tipo_reembolso_label": "Reembolsável",
+                "criado_por": {},
+            },
+            "totais": {"total_solicitado": "125.30", "total_aprovado": "100.25"},
+            "clientes": [],
+            "tecnicos": [{"nome": "Técnico Teste", "email": "tecnico@example.com"}],
+        }
+        self.assertEqual(_formatar_moeda("125.30"), "R$ 125,30")
+        with (
+            override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"),
+            patch("relatorios.services.email_service.get_financeiro_recipients", return_value=[]),
+        ):
+            resultado = notificar_relatorio_aprovado_snapshot(
+                relatorio,
+                payload,
+                b"%PDF-1.7 test",
+                b"PK\\x03\\x04test",
+                "e2e-idempotency-key",
+                1,
+            )
+        self.assertEqual(resultado, 1)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("R$ 100,25", mail.outbox[0].body)
+        self.assertEqual(
+            mail.outbox[0].extra_headers["Message-ID"],
+            "<rv-v2-finalizacao-e2e-idempotency-key@controlsul.local>",
+        )
+
     def test_worker_retry_recovery_and_authorized_uncertain_reprocessing(self):
         from datetime import timedelta
 

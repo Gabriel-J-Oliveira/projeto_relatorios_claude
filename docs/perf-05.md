@@ -15,7 +15,7 @@ Cada tarefa aponta para um snapshot imutável e único. A reabertura cria uma no
 - `failed`: tentativas documentais esgotadas; requer ação autorizada para reprocessar.
 - `uncertain`: worker caiu ou o transporte falhou depois de começar. Não há retry automático, pois o provedor pode ter aceitado a mensagem.
 
-No Admin, falha documental e envio incerto têm ações distintas. A segunda informa que a confirmação manual pode duplicar a notificação. O reprocessamento exige permissão específica, acesso financeiro e visibilidade do relatório; a decisão é registrada no histórico. A chave idempotente identifica a finalização, e o cabeçalho `Message-ID` é determinístico. SMTP não fornece garantia universal de exactly-once; por isso, resultados ambíguos são bloqueados para intervenção humana.
+No Admin, falha documental e envio incerto têm ações distintas. A segunda informa que a confirmação manual pode duplicar a notificação. Erros conhecidos antes da chamada ao transporte ficam como falha reprocessável; somente erro após iniciar o transporte ou queda nessa fase fica incerto. O reprocessamento exige permissão específica, acesso financeiro e visibilidade do relatório; a decisão é registrada no histórico. A chave idempotente identifica a finalização, e o cabeçalho `Message-ID` é determinístico. SMTP não fornece garantia universal de exactly-once; por isso, resultados ambíguos são bloqueados para intervenção humana.
 
 ## Operação isolada RV-v2
 

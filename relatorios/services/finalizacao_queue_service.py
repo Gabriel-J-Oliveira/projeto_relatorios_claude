@@ -204,23 +204,34 @@ def processar_tarefa(tarefa):
         )
     except Exception as exc:
         erro = str(exc)[:4000] or exc.__class__.__name__
+        entrega_incerta = bool(getattr(exc, "delivery_uncertain", False))
         TarefaFinalizacaoRelatorio.objects.filter(pk=tarefa.pk).update(
-            status=TarefaFinalizacaoRelatorio.Status.INCERTO,
+            status=(
+                TarefaFinalizacaoRelatorio.Status.INCERTO
+                if entrega_incerta
+                else TarefaFinalizacaoRelatorio.Status.FALHOU
+            ),
             reservado_em=None,
             worker_id="",
             ultimo_erro=(
                 "Resultado do transporte de email incerto; nao sera repetido automaticamente. "
-                + erro
-            )[:4000],
+                if entrega_incerta
+                else "Falha antes da chamada ao transporte de email. "
+            )[:4000] + erro,
             atualizado_em=timezone.now(),
         )
         logger.exception(
-            "finalizacao_notificacao_incerta tarefa=%s relatorio=%s snapshot=%s",
+            "finalizacao_notificacao_falha tarefa=%s relatorio=%s snapshot=%s incerta=%s",
             tarefa.pk,
             tarefa.relatorio_id,
             tarefa.snapshot_id,
+            entrega_incerta,
         )
-        return TarefaFinalizacaoRelatorio.Status.INCERTO
+        return (
+            TarefaFinalizacaoRelatorio.Status.INCERTO
+            if entrega_incerta
+            else TarefaFinalizacaoRelatorio.Status.FALHOU
+        )
 
     agora = timezone.now()
     TarefaFinalizacaoRelatorio.objects.filter(pk=tarefa.pk).update(

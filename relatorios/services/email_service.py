@@ -1,5 +1,6 @@
 import logging
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urljoin
 
 from django.conf import settings
@@ -22,7 +23,9 @@ logger = logging.getLogger(__name__)
 
 
 class EmailNotificacaoError(Exception):
-    pass
+    def __init__(self, message, *, delivery_uncertain=False):
+        super().__init__(message)
+        self.delivery_uncertain = delivery_uncertain
 
 
 def _parse_snapshot_date(value):
@@ -57,7 +60,10 @@ def _unicos(emails):
 
 
 def _formatar_moeda(valor):
-    valor = valor or 0
+    try:
+        valor = Decimal(str(valor or "0"))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise EmailNotificacaoError("Valor financeiro invalido no snapshot da notificacao.") from exc
     return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
@@ -237,6 +243,7 @@ def enviar_email_base(
         _registrar_email(relatorio, tipo_email, destinatarios, nomes_anexos, erro=erro)
         raise EmailNotificacaoError(erro)
 
+    transport_attempted = False
     try:
         logger.info(
             "email_envio_inicio tipo=%s relatorio=%s destinatarios=%s assunto=%s anexos=%s",
@@ -257,6 +264,7 @@ def enviar_email_base(
             email.attach_alternative(html_corpo, "text/html")
         for nome, conteudo, mimetype in anexos:
             email.attach(nome, conteudo, mimetype)
+        transport_attempted = True
         enviados = email.send(fail_silently=False)
     except Exception as exc:
         logger.exception(
@@ -270,7 +278,10 @@ def enviar_email_base(
         )
         atualizar_email_log(email_log, status=StatusEmailLog.FALHA, erro=exc)
         _registrar_email(relatorio, tipo_email, destinatarios, nomes_anexos, erro=exc)
-        raise EmailNotificacaoError(str(exc)) from exc
+        raise EmailNotificacaoError(
+            str(exc),
+            delivery_uncertain=transport_attempted,
+        ) from exc
 
     logger.info(
         "email_envio_sucesso tipo=%s relatorio=%s destinatarios=%s assunto=%s anexos=%s enviados=%s",
