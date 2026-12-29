@@ -1,4 +1,5 @@
 import logging
+from datetime import date
 from urllib.parse import urljoin
 
 from django.conf import settings
@@ -22,6 +23,15 @@ logger = logging.getLogger(__name__)
 
 class EmailNotificacaoError(Exception):
     pass
+
+
+def _parse_snapshot_date(value):
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
 
 
 def _email_valido(email):
@@ -202,6 +212,7 @@ def enviar_email_base(
     tipo_email="notificacao",
     anexos=None,
     html_corpo=None,
+    headers=None,
 ):
     destinatarios = _unicos(destinatarios)
     anexos = list(anexos or [])
@@ -240,6 +251,7 @@ def enviar_email_base(
             body=corpo,
             from_email=getattr(settings, "DEFAULT_FROM_EMAIL", None),
             to=destinatarios,
+            headers=headers or {},
         )
         if html_corpo:
             email.attach_alternative(html_corpo, "text/html")
@@ -429,6 +441,7 @@ def send_templated_email(
     attachments=None,
     relatorio=None,
     tipo_email="notificacao",
+    headers=None,
 ):
     corpo_texto, corpo_html = render_email_template(template_html, context, template_text)
     logger.info(
@@ -447,6 +460,7 @@ def send_templated_email(
         tipo_email=tipo_email,
         anexos=attachments,
         html_corpo=corpo_html,
+        headers=headers,
     )
 
 
@@ -515,7 +529,7 @@ def notificar_relatorio_rejeitado(relatorio):
     )
 
 
-def _gerar_pdf_interno(relatorio):
+def _gerar_pdf_interno(relatorio, snapshot_payload=None):
     logger.info("Gerando PDF interno para envio por email do relatorio %s.", relatorio.pk)
     try:
         from weasyprint import CSS, HTML
@@ -529,6 +543,7 @@ def _gerar_pdf_interno(relatorio):
         emitido_em,
         usuario_gerador=None,
         avisos_financeiro=[],
+        snapshot_payload=snapshot_payload,
     )
     html = render_to_string(
         "relatorios/pdf/interno.html",
@@ -609,6 +624,64 @@ def enviar_documentos_relatorio_finalizado(relatorio):
 
 def notificar_relatorio_aprovado(relatorio):
     return enviar_documentos_relatorio_finalizado(relatorio)
+
+
+def notificar_relatorio_aprovado_snapshot(
+    relatorio, payload, pdf_interno, zip_clientes, idempotency_key, snapshot_version
+):
+    """Send the approval documents and summary frozen for one finalization."""
+    dados = payload.get("relatorio") or {}
+    totais = payload.get("totais") or {}
+    clientes = [item.get("nome") for item in payload.get("clientes") or [] if item.get("nome")]
+    tecnicos = [item for item in payload.get("tecnicos") or [] if item.get("nome")]
+    periodo = " a ".join(
+        _formatar_data(_parse_snapshot_date(dados.get(campo)))
+        for campo in ("data_inicio", "data_fim")
+    )
+    report = {
+        "Nº do relatório": f"#{dados.get('identificador') or dados.get('numero') or relatorio.identificador}",
+        "Técnico responsável": ", ".join(tecnico["nome"] for tecnico in tecnicos) or "Não informado",
+        "Período": periodo,
+        "Cliente(s)": ", ".join(clientes) or "Não informado",
+        "Tipo de reembolso": dados.get("tipo_reembolso_label") or "Não informado",
+        "Status": "Aprovado",
+        "Valor solicitado": _formatar_moeda(totais.get("total_solicitado") or 0),
+        "Valor aprovado": _formatar_moeda(totais.get("total_aprovado") or 0),
+        "Data/hora": _formatar_data(timezone.localtime(timezone.now())),
+    }
+    contexto = {
+        "email_title": "Relatório aprovado",
+        "preheader": "O relatório foi aprovado e os documentos oficiais foram gerados.",
+        "titulo": "Relatório aprovado",
+        "mensagem": "O relatório foi aprovado e os documentos oficiais desta revisão foram gerados.",
+        "status_label": "Aprovado",
+        "status_cor": "#17663a",
+        "status_bg": "#e7f7ee",
+        "resumo_linhas": [{"label": label, "value": value} for label, value in report.items()],
+        "action_url": _link_relatorio(relatorio),
+        "action_label": "Consultar relatório",
+        "motivo": "",
+        "anexos_linhas": ["Relatório financeiro interno", "Pacote ZIP com PDFs individuais dos clientes"],
+        "ano_atual": timezone.localtime(timezone.now()).year,
+    }
+    destinatarios = get_financeiro_recipients()
+    destinatarios += [tecnico.get("email") for tecnico in tecnicos]
+    destinatarios += [(dados.get("criado_por") or {}).get("email")]
+    destinatarios += list(getattr(settings, "EMAIL_DESTINATARIOS_FINALIZACAO_EXTRA", []) or [])
+    return send_templated_email(
+        f"Relatório finalizado — documentos gerados #{dados.get('identificador') or relatorio.identificador}",
+        _unicos(destinatarios),
+        "emails/relatorio_finalizado_financeiro.html",
+        "emails/text/relatorio_aprovado_tecnico.txt",
+        contexto,
+        relatorio=relatorio,
+        tipo_email=f"relatorio_finalizado_v{snapshot_version}",
+        attachments=[
+            (f"relatorio-interno-{dados.get('numero') or relatorio.numero}.pdf", pdf_interno, "application/pdf"),
+            (f"relatorio-{dados.get('numero') or relatorio.numero}-clientes.zip", zip_clientes, "application/zip"),
+        ],
+        headers={"Message-ID": f"<rv-v2-finalizacao-{idempotency_key}@controlsul.local>"},
+    )
 
 
 def enviar_report_suporte(usuario, tipo, assunto, descricao, pagina_atual="", request=None):

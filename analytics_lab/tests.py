@@ -1,3 +1,4 @@
+import gzip
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -6,6 +7,7 @@ from django.contrib.staticfiles import finders
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.http import HttpResponse
+from django.middleware.gzip import GZipMiddleware
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import resolve
 from django.utils import timezone
@@ -20,6 +22,14 @@ from relatorios.services.permissoes_service import CodigoPermissao
 
 
 class IntegratedLabTests(SimpleTestCase):
+    def test_django_gzip_middleware_compresses_large_dashboard_responses(self):
+        request = RequestFactory().get("/analytics-lab/api/dashboard/", HTTP_ACCEPT_ENCODING="gzip")
+        payload = b'{"data":' + (b'"authorized-dashboard-row",' * 120) + b'"end"}'
+        middleware = GZipMiddleware(lambda _request: HttpResponse(payload, content_type="application/json"))
+        response = middleware(request)
+        self.assertEqual(response["Content-Encoding"], "gzip")
+        self.assertTrue(gzip.decompress(response.content).startswith(b'{"data":'))
+
     def test_rv_v2_aliases_only_redirect_page_reads(self):
         factory = RequestFactory()
         handler = rv_v2_page_aliases(lambda request: HttpResponse(status=204))

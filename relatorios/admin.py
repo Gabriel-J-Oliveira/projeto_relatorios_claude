@@ -1,6 +1,7 @@
 import logging
 
 from django.contrib import admin
+from django.contrib import messages
 from django.contrib.admin import SimpleListFilter
 from django.core.exceptions import PermissionDenied
 from django.utils.html import format_html
@@ -14,6 +15,8 @@ from .models import (
     PoliticaValorEmpresaGrupo,
     RelatorioTecnico,
     RelatorioSnapshotFinanceiro,
+    RelatorioSnapshotFinanceiroVersao,
+    TarefaFinalizacaoRelatorio,
     RelatorioTecnicoEquipe,
     StatusRelatorio,
     ItemDespesa,
@@ -604,6 +607,104 @@ class RelatorioSnapshotFinanceiroAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return request.method in {"GET", "HEAD", "OPTIONS"}
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(RelatorioSnapshotFinanceiroVersao)
+class RelatorioSnapshotFinanceiroVersaoAdmin(admin.ModelAdmin):
+    list_display = ["numero", "versao", "status", "total_aprovado", "finalizado_em", "finalizado_por"]
+    list_filter = ["status", "finalizado_em"]
+    search_fields = ["numero", "relatorio__numero", "checksum"]
+    readonly_fields = [field.name for field in RelatorioSnapshotFinanceiroVersao._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return request.method in {"GET", "HEAD", "OPTIONS"}
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(TarefaFinalizacaoRelatorio)
+class TarefaFinalizacaoRelatorioAdmin(admin.ModelAdmin):
+    list_display = [
+        "id", "relatorio", "versao_snapshot", "status", "tentativas_documentos",
+        "documentos_iniciados_em", "documentos_gerados_em", "notificacao_iniciada_em",
+        "notificacao_enviada_em", "atualizado_em",
+    ]
+    list_filter = ["status", "criado_em", "documentos_gerados_em"]
+    search_fields = ["relatorio__numero", "relatorio__identificador", "idempotency_key"]
+    actions = ["reprocessar_finalizacoes", "confirmar_reprocessamento_notificacoes_incertas"]
+    readonly_fields = [field.name for field in TarefaFinalizacaoRelatorio._meta.fields]
+
+    @admin.display(description="Snapshot")
+    def versao_snapshot(self, obj):
+        return f"v{obj.snapshot.versao} · {obj.snapshot.checksum[:12]}"
+
+    @admin.action(description="Reprocessar tarefas com falha documental")
+    def reprocessar_finalizacoes(self, request, queryset):
+        from relatorios.services.finalizacao_queue_service import reprocessar_tarefa_finalizacao
+
+        if not request.user.has_perm("relatorios.reprocess_finalizacaorelatorio"):
+            self.message_user(request, "Permissao especifica de reprocessamento ausente.", level=messages.ERROR)
+            return
+        sucesso = 0
+        falhas = 0
+        for tarefa in queryset.select_related("relatorio"):
+            try:
+                reprocessar_tarefa_finalizacao(
+                    tarefa.pk,
+                    request.user,
+                )
+                sucesso += 1
+            except (PermissionError, ValueError) as exc:
+                falhas += 1
+                logger.warning("Reprocessamento negado tarefa=%s usuario=%s motivo=%s", tarefa.pk, request.user.pk, exc)
+        if sucesso:
+            self.message_user(request, f"{sucesso} tarefa(s) de finalizacao reinfileirada(s).")
+        if falhas:
+            self.message_user(request, f"{falhas} tarefa(s) nao puderam ser reinfileiradas.", level=messages.ERROR)
+
+    @admin.action(description="Confirmar reenvio incerto (pode duplicar notificacao)")
+    def confirmar_reprocessamento_notificacoes_incertas(self, request, queryset):
+        from relatorios.services.finalizacao_queue_service import reprocessar_tarefa_finalizacao
+
+        if not request.user.has_perm("relatorios.reprocess_finalizacaorelatorio"):
+            self.message_user(request, "Permissao especifica de reprocessamento ausente.", level=messages.ERROR)
+            return
+        sucesso = 0
+        falhas = 0
+        for tarefa in queryset.select_related("relatorio"):
+            try:
+                reprocessar_tarefa_finalizacao(
+                    tarefa.pk,
+                    request.user,
+                    confirmar_envio_incerto=True,
+                )
+                sucesso += 1
+            except (PermissionError, ValueError) as exc:
+                falhas += 1
+                logger.warning("Reprocessamento incerto negado tarefa=%s usuario=%s motivo=%s", tarefa.pk, request.user.pk, exc)
+        if sucesso:
+            self.message_user(
+                request,
+                f"{sucesso} envio(s) incerto(s) reinfileirado(s); a notificacao pode ser duplicada.",
+                level=messages.WARNING,
+            )
+        if falhas:
+            self.message_user(request, f"{falhas} tarefa(s) nao puderam ser reinfileiradas.", level=messages.ERROR)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return request.method in {"GET", "HEAD", "OPTIONS"} or request.user.has_perm(
+            "relatorios.reprocess_finalizacaorelatorio"
+        )
 
     def has_delete_permission(self, request, obj=None):
         return False

@@ -55,6 +55,8 @@ from .models import (
     RelatorioCliente,
     RelatorioTecnico,
     RelatorioTecnicoEquipe,
+    RelatorioSnapshotFinanceiroVersao,
+    TarefaFinalizacaoRelatorio,
     Setor,
     StatusFinanceiroItem,
     StatusRelatorio,
@@ -5489,6 +5491,8 @@ class RelatorioTecnicoFlowTests(TestCase):
             (AnexoRelatorio, "arquivo"),
             (ItemDespesa, "comprovante"),
             (TrechoKm, "comprovante"),
+            (TarefaFinalizacaoRelatorio, "pdf_interno"),
+            (TarefaFinalizacaoRelatorio, "zip_clientes"),
         ):
             storage = modelo._meta.get_field(campo_nome).storage
             self._storages_originais.append(
@@ -7018,6 +7022,151 @@ class RelatorioTecnicoFlowTests(TestCase):
         self.assertNotEqual(snapshot.checksum, checksum)
         self.assertEqual(snapshot.total_aprovado, Decimal("80.00"))
         self.assertEqual(snapshot.payload["despesas"][0]["valor_final"], "80.00")
+        versoes = list(
+            RelatorioSnapshotFinanceiroVersao.objects.filter(relatorio=relatorio).order_by("versao")
+        )
+        self.assertEqual([versao.versao for versao in versoes], [1, 2])
+        self.assertEqual(versoes[0].checksum, checksum)
+        self.assertEqual(versoes[0].total_aprovado, Decimal("90.20"))
+        self.assertEqual(versoes[1].checksum, snapshot.checksum)
+        tarefa = TarefaFinalizacaoRelatorio.objects.get(relatorio=relatorio)
+        self.assertEqual(tarefa.snapshot_id, versoes[1].pk)
+        self.assertEqual(tarefa.status, TarefaFinalizacaoRelatorio.Status.PENDENTE)
+
+    def test_aprovacao_e_tarefa_atomicas_worker_renderiza_revisao_congelada(self):
+        from relatorios.services.finalizacao_queue_service import processar_proxima_tarefa
+
+        relatorio = self.criar_relatorio("RT-2026-ASYNC-ATOMIC")
+        relatorio.status = StatusRelatorio.CONFERENCIA
+        relatorio.tecnico_reembolso = self.tecnico
+        relatorio.valor_adiantamento = Decimal("0.00")
+        relatorio.save(update_fields=["status", "tecnico_reembolso", "valor_adiantamento"])
+        despesa = self.criar_despesa(relatorio, valor=Decimal("50.00"))
+
+        aprovar_relatorio(relatorio.pk, self.usuario_financeiro, post_data={})
+        primeira = TarefaFinalizacaoRelatorio.objects.select_related("snapshot").get(relatorio=relatorio)
+        self.assertEqual(primeira.snapshot.status, StatusRelatorio.APROVADO)
+        self.assertEqual(primeira.snapshot.payload["despesas"][0]["id"], despesa.pk)
+        self.assertEqual(primeira.snapshot.total_aprovado, relatorio.total_aprovado)
+
+        from relatorios.services.reabertura_relatorio_service import reabrir_relatorio_finalizado
+
+        reabrir_relatorio_finalizado(relatorio.pk, self.usuario_financeiro)
+        despesa.refresh_from_db()
+        despesa.valor = Decimal("65.00")
+        despesa.save(update_fields=["valor"])
+        aprovar_relatorio(relatorio.pk, self.usuario_financeiro, post_data={})
+        segunda = TarefaFinalizacaoRelatorio.objects.select_related("snapshot").get(
+            relatorio=relatorio,
+            snapshot__versao=2,
+        )
+        self.assertNotEqual(primeira.snapshot.checksum, segunda.snapshot.checksum)
+        self.assertEqual(primeira.snapshot.payload["despesas"][0]["valor_solicitado"], "50.00")
+        self.assertEqual(segunda.snapshot.payload["despesas"][0]["valor_solicitado"], "65.00")
+        with self.assertRaises(ValidationError):
+            primeira.snapshot.delete()
+
+        payloads = []
+        with (
+            patch("relatorios.services.email_service._gerar_pdf_interno", return_value=b"%PDF-1.7 internal") as pdf_mock,
+            patch("relatorios.services.pdf_cliente_service.gerar_zip_pdfs_clientes", return_value=(b"PK\\x03\\x04zip", ["client.pdf"], [])) as zip_mock,
+            patch("relatorios.services.email_service.notificar_relatorio_aprovado_snapshot", side_effect=lambda report, payload, *_: payloads.append(payload) or 1) as notify_mock,
+        ):
+            result = processar_proxima_tarefa(worker_id="test-worker")
+
+            tarefa = TarefaFinalizacaoRelatorio.objects.get(pk=primeira.pk)
+            self.assertEqual(result, TarefaFinalizacaoRelatorio.Status.ENVIADO)
+            self.assertEqual(tarefa.status, TarefaFinalizacaoRelatorio.Status.ENVIADO)
+            self.assertLessEqual(tarefa.documentos_iniciados_em, tarefa.documentos_gerados_em)
+            self.assertLessEqual(tarefa.notificacao_iniciada_em, tarefa.notificacao_enviada_em)
+            self.assertTrue(tarefa.documentos_gerados_em)
+            self.assertTrue(tarefa.notificacao_enviada_em)
+            self.assertEqual(payloads[0]["relatorio"]["id"], relatorio.pk)
+            self.assertEqual(payloads[0]["despesas"][0]["valor_solicitado"], "50.00")
+            self.assertEqual(pdf_mock.call_args.kwargs["snapshot_payload"], tarefa.snapshot.payload)
+            self.assertEqual(zip_mock.call_args.kwargs["snapshot_payload"], tarefa.snapshot.payload)
+            notify_mock.assert_called_once()
+            with tarefa.pdf_interno.open("rb") as arquivo:
+                self.assertEqual(arquivo.read(), b"%PDF-1.7 internal")
+            with tarefa.zip_clientes.open("rb") as arquivo:
+                self.assertEqual(arquivo.read(), b"PK\\x03\\x04zip")
+
+            result = processar_proxima_tarefa(worker_id="test-worker")
+            segunda.refresh_from_db()
+            self.assertEqual(result, TarefaFinalizacaoRelatorio.Status.ENVIADO)
+            self.assertEqual(segunda.status, TarefaFinalizacaoRelatorio.Status.ENVIADO)
+            self.assertEqual(payloads[1]["despesas"][0]["valor_solicitado"], "65.00")
+
+    def test_worker_retry_recovery_and_authorized_uncertain_reprocessing(self):
+        from datetime import timedelta
+
+        from relatorios.services.finalizacao_queue_service import (
+            LEASE_TIMEOUT,
+            processar_proxima_tarefa,
+            reprocessar_tarefa_finalizacao,
+            recuperar_tarefas_abandonadas,
+        )
+
+        relatorio = self.criar_relatorio("RT-2026-QUEUE-RECOVERY")
+        relatorio.status = StatusRelatorio.CONFERENCIA
+        relatorio.tecnico_reembolso = self.tecnico
+        relatorio.valor_adiantamento = Decimal("0.00")
+        relatorio.save(update_fields=["status", "tecnico_reembolso", "valor_adiantamento"])
+        self.criar_despesa(relatorio, valor=Decimal("25.00"))
+        aprovar_relatorio(relatorio.pk, self.usuario_financeiro, post_data={})
+        tarefa = TarefaFinalizacaoRelatorio.objects.get(relatorio=relatorio)
+
+        with patch("relatorios.services.email_service._gerar_pdf_interno", side_effect=RuntimeError("temporary renderer error")):
+            result = processar_proxima_tarefa(worker_id="test-worker")
+        tarefa.refresh_from_db()
+        self.assertEqual(result, TarefaFinalizacaoRelatorio.Status.PENDENTE)
+        self.assertEqual(tarefa.status, TarefaFinalizacaoRelatorio.Status.PENDENTE)
+        self.assertEqual(tarefa.tentativas_documentos, 1)
+        self.assertGreater(tarefa.disponivel_em, timezone.now())
+
+        tarefa.status = TarefaFinalizacaoRelatorio.Status.PROCESSANDO
+        tarefa.reservado_em = timezone.now() - LEASE_TIMEOUT - timedelta(seconds=1)
+        tarefa.save(update_fields=["status", "reservado_em"])
+        documentos, notificacoes = recuperar_tarefas_abandonadas()
+        tarefa.refresh_from_db()
+        self.assertEqual((documentos, notificacoes), (1, 0))
+        self.assertEqual(tarefa.status, TarefaFinalizacaoRelatorio.Status.PENDENTE)
+
+        tarefa.status = TarefaFinalizacaoRelatorio.Status.PROCESSANDO
+        tarefa.tentativas_documentos = tarefa.max_tentativas_documentos
+        tarefa.reservado_em = timezone.now() - LEASE_TIMEOUT - timedelta(seconds=1)
+        tarefa.save(update_fields=["status", "tentativas_documentos", "reservado_em"])
+        documentos, notificacoes = recuperar_tarefas_abandonadas()
+        tarefa.refresh_from_db()
+        self.assertEqual((documentos, notificacoes), (1, 0))
+        self.assertEqual(tarefa.status, TarefaFinalizacaoRelatorio.Status.FALHOU)
+
+        tarefa.status = TarefaFinalizacaoRelatorio.Status.NOTIFICANDO
+        tarefa.reservado_em = timezone.now() - LEASE_TIMEOUT - timedelta(seconds=1)
+        tarefa.save(update_fields=["status", "reservado_em"])
+        documentos, notificacoes = recuperar_tarefas_abandonadas()
+        tarefa.refresh_from_db()
+        self.assertEqual((documentos, notificacoes), (0, 1))
+        self.assertEqual(tarefa.status, TarefaFinalizacaoRelatorio.Status.INCERTO)
+        with self.assertRaises(ValueError):
+            reprocessar_tarefa_finalizacao(tarefa.pk, self.usuario_financeiro)
+
+        usuario_sem_financeiro = get_user_model().objects.create_user(username="nao-financeiro")
+        with self.assertRaises(PermissionError):
+            reprocessar_tarefa_finalizacao(
+                tarefa.pk,
+                usuario_sem_financeiro,
+                confirmar_envio_incerto=True,
+            )
+
+        reprocessar_tarefa_finalizacao(
+            tarefa.pk,
+            self.usuario_financeiro,
+            confirmar_envio_incerto=True,
+        )
+        tarefa.refresh_from_db()
+        self.assertEqual(tarefa.status, TarefaFinalizacaoRelatorio.Status.PENDENTE)
+        self.assertIn("pode duplicar", tarefa.ultimo_erro)
 
     def test_usuario_autorizado_reabre_relatorio_rejeitado_preservando_snapshot_e_motivo(self):
         usuario_autorizado = get_user_model().objects.create_user(

@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from relatorios.models import (
     RelatorioSnapshotFinanceiro,
+    RelatorioSnapshotFinanceiroVersao,
     StatusFinanceiroItem,
     StatusRelatorio,
 )
@@ -490,6 +491,7 @@ def construir_snapshot_financeiro(relatorio, usuario=None):
             "id": relatorio.pk,
             "numero": relatorio.numero,
             "identificador": relatorio.identificador,
+            "criado_por": _user_payload(relatorio.criado_por),
             "status": relatorio.status,
             "status_label": relatorio.get_status_display(),
             "tipo_relatorio": relatorio.tipo_relatorio,
@@ -598,6 +600,18 @@ def construir_snapshot_financeiro(relatorio, usuario=None):
         },
         "observacoes": observacoes,
         "anexos": anexos,
+        "anexos_itens": [
+            {
+                "id": anexo.pk,
+                "origem": "despesa" if anexo.despesa_id else "trecho",
+                "item_id": anexo.despesa_id or anexo.trecho_id,
+                "path": anexo.arquivo.name,
+                "nome": anexo.nome_original or anexo.arquivo.name.rsplit("/", 1)[-1],
+                "sha256": anexo.sha256,
+                "tipo_mime": anexo.tipo_mime,
+            }
+            for anexo in relatorio.anexos.select_related("despesa", "trecho").order_by("pk")
+        ],
         "historico": _historico_payload(relatorio),
     }
 
@@ -685,6 +699,18 @@ def criar_snapshot_financeiro(relatorio, usuario=None):
         "finalizado_em": finalizado_em,
         "finalizado_por": usuario if getattr(usuario, "is_authenticated", False) else None,
     }
+    ultima_versao = (
+        RelatorioSnapshotFinanceiroVersao.objects.filter(relatorio=relatorio)
+        .order_by("-versao")
+        .values_list("versao", flat=True)
+        .first()
+        or 0
+    )
+    versao = RelatorioSnapshotFinanceiroVersao.objects.create(
+        relatorio=relatorio,
+        versao=ultima_versao + 1,
+        **dados_snapshot,
+    )
     try:
         snapshot = relatorio.snapshot_financeiro
     except ObjectDoesNotExist:
@@ -702,10 +728,12 @@ def criar_snapshot_financeiro(relatorio, usuario=None):
             relatorio.pk,
             checksum,
         )
+        snapshot.versao_finalizacao = versao
         return snapshot
     logger.info(
         "Snapshot financeiro criado para relatorio %s com checksum %s.",
         relatorio.pk,
         checksum,
     )
+    snapshot.versao_finalizacao = versao
     return snapshot

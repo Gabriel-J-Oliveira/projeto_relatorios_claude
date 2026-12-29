@@ -2,7 +2,12 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connections, transaction
 from django.db.models import Q
 
-from relatorios.models import ItemDespesa, RelatorioTecnico
+from relatorios.models import (
+    ItemDespesa,
+    RelatorioSnapshotFinanceiroVersao,
+    RelatorioTecnico,
+    TarefaFinalizacaoRelatorio,
+)
 
 
 class Command(BaseCommand):
@@ -53,9 +58,31 @@ class Command(BaseCommand):
         self.stdout.write(f"Banco: {connection.settings_dict['NAME']}")
         self.stdout.write(f"PKs com motivo e descrições de teste coincidentes: {ids}")
         self.stdout.write(f"Relatórios={len(ids)} despesas={ItemDespesa.objects.filter(relatorio_id__in=ids).count()}")
+        self.stdout.write(
+            "Finalizacoes={} snapshots_versionados={}".format(
+                TarefaFinalizacaoRelatorio.objects.filter(relatorio_id__in=ids).count(),
+                RelatorioSnapshotFinanceiroVersao.objects.filter(relatorio_id__in=ids).count(),
+            )
+        )
         if not options["confirmar"]:
             self.stdout.write("Dry-run; nenhum dado removido. Use --confirmar após revisar a saída.")
             return
+        task_files = []
+        pdf_storage = TarefaFinalizacaoRelatorio._meta.get_field("pdf_interno").storage
+        zip_storage = TarefaFinalizacaoRelatorio._meta.get_field("zip_clientes").storage
+        for tarefa in TarefaFinalizacaoRelatorio.objects.filter(relatorio_id__in=ids).only(
+            "pdf_interno", "zip_clientes"
+        ):
+            if tarefa.pdf_interno.name:
+                task_files.append((pdf_storage, tarefa.pdf_interno.name))
+            if tarefa.zip_clientes.name:
+                task_files.append((zip_storage, tarefa.zip_clientes.name))
         with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL rv_v2.allow_e2e_snapshot_cleanup = 'on'")
+            TarefaFinalizacaoRelatorio.objects.filter(relatorio_id__in=ids).delete()
+            RelatorioSnapshotFinanceiroVersao.objects.filter(relatorio_id__in=ids).delete()
             count, details = RelatorioTecnico.objects.filter(pk__in=ids).delete()
+        for storage, name in task_files:
+            storage.delete(name)
         self.stdout.write(self.style.SUCCESS(f"Artefatos removidos: {count}; detalhes={details}"))

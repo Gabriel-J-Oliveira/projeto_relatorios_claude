@@ -86,6 +86,7 @@ EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 AUTHENTICATION_BACKENDS = ["django.contrib.auth.backends.ModelBackend"]
 LDAP_AUTH_ENABLED = False
 MIDDLEWARE = [*MIDDLEWARE, "analytics_lab.integrated.rv_v2_page_aliases"]
+MIDDLEWARE.insert(0, "django.middleware.gzip.GZipMiddleware")
 MAPS_REDIS_URL = config("MAPS_REDIS_URL", default="")
 GEOAPIFY_API_KEY = os.environ.get("RV_V2_GEOAPIFY_API_KEY", "")
 AD_SYNC_ENABLED = False

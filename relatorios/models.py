@@ -2115,6 +2115,121 @@ class RelatorioSnapshotFinanceiro(models.Model):
         raise ValidationError("Snapshot financeiro nao pode ser excluido.")
 
 
+class RelatorioSnapshotFinanceiroVersao(models.Model):
+    """Append-only copy of each final financial decision."""
+
+    relatorio = models.ForeignKey(
+        RelatorioTecnico,
+        on_delete=models.PROTECT,
+        related_name="snapshots_financeiros_versoes",
+    )
+    versao = models.PositiveIntegerField()
+    schema_version = models.PositiveSmallIntegerField(default=1)
+    numero = models.CharField(max_length=30, db_index=True)
+    status = models.CharField(max_length=30, choices=StatusRelatorio.choices)
+    total_solicitado = models.DecimalField(max_digits=12, decimal_places=2)
+    total_aprovado = models.DecimalField(max_digits=12, decimal_places=2)
+    diferenca_removida = models.DecimalField(max_digits=12, decimal_places=2)
+    payload = models.JSONField(default=dict)
+    checksum = models.CharField(max_length=64)
+    finalizado_em = models.DateTimeField()
+    finalizado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="snapshots_financeiros_versoes_finalizados",
+    )
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["relatorio_id", "versao"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["relatorio", "versao"],
+                name="uniq_rv_snapshot_financeiro_version",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["status", "finalizado_em"]),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError("Versoes de snapshot financeiro sao imutaveis.")
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Versoes de snapshot financeiro nao podem ser excluidas.")
+
+
+class TarefaFinalizacaoRelatorio(models.Model):
+    class Status(models.TextChoices):
+        PENDENTE = "pending", "Pendente"
+        PROCESSANDO = "processing", "Processando documentos"
+        NOTIFICANDO = "notifying", "Notificacao em andamento"
+        ENVIADO = "sent", "Concluido"
+        FALHOU = "failed", "Falha"
+        INCERTO = "uncertain", "Envio incerto"
+
+    idempotency_key = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    relatorio = models.ForeignKey(
+        RelatorioTecnico,
+        on_delete=models.PROTECT,
+        related_name="tarefas_finalizacao",
+    )
+    snapshot = models.ForeignKey(
+        RelatorioSnapshotFinanceiroVersao,
+        on_delete=models.PROTECT,
+        related_name="tarefas_finalizacao",
+    )
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDENTE, db_index=True)
+    tentativas_documentos = models.PositiveSmallIntegerField(default=0)
+    max_tentativas_documentos = models.PositiveSmallIntegerField(default=5)
+    disponivel_em = models.DateTimeField(default=timezone.now, db_index=True)
+    reservado_em = models.DateTimeField(null=True, blank=True, db_index=True)
+    worker_id = models.CharField(max_length=120, blank=True)
+    pdf_interno = models.FileField(
+        upload_to="finalizacoes_relatorios/%Y/%m/",
+        storage=anexos_storage,
+        blank=True,
+    )
+    zip_clientes = models.FileField(
+        upload_to="finalizacoes_relatorios/%Y/%m/",
+        storage=anexos_storage,
+        blank=True,
+    )
+    documentos_iniciados_em = models.DateTimeField(null=True, blank=True)
+    documentos_gerados_em = models.DateTimeField(null=True, blank=True)
+    notificacao_iniciada_em = models.DateTimeField(null=True, blank=True)
+    notificacao_enviada_em = models.DateTimeField(null=True, blank=True)
+    ultimo_erro = models.TextField(blank=True)
+    solicitado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tarefas_finalizacao_solicitadas",
+    )
+    criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["criado_em", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["snapshot"], name="uniq_rv_finalizacao_snapshot")
+        ]
+        indexes = [
+            models.Index(fields=["status", "disponivel_em"], name="rv_final_job_ready_idx"),
+        ]
+        permissions = [
+            ("reprocess_finalizacaorelatorio", "Pode reprocessar documentos de finalizacao de relatorio"),
+        ]
+
+    def __str__(self):
+        return f"Finalizacao #{self.relatorio_id} v{self.snapshot.versao} ({self.get_status_display()})"
+
+
 class OrigemRelatorioLegado(models.TextChoices):
     LEGADO_PLANILHA = "legado_planilha", "Planilha antiga"
 

@@ -488,22 +488,24 @@ def aprovar_relatorio(relatorio_id, usuario=None, post_data=None, validar_permis
             },
         )
         try:
-            criar_snapshot_financeiro(relatorio, _usuario(usuario))
+            snapshot = criar_snapshot_financeiro(relatorio, _usuario(usuario))
         except SnapshotError as exc:
             raise WorkflowError(exc.args[0]) from exc
+        from relatorios.models import TarefaFinalizacaoRelatorio
+
+        TarefaFinalizacaoRelatorio.objects.get_or_create(
+            snapshot=snapshot.versao_finalizacao,
+            defaults={
+                "relatorio": relatorio,
+                "solicitado_por": _usuario(usuario),
+            },
+        )
         logger.info(
             "Relatorio %s aprovado. Status anterior=%s total_aprovado=%s.",
             relatorio.pk,
             status_anterior,
             relatorio.total_aprovado,
         )
-    from relatorios.services.email_service import notificar_relatorio_aprovado
-
-    _executar_notificacao(
-        relatorio,
-        notificar_relatorio_aprovado,
-        "Relatório aprovado, mas houve falha no envio do email.",
-    )
     return relatorio
 
 

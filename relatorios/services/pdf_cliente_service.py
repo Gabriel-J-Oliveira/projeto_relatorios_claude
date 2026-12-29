@@ -361,7 +361,10 @@ def _itens_vivos_cliente(relatorio, cliente_id):
     return sorted(itens, key=lambda item: (item.data is None, item.data, item.documento, item.descricao))
 
 
-def _fonte_dados(relatorio):
+def _fonte_dados(relatorio, snapshot_payload=None):
+    if snapshot_payload is not None:
+        validar_snapshot_payload(snapshot_payload)
+        return snapshot_payload
     try:
         snapshot = relatorio.snapshot_financeiro
     except ObjectDoesNotExist:
@@ -388,18 +391,20 @@ def _logo_empresa_uri():
     return logo_path.as_uri()
 
 
-def listar_clientes_pdf(relatorio):
-    payload = _fonte_dados(relatorio)
+def listar_clientes_pdf(relatorio, snapshot_payload=None):
+    payload = _fonte_dados(relatorio, snapshot_payload=snapshot_payload)
     if payload:
         return _clientes_snapshot(payload)
     return _clientes_vivos(relatorio)
 
 
-def montar_contexto_pdf_cliente(relatorio, cliente_id, request=None):
-    if relatorio.status != StatusRelatorio.APROVADO:
+def montar_contexto_pdf_cliente(relatorio, cliente_id, request=None, snapshot_payload=None):
+    status_snapshot = (snapshot_payload or {}).get("relatorio", {}).get("status")
+    status = status_snapshot if snapshot_payload is not None else relatorio.status
+    if status != StatusRelatorio.APROVADO:
         raise PermissionDenied("PDF de cliente disponivel apenas para relatorios aprovados.")
 
-    payload = _fonte_dados(relatorio)
+    payload = _fonte_dados(relatorio, snapshot_payload=snapshot_payload)
     if payload:
         cliente = _cliente_snapshot(payload, cliente_id)
         if not cliente:
@@ -484,7 +489,7 @@ def _arquivo_anexo_path(nome_storage):
     return caminho if caminho.exists() and caminho.is_file() else None
 
 
-def _adicionar_anexos_cliente(arquivo_zip, pasta_cliente, relatorio, itens):
+def _adicionar_anexos_cliente(arquivo_zip, pasta_cliente, relatorio, itens, snapshot_payload=None):
     ids_despesas = {
         item.origem_id
         for item in itens
@@ -496,7 +501,15 @@ def _adicionar_anexos_cliente(arquivo_zip, pasta_cliente, relatorio, itens):
         if item.origem_item == "trecho" and item.origem_id
     }
     anexos_por_item = {}
-    if ids_despesas or ids_trechos:
+    if snapshot_payload is not None:
+        for anexo in snapshot_payload.get("anexos_itens") or []:
+            tipo = anexo.get("origem")
+            item_id = anexo.get("item_id")
+            if tipo in {"despesa", "trecho"} and item_id:
+                anexos_por_item.setdefault((tipo, int(item_id)), []).append(
+                    (anexo.get("path") or "", anexo.get("nome") or "", f"anexo-{anexo.get('id')}")
+                )
+    elif ids_despesas or ids_trechos:
         anexos = AnexoRelatorio.objects.filter(relatorio=relatorio).filter(
             Q(despesa_id__in=ids_despesas) | Q(trecho_id__in=ids_trechos)
         ).order_by("id")
@@ -505,7 +518,9 @@ def _adicionar_anexos_cliente(arquivo_zip, pasta_cliente, relatorio, itens):
                 "despesa" if anexo.despesa_id else "trecho",
                 anexo.despesa_id or anexo.trecho_id,
             )
-            anexos_por_item.setdefault(chave, []).append(anexo)
+            anexos_por_item.setdefault(chave, []).append(
+                (anexo.arquivo.name, anexo.nome_original, f"anexo-{anexo.pk}")
+            )
 
     usados = set()
     nomes_usados = set()
@@ -516,8 +531,7 @@ def _adicionar_anexos_cliente(arquivo_zip, pasta_cliente, relatorio, itens):
         if item.comprovante_path:
             candidatos.append((item.comprovante_path, item.comprovante_nome, "legado"))
         chave = (item.origem_item, item.origem_id)
-        for anexo in anexos_por_item.get(chave, ()):
-            candidatos.append((anexo.arquivo.name, anexo.nome_original, f"anexo-{anexo.pk}"))
+        candidatos.extend(anexos_por_item.get(chave, ()))
 
         for path, nome_original, identificador in candidatos:
             caminho = _arquivo_anexo_path(path)
@@ -542,13 +556,15 @@ def _adicionar_anexos_cliente(arquivo_zip, pasta_cliente, relatorio, itens):
             nomes_usados.add(nome_zip)
 
 
-def gerar_pdf_cliente(relatorio, cliente_id, request=None):
-    contexto = montar_contexto_pdf_cliente(relatorio, cliente_id, request=request)
+def gerar_pdf_cliente(relatorio, cliente_id, request=None, snapshot_payload=None):
+    contexto = montar_contexto_pdf_cliente(
+        relatorio, cliente_id, request=request, snapshot_payload=snapshot_payload
+    )
     return _render_pdf_cliente(contexto), contexto
 
 
-def gerar_zip_pdfs_clientes(relatorio, request=None):
-    clientes = listar_clientes_pdf(relatorio)
+def gerar_zip_pdfs_clientes(relatorio, request=None, snapshot_payload=None, on_progress=None):
+    clientes = listar_clientes_pdf(relatorio, snapshot_payload=snapshot_payload)
     buffer = BytesIO()
     gerados = []
     ignorados = []
@@ -557,7 +573,12 @@ def gerar_zip_pdfs_clientes(relatorio, request=None):
         for cliente in clientes:
             cliente_id = cliente.get("id")
             try:
-                pdf, contexto = gerar_pdf_cliente(relatorio, cliente_id, request=request)
+                pdf, contexto = gerar_pdf_cliente(
+                    relatorio,
+                    cliente_id,
+                    request=request,
+                    snapshot_payload=snapshot_payload,
+                )
             except PdfClienteError as exc:
                 logger.info(
                     "PDF de cliente ignorado no relatorio %s para cliente %s: %s",
@@ -566,6 +587,8 @@ def gerar_zip_pdfs_clientes(relatorio, request=None):
                     exc,
                 )
                 ignorados.append((cliente, str(exc)))
+                if on_progress:
+                    on_progress()
                 continue
             filename = nome_arquivo_pdf_cliente(relatorio, contexto["cliente"])
             pasta = _pasta_cliente(contexto["cliente"])
@@ -576,8 +599,11 @@ def gerar_zip_pdfs_clientes(relatorio, request=None):
                 pasta,
                 relatorio,
                 contexto.get("itens") or [],
+                snapshot_payload=snapshot_payload,
             )
             gerados.append(caminho_pdf)
+            if on_progress:
+                on_progress()
 
     if not gerados:
         raise PdfClienteError("Nenhum cliente possui valores aprovados para gerar PDF.")

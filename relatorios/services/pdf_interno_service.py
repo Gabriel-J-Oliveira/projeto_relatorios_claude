@@ -479,7 +479,14 @@ def _avisos_snapshot(payload):
     return list(dict.fromkeys(avisos))
 
 
-def _payload_snapshot(relatorio):
+def _payload_snapshot(relatorio, snapshot_payload=None):
+    if snapshot_payload is not None:
+        try:
+            validar_snapshot_payload(snapshot_payload)
+        except SnapshotError as exc:
+            logger.error("Snapshot financeiro invalido recebido pelo PDF interno do relatorio %s: %s", relatorio.pk, exc)
+            raise
+        return snapshot_payload
     try:
         snapshot = relatorio.snapshot_financeiro
     except ObjectDoesNotExist:
@@ -895,8 +902,14 @@ def _aplicar_visao_contabil(pdf):
     return pdf
 
 
-def montar_contexto_pdf_interno(relatorio, emitido_em, usuario_gerador=None, avisos_financeiro=None):
-    payload = _payload_snapshot(relatorio)
+def montar_contexto_pdf_interno(
+    relatorio,
+    emitido_em,
+    usuario_gerador=None,
+    avisos_financeiro=None,
+    snapshot_payload=None,
+):
+    payload = _payload_snapshot(relatorio, snapshot_payload=snapshot_payload)
     if payload:
         pdf = _ns(
             usa_snapshot=True,
