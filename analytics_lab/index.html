@@ -4,6 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Analytics Lab · Controlsul</title>
+  <script>try {
+    if (location.pathname === '/rv-v2/analytics-lab/' && sessionStorage.getItem('rv-v2:entry')) {
+      const sweep = document.createElement('script');
+      sweep.setAttribute('blocking','render');
+      sweep.src = 'lab-static/entry-sweep.js';
+      document.head.append(sweep);
+    }
+  } catch { /* Storage is optional. */ }</script>
   <link rel="icon" href="lab-static/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="lab-static/vendor/bootstrap.css">
   <link rel="stylesheet" href="lab-static/vendor/tom-select.css">
@@ -34,19 +42,6 @@
   <script type="module" src="lab-static/lab.mjs?v=76"></script>
 </head>
 <body>
-  <script>try {
-    if (location.pathname === '/rv-v2/analytics-lab/' && sessionStorage.getItem('rv-v2:entry')) {
-      const sweep = document.createElement('script');
-      const bridge = document.createElement('div');
-      bridge.id = 'entry-bridge';
-      bridge.style.cssText = 'position:fixed;inset:0;z-index:2147483645;pointer-events:none;background:#010915 url("lab-static/controlsul-sweep.webp") center/cover no-repeat';
-      document.body.append(bridge);
-      sweep.onerror = () => bridge.remove();
-      setTimeout(() => bridge.remove(), 3000);
-      sweep.src = 'lab-static/entry-sweep.js';
-      document.head.append(sweep);
-    }
-  } catch { /* Storage is optional. */ }</script>
   <div class="shell">
     <aside class="sidebar">
       <a class="brand" href="./"><span class="brand-icon"><i data-lucide="chart-no-axes-combined"></i></span><span><strong>Analytics Lab</strong><small>CONTROLSUL / RV</small></span></a>

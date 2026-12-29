@@ -89,7 +89,7 @@
     function update(){
       if (!canvas.isConnected) return;
       const age=Date.now()-at;
-      const success=confirmed?Math.max(0,Date.now()-confirmed):0;
+      const success=confirmed?.at?Math.max(0,Date.now()-confirmed.at):0;
       ctx.clearRect(-w/2-32,-h/2-32,w+64,h+64);
       action(ctx,w,h,age,success);
       if (success<650) requestAnimationFrame(update);
@@ -151,7 +151,7 @@
       login.replaceChildren();
       login.setAttribute('aria-label','Verificando acesso');
       login.style.cssText='position:relative;background:none;box-shadow:none;filter:none';
-      animateButton(login,w,h,at,0);
+      animateButton(login,w,h,at,null);
       try {
         sessionStorage.setItem(key, JSON.stringify({at,boxes,scale,w:innerWidth,h:innerHeight}));
       } catch {}
@@ -159,15 +159,14 @@
     return;
   }
 
-  const bridge = document.getElementById('entry-bridge');
-  if (!previous?.boxes || reduced.matches || Date.now()-previous.at>45000) return bridge?.remove();
+  if (!previous?.boxes || reduced.matches || Date.now()-previous.at>45000) return;
   const {w,h,boxes,scale} = previous;
-  if (Math.abs(w-innerWidth)>24 || Math.abs(h-innerHeight)>24 || boxes.length!==9) return bridge?.remove();
+  if (Math.abs(w-innerWidth)>24 || Math.abs(h-innerHeight)>24 || boxes.length!==9) return;
   const [left,top,width,height] = boxes[7];
   const x = left+width/2, y = top+height/2;
   const ready = () => document.querySelector('#content[data-page][aria-busy="false"]');
   const failed = () => document.querySelector('#error:not([hidden])');
-  if (ready() || failed()) return bridge?.remove();
+  if (failed()) return;
   const overlay = document.createElement('div');
   overlay.style.cssText='position:fixed;inset:0;z-index:2147483646;pointer-events:none';
   overlay.setAttribute('role','status');
@@ -225,12 +224,12 @@
     });
     ctx.restore();
   }
+  const confirmation={at:0};
   let renderer, engine, frame, stopped=false;
   const observer = new MutationObserver(check);
   const timeout = setTimeout(stop,15000);
   function stop() {
     if (stopped) return;
-    bridge?.remove();
     stopped=true;
     clearTimeout(timeout);
     observer.disconnect();
@@ -250,17 +249,22 @@
     check();
   };
   if (document.readyState==='loading') document.addEventListener('DOMContentLoaded',watch,{once:true});
-  else watch();
+  else queueMicrotask(watch);
   function check() {
     if (stopped || failed()) return stop();
-    if (frame) return;
+    if (frame || !engine) return;
+    if (!confirmation.at && (ready() || document.querySelector('#content[aria-busy="true"]')))
+      confirmation.at=Math.max(previous.at+440,Date.now());
     if (!ready()) return;
     observer.disconnect();
-    if (!engine) return stop();
     const {canvas,draw} = engine;
     // Start on the first painted frame; slow frames must not stretch the timeline.
     let last, elapsed=0;
     function tick(now) {
+      if (Date.now()-confirmation.at<560) {
+        frame=requestAnimationFrame(tick);
+        return;
+      }
       if (last === undefined) overlay.replaceChildren(canvas);
       else elapsed+=Math.min(64,now-last);
       last=now;
@@ -271,21 +275,20 @@
     }
     frame=requestAnimationFrame(tick);
   }
-  Promise.all([art.decode(),logo.decode()]).then(()=>{
-    if (stopped || ready() || failed()) return stop();
+  const painted=Promise.all([art.decode(),logo.decode()]).then(()=>{
+    if (stopped || failed()) return stop();
     paint();
     overlay.append(picture);
     const holder=document.createElement('div');
     holder.style.cssText='position:absolute;left:'+left+'px;top:'+top+'px;width:'+width+'px;height:'+height+'px;transform:scale('+scale+')';
     overlay.append(holder);
-    document.body.append(overlay);
+    (document.body || document.documentElement).append(overlay);
     overlay.setAttribute('aria-label','Acesso confirmado. Carregando o sistema.');
-    animateButton(holder,width,height,previous.at,Math.max(previous.at+440,Date.now()));
-    bridge?.remove();
+    animateButton(holder,width,height,previous.at,confirmation);
   }).catch(stop);
 
   Promise.all([import(new URL('glass-wave-model.mjs',base)),import(new URL('glass-wave-renderer.mjs',base)),
-    art.decode(),logo.decode(),document.fonts.load('600 16px Geist')]).then(([model,{WaveRenderer}])=>{
+    painted,document.fonts.load('600 16px Geist')]).then(([model,{WaveRenderer}])=>{
     if (stopped) return;
     paint();
     const canvas=picture.cloneNode();
