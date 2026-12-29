@@ -1,58 +1,13 @@
 (() => {
   const key = 'rv-v2:entry';
+  const base = new URL('.', document.currentScript.src);
   const login = document.querySelector('#access[type="submit"]');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let previous;
   try {
     previous = JSON.parse(sessionStorage.getItem(key));
     sessionStorage.removeItem(key);
   } catch { /* Native navigation still works. */ }
-
-  function sweep({x, y}, entering) {
-    const panel = document.createElement('div');
-    panel.setAttribute('role', 'status');
-    panel.style.cssText = 'position:fixed;inset:0;z-index:2147483646;display:grid;place-content:center;justify-items:center;gap:20px;background:#02101eef;color:white;font:500 16px system-ui;overflow:hidden';
-    const mark = document.createElement('img');
-    mark.src = '/rv-v2/static/lab-static/controlsul-wordmark.webp';
-    mark.alt = 'Controlsul';
-    mark.style.cssText = 'width:180px;filter:brightness(1.55)';
-    const label = document.createElement('span');
-    label.textContent = entering ? 'Carregando o sistema…' : 'Verificando acesso…';
-    panel.append(mark, label);
-    document.body.append(panel);
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches || !panel.animate;
-    const origin = x * 100 + '% ' + y * 100 + '%';
-    if (!reduced) {
-      const easing = 'cubic-bezier(.2,.5,.45,1)';
-      if (!entering) panel.animate([{clipPath:'circle(1vmax at '+origin+')'}, {clipPath:'circle(150vmax at '+origin+')'}],
-        {duration:1500,easing});
-      for (const offset of [0, 120, 260]) {
-        const wave = document.createElement('div');
-        wave.style.cssText = 'position:absolute;pointer-events:none;width:100vmax;height:100vmax;border-radius:50%;margin:-50vmax;left:'+x*100+'%;top:'+y*100+'%;background:radial-gradient(closest-side,transparent 74%,#009ad51c 87%,#08507666 93%,#4ceeff75 96%,#d5ffff9c 96.6%,#007dae54 97%,transparent 100%);backdrop-filter:blur(4px);mask-image:radial-gradient(closest-side,transparent 78%,black 95%,transparent)';
-        panel.prepend(wave);
-        wave.animate([{transform:'scale(.015)',opacity:0},{opacity:.95,offset:.09},{transform:'scale(3)',opacity:0}],
-          {duration:1500,iterations:Infinity,delay:offset,easing,fill:'backwards'});
-      }
-    }
-    let done = false;
-    const timer = setTimeout(() => {
-      const dismiss = document.createElement('button');
-      dismiss.type = 'button';
-      dismiss.textContent = entering ? 'Exibir sistema' : 'Voltar ao login';
-      dismiss.style.cssText = 'background:transparent;color:white;border:1px solid #8db4d0;padding:10px;border-radius:8px;cursor:pointer';
-      dismiss.onclick = () => entering ? finish() : location.replace(location.href);
-      panel.append(dismiss);
-    }, 10000);
-    function finish() {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      panel.style.pointerEvents = 'none';
-      if (reduced || !entering) return panel.remove();
-      panel.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(1.06)'}],
-        {duration:320,easing:'ease-out'}).finished.finally(() => panel.remove());
-    }
-    return finish;
-  }
 
   if (login) {
     const reveal = document.getElementById('reveal');
@@ -64,28 +19,192 @@
       reveal.setAttribute('aria-label', visible ? 'Ocultar senha' : 'Mostrar senha');
       document.getElementById('slash').setAttribute('visibility', visible ? 'visible' : 'hidden');
     };
-    let pending;
+    let pending = false;
+    const original = [...login.childNodes];
+    const main = document.querySelector('main');
+    const scale = .955;
+    function reset() {
+      if (!pending) return;
+      pending = false;
+      login.replaceChildren(...original);
+      login.removeAttribute('aria-busy');
+      login.removeAttribute('aria-disabled');
+      main.getAnimations().forEach(a => a.cancel());
+      login.getAnimations().forEach(a => a.cancel());
+      try { sessionStorage.removeItem(key); } catch {}
+    }
+    window.addEventListener('pageshow', reset);
     login.form.addEventListener('submit', event => {
       if (event.defaultPrevented) return;
       if (pending) return event.preventDefault();
-      const box = login.getBoundingClientRect();
-      const entry = {at:Date.now(), x:(box.left+box.width/2)/innerWidth, y:(box.top+box.height/2)/innerHeight};
-      try { sessionStorage.setItem(key, JSON.stringify(entry)); } catch {}
-      pending = sweep(entry, false);
+      pending = true;
+      const boxes = [...main.querySelectorAll('.brand,h1,p,label,.field,#access,footer')].map(el => {
+        const {x,y,width,height} = el.getBoundingClientRect();
+        return [x,y,width,height,parseFloat(getComputedStyle(el).fontSize)];
+      });
+      login.setAttribute('aria-busy','true');
+      login.setAttribute('aria-disabled','true');
+      login.textContent = 'Verificando acesso…';
+      setTimeout(reset, 20000);
+      if (reduced.matches || !main.animate) return;
+      const [x,y,w,h] = boxes[7];
+      main.style.transformOrigin = (x+w/2)+'px '+(y+h/2+scrollY)+'px';
+      main.animate([{transform:'scale(1)'},{transform:'scale('+scale+')'}],
+        {duration:650,easing:'cubic-bezier(.18,.76,.2,1)',fill:'forwards'});
+      login.animate([{transform:'scale(1)'},{transform:'scale(.94)',offset:.25},
+        {transform:'scale(1)',borderRadius:'32px',boxShadow:'0 0 34px #31dfff80'}],
+        {duration:420,fill:'forwards'});
+      try {
+        sessionStorage.setItem(key, JSON.stringify({at:Date.now(),boxes,scale,w:innerWidth,h:innerHeight}));
+      } catch {}
     });
-    window.addEventListener('pageshow', () => { pending?.(); pending = null; });
-  } else if (previous && Date.now()-previous.at < 45000 && [previous.x,previous.y].every(v => v>=0 && v<=1)) {
-    const ready = () => document.querySelector('#content[data-page][aria-busy="false"], #error:not([hidden])');
-    if (ready()) return;
-    const finish = sweep(previous, true);
-    const observer = new MutationObserver(() => { if (ready()) stop(); });
-    const timeout = setTimeout(stop, 15000);
-    function stop() {
-      clearTimeout(timeout);
-      observer.disconnect();
-      finish();
-    }
-    observer.observe(document.body, {subtree:true,childList:true,attributes:true,attributeFilter:['aria-busy','data-page','hidden']});
-    window.addEventListener('pagehide', stop, {once:true});
+    return;
   }
+
+  const bridge = document.getElementById('entry-bridge');
+  if (!previous?.boxes || reduced.matches || Date.now()-previous.at>45000) return bridge?.remove();
+  const {w,h,boxes,scale} = previous;
+  if (Math.abs(w-innerWidth)>24 || Math.abs(h-innerHeight)>24 || boxes.length!==9) return bridge?.remove();
+  const [left,top,width,height] = boxes[7];
+  const x = left+width/2, y = top+height/2;
+  const ready = () => document.querySelector('#content[data-page][aria-busy="false"]');
+  const failed = () => document.querySelector('#error:not([hidden])');
+  if (ready() || failed()) return bridge?.remove();
+  const overlay = document.createElement('div');
+  overlay.style.cssText='position:fixed;inset:0;z-index:2147483646;pointer-events:none';
+  overlay.setAttribute('role','status');
+  overlay.setAttribute('aria-label','Carregando o sistema');
+  const picture = document.createElement('canvas');
+  const ratio = Math.min(1.5,devicePixelRatio,1600/Math.max(w,h));
+  picture.width = Math.round(w*ratio);
+  picture.height = Math.round(h*ratio);
+  picture.style.cssText='width:100%;height:100%;display:block';
+  const ctx = picture.getContext('2d');
+  if (!ctx) return;
+  ctx.scale(ratio,ratio);
+  const art = new Image(), logo = new Image();
+  art.src = new URL('controlsul-sweep.webp',base);
+  logo.src = new URL('controlsul-wordmark.webp',base);
+
+  // Rebuild only public artwork and fixed copy. No DOM serialization or field values.
+  function paint() {
+    ctx.fillStyle='#010915';
+    ctx.fillRect(0,0,w,h);
+    const mobile = w<=850 || w<=h;
+    const size = !mobile && w/h<=1.5 ? w : Math.max(w,h*art.width/art.height);
+    const tall = size*art.height/art.width;
+    ctx.globalAlpha = mobile ? .18 : 1;
+    ctx.drawImage(art,(w-size)*(mobile?.65:.5),(h-tall)/2,size,tall);
+    ctx.globalAlpha = 1;
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.scale(scale,scale);
+    ctx.translate(-x,-y);
+    ctx.textBaseline='middle';
+    const copy = ['', 'Relatórios de viagem','Entre com sua conta Controlsul.','Usuário','','Senha','','Carregando o sistema…','Acesso restrito a usuários autorizados'];
+    boxes.forEach(([a,b,c,d,font],i)=>{
+      if (!i) {
+        ctx.filter='brightness(1.58)';
+        ctx.drawImage(logo,a,b,c,d);
+        ctx.filter='none';
+        return;
+      }
+      if ([4,6,7].includes(i)) {
+        ctx.beginPath();
+        ctx.roundRect(a,b,c,d,i===7?d/2:12);
+        ctx.fillStyle=i===7?'#54daf5':'#0c1a29';
+        ctx.shadowColor='#31dfff80';
+        ctx.shadowBlur=i===7?30:0;
+        ctx.fill();
+        ctx.shadowBlur=0;
+        if (i!==7) {
+          ctx.strokeStyle='#abbdd04a';
+          ctx.stroke();
+          ctx.fillStyle='#98acbf';
+          for(let j=0;j<6;j++){ctx.beginPath();ctx.arc(a+22+j*10,b+d/2,2,0,Math.PI*2);ctx.fill()}
+          return;
+        }
+      }
+      ctx.fillStyle=i===7?'#002337':i===2||i===8?'#b3c2d3':'#f5fbff';
+      ctx.font=(i===1||i===7?'600 ':'400 ')+font+'px Geist, sans-serif';
+      ctx.textAlign=i===7?'center':'left';
+      ctx.fillText(copy[i],i===7?x:a,b+d/2,c);
+    });
+    ctx.restore();
+  }
+  let renderer, engine, frame, stopped=false;
+  const observer = new MutationObserver(check);
+  const timeout = setTimeout(stop,15000);
+  function stop() {
+    if (stopped) return;
+    bridge?.remove();
+    stopped=true;
+    clearTimeout(timeout);
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+    overlay.remove();
+    renderer?.dispose();
+    window.removeEventListener('resize',stop);
+    window.removeEventListener('pagehide',stop);
+    reduced.removeEventListener('change',stop);
+  }
+  window.addEventListener('resize',stop);
+  window.addEventListener('pagehide',stop);
+  reduced.addEventListener('change',stop);
+  observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','data-page','aria-busy']});
+  function check() {
+    if (stopped || failed()) return stop();
+    if (!ready()) return;
+    observer.disconnect();
+    if (!engine) return stop();
+    const {canvas,draw} = engine;
+    overlay.replaceChildren(canvas);
+    // A busy first ERP paint must not consume the wave before its first frame.
+    let last, elapsed=0;
+    function tick(now) {
+      if (last !== undefined) elapsed+=Math.min(80,now-last);
+      last=now;
+      const progress=elapsed/1650;
+      if (progress>=1 || renderer.lost) return stop();
+      try { draw(Math.max(0,progress)); } catch { return stop(); }
+      frame=requestAnimationFrame(tick);
+    }
+    frame=requestAnimationFrame(tick);
+  }
+  Promise.all([art.decode(),logo.decode()]).then(()=>{
+    if (stopped || ready() || failed()) return stop();
+    paint();
+    overlay.append(picture);
+    document.body.append(overlay);
+    bridge?.remove();
+  }).catch(stop);
+
+  Promise.all([import(new URL('glass-wave-model.mjs',base)),import(new URL('glass-wave-renderer.mjs',base)),
+    art.decode(),logo.decode(),document.fonts.load('600 16px Geist')]).then(([model,{WaveRenderer}])=>{
+    if (stopped) return;
+    paint();
+    const canvas=picture.cloneNode();
+    renderer=new WaveRenderer(canvas,{alpha:true});
+    if (!renderer.ok) return stop();
+    const unit=Math.max(1,Math.max(w,h)/1000);
+    const source={x:(x-height/2)/unit,y:top/unit,w:height/unit,h:height/unit};
+    const style={...model.defaultStyle('center'),palette:model.PALETTES.ocean,aberration:.14,
+      cornerRadius:0,particleSize:2.4,particleSpread:1.06,particleCount:128};
+    const particles=model.makeParticles(style);
+    const dots={data:new Float32Array(particles.length*3),count:particles.length};
+    renderer.setScreen(picture,w/unit,h/unit,style.blur);
+    function draw(progress) {
+      const front=model.waveFront(progress,source,w/unit,h/unit,style);
+      particles.forEach((particle,i)=>{
+        const spot=model.particleAt(particle,front,source,style);
+        dots.data[3*i]=spot.x;
+        dots.data[3*i+1]=spot.y;
+        dots.data[3*i+2]=spot.a;
+      });
+      renderer.render(front,style,model.rimLumps(front.time,w/unit,h/unit,0,style.rimPulse),dots);
+    }
+    draw(0);
+    engine={canvas,draw};
+    check();
+  }).catch(stop);
 })();
