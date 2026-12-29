@@ -231,6 +231,14 @@ void main() {
   }
 
   Field w = fieldAt(p);
+  vec2 c = p - uSize * 0.5;
+  float inset = max(-edgeSDF(c, uSize * 0.5, uCorner), 0.0);
+  bool nearEdge = uF[13] > 0.0 && inset < max(uRimWidth * 2.2 * (1.0 + 1.9 * uUneven), uHairW * 0.5 + 0.75);
+  // The live dashboard owns the cleared interior. Keep the rim and trailing light.
+  if (uF[17] > 0.5 && !nearEdge && w.d < -max(coverZone, uTail * 1.3)) {
+    outColor = vec4(0.0);
+    return;
+  }
   float energy = uF[6], gravity = uF[10];
   float held = heldAt(p);
 
@@ -279,10 +287,7 @@ void main() {
 
   // ─── The colour (waveBand) ───
   float d = w.d, time = uF[5], glow = uF[11], rim = uF[13];
-  vec2 c = p - uSize * 0.5;
-  float inset = max(-edgeSDF(c, uSize * 0.5, uCorner), 0.0);
-  bool nearEdge = rim > 0.0 && inset < max(uRimWidth * 2.2 * (1.0 + 1.9 * uUneven), uHairW * 0.5 + 0.75);
-  if (glow <= 0.0 && !nearEdge) {
+  if ((glow <= 0.0 || d >= uLead) && !nearEdge) {
     outColor = vec4((col + dither(gl_FragCoord.xy) / 255.0) * own, own);
     return;
   }
