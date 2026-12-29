@@ -4,6 +4,98 @@
   const login = document.querySelector('#access[type="submit"]');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let previous;
+  // The two documents share a clock and the same button geometry. Only public
+  // labels and the button's position cross the visual hand-off to the lens.
+  function ease(t,a,b,c,d) {
+    if (t<=0 || t>=1) return Math.max(0,Math.min(1,t));
+    const cubic=(u,p,q)=>3*u*(1-u)*((1-u)*p+u*q)+u*u*u;
+    let lo=0, hi=1;
+    for(let i=0;i<12;i++){
+      const u=(lo+hi)/2;
+      if(cubic(u,a,c)<t) lo=u; else hi=u;
+    }
+    return cubic((lo+hi)/2,b,d);
+  }
+
+  function action(ctx,w,h,age,success) {
+    const press=ease(age/680,.2,.8,.2,1);
+    const merge=ease((age-60)/490,.4,0,.2,1);
+    const done=ease(success/440,.4,0,.2,1);
+    const swell=Math.sin(Math.PI*ease(success/650,.34,0,.35,1));
+    const target=Math.min(232,Math.max(184,w*.72));
+    const half=(w+(target-w)*press-26*done)/2;
+    const r=h/2, radius=12+(r-12)*press;
+    const neck=Math.sin(Math.PI*merge);
+    const joint=half-radius-17, pinch=r*.65*neck;
+    ctx.save();
+    ctx.scale(1-.04*Math.sin(Math.PI*press)+.06*swell,1-.07*neck+.08*swell);
+    const fill=ctx.createLinearGradient(-half,-r,half,r);
+    fill.addColorStop(0,'#70e5fa');
+    fill.addColorStop(.5,'rgb('+(74+100*swell)+' 214 248)');
+    fill.addColorStop(1,'#23c1ec');
+    ctx.fillStyle=fill;
+    // Symmetric Bezier shoulders join the trailing droplet to the body.
+    ctx.beginPath();
+    ctx.moveTo(-half+radius,-r);
+    ctx.lineTo(joint-38,-r);
+    ctx.bezierCurveTo(joint-14,-r,joint-12,-r+pinch,joint,-r+pinch);
+    ctx.bezierCurveTo(joint+9,-r+pinch,joint+7,-r,half-radius,-r);
+    ctx.arcTo(half,-r,half,0,radius);
+    ctx.arcTo(half,r,0,r,radius);
+    ctx.bezierCurveTo(joint+7,r,joint+9,r-pinch,joint,r-pinch);
+    ctx.bezierCurveTo(joint-12,r-pinch,joint-14,r,joint-38,r);
+    ctx.arcTo(-half,r,-half,0,radius);
+    ctx.arcTo(-half,-r,0,-r,radius);
+    ctx.closePath();
+    ctx.shadowColor='#31dfff66';
+    ctx.shadowBlur=12+14*swell;
+    ctx.fill();
+    ctx.shadowBlur=0;
+    ctx.fillStyle=ctx.strokeStyle='#002337';
+    ctx.font='650 15px Geist, sans-serif';
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    const label=(text,alpha,dy)=>{
+      ctx.globalAlpha=alpha;
+      ctx.fillText(text,-15,dy,2*half-65);
+    };
+    label('Acessar sistema',1-merge,-9*merge);
+    label('Verificando…',merge*(1-done),9*(1-merge)-8*done);
+    label('Confirmado',done,8*(1-done));
+    ctx.translate(64+neck*(half-radius-64)-10*done,0);
+    ctx.lineWidth=2;
+    ctx.lineCap=ctx.lineJoin='round';
+    ctx.globalAlpha=1-merge;
+    ctx.beginPath();ctx.moveTo(-7,0);ctx.lineTo(7,0);
+    ctx.moveTo(1,-6);ctx.lineTo(7,0);ctx.lineTo(1,6);ctx.stroke();
+    ctx.globalAlpha=merge*(1-done);
+    ctx.beginPath();ctx.arc(0,0,7,age/155,age/155+4.6);ctx.stroke();
+    ctx.globalAlpha=done;
+    ctx.setLineDash([24,24]);ctx.lineDashOffset=24*(1-done);
+    ctx.beginPath();ctx.moveTo(-7,0);ctx.lineTo(-2,5);ctx.lineTo(8,-6);ctx.stroke();
+    ctx.restore();
+  }
+
+  function animateButton(parent,w,h,at,confirmed) {
+    const canvas=document.createElement('canvas');
+    const density=Math.min(2,devicePixelRatio);
+    canvas.width=Math.round((w+64)*density);
+    canvas.height=Math.round((h+64)*density);
+    canvas.style.cssText='position:absolute;pointer-events:none;left:-32px;top:-32px;width:'+(w+64)+'px;height:'+(h+64)+'px';
+    const ctx=canvas.getContext('2d');
+    ctx.scale(density,density);
+    ctx.translate(w/2+32,h/2+32);
+    parent.append(canvas);
+    function update(){
+      if (!canvas.isConnected) return;
+      const age=Date.now()-at;
+      const success=confirmed?Math.max(0,Date.now()-confirmed):0;
+      ctx.clearRect(-w/2-32,-h/2-32,w+64,h+64);
+      action(ctx,w,h,age,success);
+      if (success<650) requestAnimationFrame(update);
+    }
+    update();
+  }
   try {
     previous = JSON.parse(sessionStorage.getItem(key));
     sessionStorage.removeItem(key);
@@ -27,6 +119,8 @@
       if (!pending) return;
       pending = false;
       login.replaceChildren(...original);
+      login.removeAttribute('style');
+      login.removeAttribute('aria-label');
       login.removeAttribute('aria-busy');
       login.removeAttribute('aria-disabled');
       main.getAnimations().forEach(a => a.cancel());
@@ -44,27 +138,22 @@
       });
       login.setAttribute('aria-busy','true');
       login.setAttribute('aria-disabled','true');
-      login.textContent = 'Verificando acesso…';
-      setTimeout(reset, 20000);
-      if (reduced.matches || !main.animate) return;
+      const at=Date.now();
+      setTimeout(reset,20000);
+      if (reduced.matches || !main.animate) {
+        login.textContent='Verificando acesso…';
+        return;
+      }
       const [x,y,w,h] = boxes[7];
       main.style.transformOrigin = (x+w/2)+'px '+(y+h/2+scrollY)+'px';
       main.animate([{transform:'scale(1)'},{transform:'scale('+scale+')'}],
         {duration:650,easing:'cubic-bezier(.18,.76,.2,1)',fill:'forwards'});
-      const inset = Math.max(0,(w-232)/2);
-      const caption = document.createElement('span');
-      caption.textContent = login.textContent;
-      login.replaceChildren(caption);
-      caption.animate([{transform:'translateY(6px)',opacity:.35},{transform:'none',opacity:1}],
-        {duration:220,easing:'ease-out'});
-      login.animate([
-        {transform:'scale(1)',clipPath:'inset(0 round 12px)'},
-        {transform:'scale(.94,.9)',offset:.21},
-        {transform:'scale(1.025,1.05)',clipPath:'inset(0 '+inset+'px round 28px)',offset:.75},
-        {transform:'scale(1)',clipPath:'inset(0 '+inset+'px round 28px)'}
-      ],{duration:440,easing:'cubic-bezier(.2,.64,.3,1)',fill:'forwards'});
+      login.replaceChildren();
+      login.setAttribute('aria-label','Verificando acesso');
+      login.style.cssText='position:relative;background:none;box-shadow:none;filter:none';
+      animateButton(login,w,h,at,0);
       try {
-        sessionStorage.setItem(key, JSON.stringify({at:Date.now(),boxes,scale,w:innerWidth,h:innerHeight}));
+        sessionStorage.setItem(key, JSON.stringify({at,boxes,scale,w:innerWidth,h:innerHeight}));
       } catch {}
     });
     return;
@@ -118,27 +207,21 @@
         ctx.filter='none';
         return;
       }
-      if ([4,6,7].includes(i)) {
+      if (i===7) return;
+      if (i===4 || i===6) {
         ctx.beginPath();
-        const pill = Math.min(c,232);
-        ctx.roundRect(i===7?x-pill/2:a,b,i===7?pill:c,d,i===7?d/2:12);
-        ctx.fillStyle=i===7?'#54daf5':'#0c1a29';
-        ctx.shadowColor='#31dfff80';
-        ctx.shadowBlur=i===7?30:0;
+        ctx.roundRect(a,b,c,d,12);
+        ctx.fillStyle='#0c1a29';
         ctx.fill();
-        ctx.shadowBlur=0;
-        if (i!==7) {
-          ctx.strokeStyle='#abbdd04a';
-          ctx.stroke();
-          ctx.fillStyle='#98acbf';
-          for(let j=0;j<6;j++){ctx.beginPath();ctx.arc(a+22+j*10,b+d/2,2,0,Math.PI*2);ctx.fill()}
-          return;
-        }
+        ctx.strokeStyle='#abbdd04a';
+        ctx.stroke();
+        ctx.fillStyle='#98acbf';
+        for(let j=0;j<6;j++){ctx.beginPath();ctx.arc(a+22+j*10,b+d/2,2,0,Math.PI*2);ctx.fill()}
+        return;
       }
-      ctx.fillStyle=i===7?'#002337':i===2||i===8?'#b3c2d3':'#f5fbff';
-      ctx.font=(i===1||i===7?'600 ':'400 ')+font+'px Geist, sans-serif';
-      ctx.textAlign=i===7?'center':'left';
-      ctx.fillText(copy[i],i===7?x+12:a,b+d/2,c);
+      ctx.fillStyle=i===2||i===8?'#b3c2d3':'#f5fbff';
+      ctx.font=(i===1?'600 ':'400 ')+font+'px Geist, sans-serif';
+      ctx.fillText(copy[i],a,b+d/2,c);
     });
     ctx.restore();
   }
@@ -181,7 +264,7 @@
       if (last === undefined) overlay.replaceChildren(canvas);
       else elapsed+=Math.min(64,now-last);
       last=now;
-      const progress=elapsed/2000;
+      const progress=elapsed/2600;
       if (progress>=1 || renderer.lost) return stop();
       try { draw(Math.max(0,progress)); } catch { return stop(); }
       frame=requestAnimationFrame(tick);
@@ -192,16 +275,12 @@
     if (stopped || ready() || failed()) return stop();
     paint();
     overlay.append(picture);
-    const checkmark = document.createElementNS('http://www.w3.org/2000/svg','svg');
-    checkmark.setAttribute('viewBox','0 0 24 24');
-    checkmark.style.cssText='position:absolute;width:22px;height:22px;color:#002337;left:'+(x-94)+'px;top:'+(y-11)+'px';
-    const stroke = document.createElementNS(checkmark.namespaceURI,'path');
-    stroke.setAttribute('d','M4 12l5 5L20 6');
-    stroke.style.cssText='stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;fill:none;stroke-dasharray:26';
-    checkmark.append(stroke);
-    overlay.append(checkmark);
-    stroke.animate([{strokeDashoffset:26},{strokeDashoffset:0}],{duration:320,easing:'ease-out'});
+    const holder=document.createElement('div');
+    holder.style.cssText='position:absolute;left:'+left+'px;top:'+top+'px;width:'+width+'px;height:'+height+'px;transform:scale('+scale+')';
+    overlay.append(holder);
     document.body.append(overlay);
+    overlay.setAttribute('aria-label','Acesso confirmado. Carregando o sistema.');
+    animateButton(holder,width,height,previous.at,Math.max(previous.at+440,Date.now()));
     bridge?.remove();
   }).catch(stop);
 
@@ -229,9 +308,9 @@
     const surface=texture.getContext('2d');
     surface.drawImage(picture,0,0);
     surface.scale(ratio,ratio);
-    surface.beginPath();
-    surface.moveTo(x-90,y);surface.lineTo(x-86,y+4);surface.lineTo(x-76,y-6);
-    surface.lineWidth=2.5;surface.strokeStyle='#002337';surface.stroke();
+    surface.translate(x,y);
+    surface.scale(scale,scale);
+    action(surface,width,height,1000,700);
     renderer.setScreen(texture,w/unit,h/unit,style.blur);
     function draw(progress) {
       const front=model.waveFront(progress,source,w/unit,h/unit,style);
@@ -243,7 +322,8 @@
       });
       renderer.render(front,style,model.rimLumps(front.time,w/unit,h/unit,0,style.rimPulse),dots);
     }
-    draw(0);
+    const first=model.waveFront(0,source,w/unit,h/unit,style);
+    renderer.prime(first,style,model.rimLumps(0,w/unit,h/unit,0,style.rimPulse),dots);
     engine={canvas,draw};
     check();
   }).catch(stop);
