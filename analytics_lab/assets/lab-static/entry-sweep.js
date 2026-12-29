@@ -75,7 +75,7 @@
     });
     window.addEventListener('pageshow', () => { pending?.(); pending = null; });
   } else if (previous && Date.now()-previous.at < 45000 && [previous.x,previous.y].every(v => v>=0 && v<=1)) {
-    const ready = () => document.querySelector('#content[data-page][aria-busy="false"]');
+    const ready = () => document.querySelector('#content[data-page][aria-busy="false"], #error:not([hidden])');
     if (ready()) return;
     const finish = sweep(previous, true);
     const observer = new MutationObserver(() => { if (ready()) stop(); });
@@ -85,7 +85,7 @@
       observer.disconnect();
       finish();
     }
-    observer.observe(document.body, {subtree:true,childList:true,attributes:true,attributeFilter:['aria-busy','data-page']});
+    observer.observe(document.body, {subtree:true,childList:true,attributes:true,attributeFilter:['aria-busy','data-page','hidden']});
     window.addEventListener('pagehide', stop, {once:true});
   }
 })();
