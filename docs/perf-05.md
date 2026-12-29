@@ -35,3 +35,9 @@ Testes focados cobrem aprovação e enqueue atômicos, versões após reabertura
 
 O benchmark deve comparar condições equivalentes com PERF-04, separar latência do POST de aprovação dos estágios documentais e do transporte de teste, e registrar bytes efetivamente transferidos, console, HTTP, long tasks e métricas de navegação. A amostra de aprovação PERF-04 é única e não representa mediana; não inferir P95 a partir dela.
 
+## Resultado observado na homologação
+
+Na suíte autenticada de 29/12/2026, com cinco amostras por operação, Dashboard Overview transferiu 6.147.170 B na baseline PERF-04 e 1.376.685 B nesta revisão (−77,6%). O Dashboard utilizável foi 3.542,4 ms → 4.695,1 ms; conclusão 4.045,3 ms → 5.199 ms; long tasks acumuladas 950 ms → 2.126 ms. Portanto, a meta de 2 s não foi atingida e a redução de bytes não se traduziu em redução observada do tempo. Não se atribui essa piora causalmente ao gzip: as respostas maiores do Dashboard foram comprimidas e os tempos HTTP das duas APIs ficaram entre cerca de 1,4–1,7 s; CPU/renderização e variação do servidor precisam de profiling adicional.
+
+No E2E final, o POST de aprovação foi uma amostra de 340,3 ms; a espera na fila foi 45 ms; PDF+ZIP levou 4.167 ms; o transporte locmem levou 78 ms. O perfil CDP teve 2.149 amostras; frames atribuídos incluíram ECharts (155 ms), GSAP (41,3 ms), módulo de dados (32,1 ms) e `lab.mjs` (31,7 ms). Frames `program`/`idle` não são atribuídos à aplicação. O run teve zero falhas, erros de console e respostas HTTP ≥400; o E2E concluiu 3/3 cenários. Um erro pré-transporte encontrado no primeiro run (decimal JSON como string) foi corrigido e o E2E repetido passou. Os registros marcados pelo harness foram removidos e a limpeza/queue status finais retornaram vazios.
+
