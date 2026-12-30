@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark" data-identity="graphite" data-font="geist">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Liquid Pulse Loader · Controlsul</title>
+<link rel="stylesheet" href="identity.css">
+<link rel="stylesheet" href="liquid-pulse.css">
+<style>
+body{margin:0;background:var(--bg);color:var(--text);font:15px var(--font)}
+main{max-width:850px;margin:9vh auto;padding:20px}
+small{color:var(--accent);font-weight:650}
+h1{margin:8px 0 30px}
+nav,header{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+header{justify-content:space-between;margin-bottom:24px}
+select,button{background:var(--surface);color:var(--text);border:1px solid var(--line);padding:10px 14px;font:550 14px var(--font);border-radius:8px;cursor:pointer}
+[aria-pressed=true],#save{background:var(--accent);color:var(--bg)}
+section{display:grid;place-items:center;min-height:320px;margin-top:18px;background:var(--workspace-base);border-radius:8px}
+article{width:80%;background:var(--surface);height:172px;display:grid;place-items:center;border-radius:8px}
+#save{min-width:170px}
+[hidden]{display:none}
+</style>
+<main>
+<small>Controlsul / Design System</small>
+<h1>Liquid Pulse Loader</h1>
+<header><nav><button>Workspace</button><button>Contextual</button><button>Inline</button></nav>
+<select aria-label="Paleta"></select><select aria-label="Acabamento"></select></header>
+<section><article>Distribuição de despesas</article><button id="save">Salvar rascunho</button></section>
+</main>
+<script type="module">
+import {pulse} from './liquid-pulse.mjs';
+import {globalPalettes,sidebarFinishes} from './identity.mjs';
+const [palette,finish]=document.querySelectorAll('select'),root=document.documentElement;
+for(const [theme,set] of Object.entries(globalPalettes))for(const [id,[label]] of Object.entries(set))palette.add(new Option(label,theme+':'+id));
+for(const [id,label] of Object.entries(sidebarFinishes))finish.add(new Option(label,id));
+palette.onchange=finish.onchange=()=>{
+  const [theme,key]=palette.value.split(':');
+  const [,start,end,bg,surface,line]=globalPalettes[theme][key];
+  root.dataset.theme=theme;
+  root.dataset.sidebarFinish=finish.value;
+  for(const [k,v] of Object.entries({bg,surface,line,'workspace-base':bg,accent:theme==='dark'?'color-mix(in srgb,'+end+',#dae7f3 69%)':'color-mix(in srgb,'+start+',#122c45 82%)'}))root.style.setProperty('--'+k,v);
+};
+palette.onchange();
+let stop;
+const buttons=[...document.querySelectorAll('nav button')],hosts=['section','article','#save'].map(s=>document.querySelector(s));
+function play(i){
+  stop?.();
+  buttons.forEach((b,j)=>b.setAttribute('aria-pressed',i===j));
+  hosts[1].hidden=i!==1;
+  hosts[2].hidden=i!==2;
+  stop=pulse(hosts[i],['Carregando indicadores','Consultando despesas','Salvando rascunho'][i],buttons[i].textContent.toLowerCase());
+}
+buttons.forEach((b,i)=>b.onclick=()=>play(i));
+hosts[2].onclick=()=>play(2);
+play(0);
+</script>
+</html>

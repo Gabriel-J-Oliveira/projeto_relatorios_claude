@@ -86,8 +86,8 @@ function integratedMaintenance({root,btn,field,heading,modal,mount,esc}){
   let tab='logs',grants={},page=1,items=[],version=0,filters={};
   const labels={logs:'Logs',policies:'Políticas financeiras',emails:'E-mails'};
   const api=async(path,body)=>{
-    const response=await fetch(base+path,{method:body?'POST':'GET',body,headers:{Accept:'application/json',
-      ...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken}:{})}});
+    const response=await during(root,body?'Aplicando manutenção':'Consultando manutenção',()=>fetch(base+path,{method:body?'POST':'GET',body,headers:{Accept:'application/json',
+      ...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken}:{})}}));
     if(response.redirected&&response.url.includes('/login/'))throw Error('Sessão expirada. Entre novamente.');
     const data=await response.json().catch(()=>null);
     if(!response.ok||!data)throw Error(data?.error||Object.values(data?.errors||{}).flat().map(err=>err.message).join(' ')||'Não foi possível concluir a operação.');
@@ -151,3 +151,4 @@ function integratedMaintenance({root,btn,field,heading,modal,mount,esc}){
   mount(heading('Central de manutenção','')+'<p role="status">Consultando servidor…</p>');
   refresh();
 }
+import {during} from './liquid-pulse.mjs';

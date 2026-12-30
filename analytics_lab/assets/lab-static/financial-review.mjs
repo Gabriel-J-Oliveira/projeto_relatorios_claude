@@ -1,3 +1,4 @@
+import {during,loadingProof} from './liquid-pulse.mjs';
 import {confirmedRoutesMarkup} from './confirmed-routes.mjs';
 
 const scenarioConfig=new Map([
@@ -244,6 +245,7 @@ export function createFinancialReview({root,getRecords,storage,icon,icons,motion
     const reasonDialog='<dialog class="review-reason-dialog" data-review-reason-dialog><form data-review-reason-form><header><div><span class="review-kicker">AÇÃO DE WORKFLOW</span><h2>'+escapeHTML(actionMode==='request-adjustment'?'Solicitar ajuste':actionMode==='reject-report'?'Rejeitar relatório':'Remover item do reembolso')+'</h2></div><button type="button" class="icon-button" data-review-action="close-reason" aria-label="Fechar">'+iconHTML('x')+'</button></header><p>Informe o motivo para registrar esta ação no histórico simulado.</p><label>Justificativa<textarea name="reason" required rows="3" placeholder="Descreva o que precisa ser ajustado"></textarea></label><footer><button type="button" class="button" data-review-action="close-reason">Cancelar</button><button type="submit" class="button review-header-primary">Confirmar ação local</button></footer></form></dialog>';
     root.innerHTML='<header class="financial-review-header"><div class="review-header-main"><button type="button" class="icon-button review-back-button" data-review-action="back" aria-label="Voltar à listagem">'+iconHTML('arrow-left')+'</button><div><div class="review-title-line"><h1 id="financial-review-title">Conferência financeira</h1><span class="review-report-number">RV-'+String(record.id).padStart(4,'0')+'</span></div><div class="review-report-context"><span class="review-status-badge">'+escapeHTML(displayStatus(review.reportStatus))+'</span><span>'+escapeHTML(review.refund)+'</span><span>'+escapeHTML(record.type||'Operacional')+'</span><span>'+escapeHTML(reportClients)+'</span><span>'+escapeHTML(record.company)+'</span></div></div></div>'+pendingReportActions()+'</header><div class="review-content"><section class="review-intro-strip"><span>'+iconHTML('shield-check')+' Simulação local · nenhuma decisão é enviada ao ERP</span><span>'+escapeHTML(record.tech||'Técnico não informado')+' · '+formatDate(record.date)+' a '+formatDate(record.end)+'</span></section>'+noticeMarkup()+'<section class="review-overview-grid">'+totalsMarkup()+distributionMarkup()+'</section><section class="review-context-grid">'+attendanceMarkup()+recentHistoryMarkup()+'</section>'+tabMarkup()+station+'<footer class="review-workspace-footer"><span>'+iconHTML('database')+' Dados fictícios com valores de exemplo</span><span>'+(nonreimbursable?'Modalidade interna · sem beneficiário de reembolso':'Beneficiário: '+escapeHTML(record.beneficiary||record.tech||'Técnico vinculado'))+'</span></footer></div>'+history+reasonDialog;
     if(review.remote)refreshLiveMarkup(active);
+    if(review.remote)loadingProof(q('.review-document-preview'));
     renderList();icons?.();
     const dialog=q('[data-review-reason-dialog]');dialog?.addEventListener('close',()=>{actionMode='';entryFocus?.focus?.()},{once:true});
     requestAnimationFrame(()=>{const scroll=q('.review-list-scroll');if(scroll)scroll.scrollTop=listScroll;if(main)main.scrollTop=mainScroll});
@@ -409,7 +411,7 @@ export function createFinancialReview({root,getRecords,storage,icon,icons,motion
     const token=loadToken;
     liveBusy=true;
     try{
-      await remote.mutate(currentId,review.urls,action,item,data);
+      await during(q('.review-workspace')||root,'Salvando decisão financeira',()=>remote.mutate(currentId,review.urls,action,item,data));
       if(token!==loadToken)return;
       if(!item){onStatusChange?.(currentId,action);onBack?.();return;}
       const loaded=await remote.load(currentId);
@@ -427,7 +429,7 @@ export function createFinancialReview({root,getRecords,storage,icon,icons,motion
       if(!root.dataset.reviewReady){init();root.dataset.reviewReady='true';}
       root.hidden=false;root.innerHTML='<p role="status">Consultando conferência…</p>';
       try{
-        const loaded=await remote.load(id);
+        const loaded=await during(root,'Consultando conferência',()=>remote.load(id),'workspace');
         if(token!==loadToken)return;
         ({record,review}=loaded);currentId=id;search='';feedback='';drawerOpen=false;listCollapsed=false;
         rateioDraft.clear();clientCursor=0;selectedItemId=review.expenses[0]?.id||review.routes[0]?.id||'';

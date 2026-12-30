@@ -2,8 +2,8 @@ export function integratedAdministration({root,esc,btn,heading,field,modal,mount
   const prefix=window.LAB_BOOTSTRAP.urlPrefix+'/analytics-lab/api/';
   const base=prefix+(kind==='help'?'help/':'users/');
   const api=async (path='',body,url=base+path)=>{
-    const response=await fetch(url,{method:body?'POST':'GET',body,
-      headers:{Accept:'application/json',...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken}:{})}});
+    const response=await during(root,body?'Salvando alterações':'Consultando administração',()=>fetch(url,{method:body?'POST':'GET',body,
+      headers:{Accept:'application/json',...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken}:{})}}),'contextual');
     if(response.redirected&&response.url.includes('/login/'))throw Error('Sessão expirada. Entre novamente.');
     const data=await response.json().catch(()=>null);
     if(!response.ok||!data)throw Error(data?.error||Object.values(data?.errors||{}).flat().map(err=>err.message).join(' ')||(response.status===403?'Sem autorização para este módulo.':'Não foi possível consultar o servidor.'));
@@ -170,3 +170,4 @@ export function integratedAdministration({root,esc,btn,heading,field,modal,mount
   }
   load();
 }
+import {during} from './liquid-pulse.mjs';

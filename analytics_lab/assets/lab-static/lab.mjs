@@ -1,3 +1,4 @@
+import {pulse,during} from './liquid-pulse.mjs';
 import {START,END,days,iso,generate,dimensions,metrics,format,number,filtered,comparison,value,groups,alignedTrend,periodOf,categories,statuses,reportTypes,rangeLabels,setReportTotals,financialReconciliation} from './data.mjs?v=3';
 import {chart,dispose,spark,trend,financialTrend,grouped,divergentBars,scatter,histogram,mapChart,summaryDonut,segmentedVolume,allowedCharts,setChartDesign,setOverviewStyle,chartStyle,visual,motion,colors} from './charts.mjs?v=12';
   import {enterView,stopViewMotion,transitionAppearance,withChartMotion} from './lab-motion.mjs?v=4';
@@ -7,12 +8,12 @@ import {alpha,statusPalette} from './chart-styles.mjs?v=12';
 import {createStudio} from './chart-studio.mjs?v=13';
 import {finishes,fontOptions,identityDefault,identityOptions,identityRanges,readIdentity,referencePageAppearance,sidebarDefaults,globalPalettes,globalPaletteKey,sidebarFinishes,sidebarMarkerSpeed,readPagePreferences} from './identity.mjs?v=13';
 import {metricComparison,expenseCategoryVariations,sumCategoryVariation,leadingVariations} from './metric-spotlight.mjs';
-import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=11';
-  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=22';
+import {createReportsWorkspace,makeReportRecords} from './reports-workspace.mjs?v=13';
+  import {createReportCreationWorkspace} from './report-create-workspace.mjs?v=24';
 import {createLivingReport} from './report-create-v2.mjs?v=2';
-import {createFinancialReview} from './financial-review.mjs?v=3';
+import {createFinancialReview} from './financial-review.mjs?v=5';
 import {adaptReview} from './review-adapter.mjs?v=2';
-import {createFinancialConsultation} from './financial-consultation.mjs?v=9';
+import {createFinancialConsultation} from './financial-consultation.mjs?v=11';
 const $=id=>document.getElementById(id);
 const integrated=window.LAB_BOOTSTRAP?.integrated===true;
 let financeReady=!integrated;
@@ -46,7 +47,7 @@ const nav={
   clients:['Clientes','building-2','Histórico operacional, custos atribuídos e deslocamentos por cliente.'],
   explorer:['Explorador','compass','Métricas, agrupamentos e registros em uma análise.'],
 };
-import {directory} from './directory.mjs?v=12';
+import {directory} from './directory.mjs?v=15';
 import {labNavigation} from './access-lab.mjs';
 const allowed=integrated
   ?Object.fromEntries((window.LAB_BOOTSTRAP.routes||[]).map(route=>[route.key,true]))
@@ -783,7 +784,7 @@ async function refreshMap(animateMap=false){
       instance.dispatchAction({type:'highlight',name:s});
       gsap.set(started,{transformOrigin:'0 0'});
     }
-    await Promise.all([mesh,lens?moveCamera(started,lens):null]);
+    await during(node,'Carregando mapa',()=>Promise.all([mesh,lens?moveCamera(started,lens):null]));
     if(job!==mapJob||$('geo-chart')!==node)return;
     if(started&&window.gsap)gsap.set(started,{clearProps:'transform,transformOrigin,opacity'});
     const group=new Map(groups(current,s?'city':'state',metric).map(x=>[x.name,x.value]));
@@ -2132,6 +2133,7 @@ async function showLegacy({id=null,q='',page=1}={}){
   const heading='<header class="office-head archive-head"><div><small>ACERVO · SOMENTE LEITURA</small><h1>Histórico legado</h1></div></header>';
   root.innerHTML=heading+'<p role="status">Consultando histórico…</p>';
   const list=(query=q,p=1)=>showLegacy({q:query,page:p});
+  const finish=pulse(root,'Consultando histórico','workspace');
   try{
     const response=await fetch(window.LAB_BOOTSTRAP.legacyApi+(id?id+'/':'?'+search),{headers:{Accept:'application/json'}});
     if(response.redirected&&response.url.includes('/login/'))throw new Error('Sessão expirada. Entre novamente para consultar o histórico.');
@@ -2168,7 +2170,7 @@ async function showLegacy({id=null,q='',page=1}={}){
     const button=document.createElement('button');
     button.type='button';button.className='button';button.textContent='Tentar novamente';
     button.onclick=()=>showLegacy({id,q,page});root.append(button);
-  }
+  }finally{finish()}
 }
 async function showIntegratedReport(id){
   selectWorkspace('reports', 'detail');
@@ -2181,6 +2183,7 @@ async function showIntegratedReport(id){
   workspaceURL('reports/view/'+id);
   const back=btn('workspace:reports','arrow-left','Voltar aos relatórios',true);
   root.innerHTML='<header class="office-head">'+back+'<p role="status">Consultando relatório…</p></header>';
+  const finish=pulse(root,'Consultando relatório','workspace');
   icons();
   try{
     const {record,documents,items}=await travelRequest(id+'/detail/?operational=1');
@@ -2214,7 +2217,7 @@ async function showIntegratedReport(id){
     retry.type='button';retry.className='button';retry.textContent='Tentar novamente';
     retry.onclick=()=>showIntegratedReport(id);
     root.firstElementChild.append(retry);
-  }
+  }finally{finish()}
 }
 function showFinancialReview(record,trigger){
   reportRequest++;
@@ -2428,7 +2431,7 @@ let dashboardRefreshVersion=0;
 async function refreshIntegratedDashboard(){
   const version=++dashboardRefreshVersion;
   dashboardRefreshPending=false;
-  const [operational,financial]=await Promise.all(['operational','financial'].map(detail=>dashboardRowsFor(detail).catch(()=>null)));
+  const [operational,financial]=await during($('content'),'Atualizando indicadores',()=>Promise.all(['operational','financial'].map(detail=>dashboardRowsFor(detail).catch(()=>null))));
   if(version!==dashboardRefreshVersion)return;
   if(!operational){dashboardRefreshPending=true;return;}
   const codes=new Map(geo.map(([code,uf])=>[uf,code]));
@@ -2927,6 +2930,7 @@ function restoreIntegratedRoute(){
   }finally{restoringRoute=false;}
 }
 async function init(){
+  let finishDashboard;
   try{
     gsap.registerPlugin(Flip);
     if(integrated){
@@ -2938,6 +2942,7 @@ async function init(){
       icons();
     }
     const loadDashboard=integrated&&state.workspace==='dashboard';
+    if(loadDashboard&&!document.getElementById('entry-bridge'))finishDashboard=pulse($('content'),'Carregando indicadores','workspace');
     if(integrated&&!loadDashboard)dashboardRefreshPending=true;
     const source=loadDashboard?dashboardRowsFor('operational').catch(()=>null):null;
     const financeSource=loadDashboard?dashboardRowsFor('financial').catch(()=>null):null;
@@ -2998,6 +3003,6 @@ async function init(){
     console.error('Analytics Lab:',error);
     $('error').hidden=false;$('error').textContent='Não foi possível carregar o laboratório. Atualize a página para tentar novamente.';
     $('kpis').replaceChildren();$('content').replaceChildren();
-  }
+  }finally{finishDashboard?.()}
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();

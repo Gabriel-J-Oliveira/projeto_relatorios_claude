@@ -1,0 +1,40 @@
+.lp-anchor{position:relative}
+.liquid-pulse{
+  --lp-color:var(--accent);
+  --lp-size:48px;
+  position:absolute;inset:0;z-index:6;pointer-events:none;
+  display:grid;place-content:center;justify-items:center;gap:2px;
+  background:var(--surface);
+  color:var(--text);font:550 13px/1.4 var(--font);text-align:center;
+  border-radius:inherit;
+}
+.lp-workspace{--lp-size:84px;inset:0 0 auto;height:min(38vh,270px);font-size:15px;background:var(--workspace-base)}
+.lp-anchor:has(>.lp-contextual){min-height:90px}
+.lp-anchor:has(>.lp-workspace){min-height:min(38vh,270px)}
+[data-sidebar-finish="matte"] .lp-wave::after{box-shadow:none}
+[data-sidebar-finish="liquidGlass"] .lp-wave::after{box-shadow:0 0 14px color-mix(in srgb,var(--lp-color) 60%,transparent),inset 0 1px 2px #fff9}
+.lp-wave{
+  display:grid;place-items:center;position:relative;width:var(--lp-size);aspect-ratio:1;
+  background:radial-gradient(closest-side,color-mix(in srgb,var(--lp-color) 16%,transparent),transparent);
+}
+.lp-wave::after{
+  content:'';width:21%;aspect-ratio:1;border-radius:50%;
+  background:radial-gradient(circle at 34% 23%,white,var(--light-ray) 18%,var(--lp-color) 54%,var(--shade));
+  box-shadow:0 0 10px color-mix(in srgb,var(--lp-color) 48%,transparent);
+}
+.lp-wave>i{
+  position:absolute;inset:0;border-radius:50%;
+  background:radial-gradient(closest-side,transparent 71%,color-mix(in srgb,var(--lp-color) 16%,transparent) 84%,var(--lp-color) 92%,var(--light-ray) 95%,transparent 100%);
+  animation:lp-ripple 1.5s cubic-bezier(.2,.5,.45,1) infinite backwards;
+}
+.lp-wave>i:nth-child(2){animation-delay:120ms}
+.lp-wave>i:nth-child(3){animation-delay:260ms}
+@keyframes lp-ripple{0%{transform:scale(.13);opacity:0}9%{opacity:.95}100%{transform:scale(1);opacity:0}}
+.lp-inline{--lp-size:30px;--lp-color:currentColor;background:inherit;background-color:var(--accent);color:var(--surface);overflow:hidden}
+.lp-inline .lp-label{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+[data-lab-motion="off"] .lp-wave>i{animation:none;opacity:.55}
+@media(prefers-reduced-motion:reduce){
+  .lp-wave>i{animation:none;opacity:.6;transform:scale(.6)}
+  .lp-wave>i:nth-child(2){transform:scale(.9);opacity:.25}
+  .lp-wave>i:nth-child(3){display:none}
+}

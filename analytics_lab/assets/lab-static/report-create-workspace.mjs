@@ -1,3 +1,4 @@
+import {during} from './liquid-pulse.mjs';
 import {travelFormData} from './travel-form.mjs?v=5';
 import {installReportLiquidEffects,setMunicipalitySearchCatalog} from './report-liquid-controls.mjs?v=5';
 
@@ -158,7 +159,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
       await pendingAuto;
       const body=await travelFormData(serializeDraft(),requestId,action,loadBlob,original);
       body.set('revision',revision);
-      const saved=await remote.save(body,editId);
+      const saved=await during(root.querySelector('.create-shell')||root,action==='enviar'?'Enviando relatório':'Salvando rascunho',()=>remote.save(body,editId),'inline');
       draft=null;root.hidden=true;onBack?.(saved);
     }catch(error){showToast(error.message);}
     finally{saving=false;}
@@ -382,7 +383,7 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     const version=(kmRouteVersions.get(segment.id)||0)+1;kmRouteVersions.set(segment.id,version);segment.routeState='loading';segment.routeMessage='Calculando rota confirmada…';renderKmStage(false);
     const params=new URLSearchParams({origem_lat:segment.originPoint.lat,origem_lon:segment.originPoint.lon,destino_lat:segment.destinationPoint.lat,destino_lon:segment.destinationPoint.lon});
     try{
-      const response=await fetch(prefix+(remote?'/mapas/':'/relatorios/mapas/')+'calcular-rota/?'+params,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}}),payload=await response.json();
+      const response=await during(root,'Calculando rota',()=>fetch(prefix+(remote?'/mapas/':'/relatorios/mapas/')+'calcular-rota/?'+params,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}})),payload=await response.json();
       if(kmRouteVersions.get(segment.id)!==version||!kmSegment(segment.id))return;
       if(!response.ok||!payload.success)throw new Error(payload.error||'Cálculo da rota indisponível.');
       if(!payload.data?.distancia_km)throw new Error('A API não retornou uma distância válida.');
@@ -939,8 +940,11 @@ export function createReportCreationWorkspace({root,storage,getRecords,getPlaces
     if(action==='stage-km'){flushDraft();activeStep='km';renderKmStage();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
     if(action==='stage-summary'){flushDraft();activeStep='summary';renderSummary();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
     if(action==='stage-general'){activeStep='general';render();root.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'instant'});return}
-    if(action==='send'&&remote)return saveToServer('enviar');
-    if(action==='save'&&remote)return saveToServer('rascunho');
+    if(remote&&(action==='send'||action==='save')){
+      if(saving)return;
+      const send=action==='send';
+      return during(button,send?'Enviando relatório':'Salvando rascunho',()=>saveToServer(send?'enviar':'rascunho'),'inline');
+    }
     if(action==='save'){clearTimeout(saveTimer);saveDraft();showToast('Rascunho salvo neste navegador.');if(activeStep==='general')refreshStatus();return}
     if(action==='import')return openImport(button);
     if(action==='picker-open')return openPicker(button.dataset.kind,button);

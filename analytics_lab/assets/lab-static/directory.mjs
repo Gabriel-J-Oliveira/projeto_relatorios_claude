@@ -1,8 +1,8 @@
 import {permissions,labUsers,labNavigation} from './access-lab.mjs';
-import {formStudio} from './form-studio.mjs?v=4';
-import {corporateWorkspace} from './corporate.mjs?v=6';
-import {maintenance} from './maintenance-lab.mjs?v=3';
-import {integratedAdministration} from './administration.mjs?v=3';
+import {formStudio} from './form-studio.mjs?v=6';
+import {corporateWorkspace} from './corporate.mjs?v=8';
+import {maintenance} from './maintenance-lab.mjs?v=4';
+import {integratedAdministration} from './administration.mjs?v=4';
 
 export function directory({root,local,esc,icon,icons,records,openDestination}){
   let page,db,query='',filter='',limit=30;
@@ -73,7 +73,7 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
       let rows=[],choices={},current=1,technician='',version=0;
       const currency=value=>Number(value).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
       const api=async(path='',body)=>{
-        const response=await fetch(base+path,{method:body?'POST':'GET',headers:{Accept:'application/json',...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken}:{})},body});
+        const response=await during(root,body?'Salvando cadastro':'Consultando cadastro',()=>fetch(base+path,{method:body?'POST':'GET',headers:{Accept:'application/json',...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken}:{})},body}));
         if(response.redirected&&response.url.includes('/login/'))throw Error('Sessão expirada. Entre novamente.');
         const data=await response.json().catch(()=>null);
         if(!response.ok||!data)throw new Error(data?.error||Object.values(data?.errors||{}).flat().map(err=>err.message).join(' ')||'Não foi possível consultar ou salvar o adiantamento.');
@@ -138,7 +138,7 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
     const linked=r=>reports.filter(x=>tech?x.team.includes(r.original||r.nome):x.clients.includes(r.original||r.nome)||x.company===(r.original||r.nome));
     let visible=[],meta=null,resultPage=1,request=0,timer;
     const remote=async (suffix='',body,url=window.LAB_BOOTSTRAP?.directoryApi+key+'/'+suffix)=>{
-      const response=await fetch(url,{method:body?'POST':'GET',headers:{Accept:'application/json',...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken,...(typeof body==='string'?{'Content-Type':'application/json'}:{})}:{})},body});
+      const response=await during(root,body?'Salvando cadastro':'Consultando cadastro',()=>fetch(url,{method:body?'POST':'GET',headers:{Accept:'application/json',...(body?{'X-CSRFToken':window.LAB_BOOTSTRAP.csrfToken,...(typeof body==='string'?{'Content-Type':'application/json'}:{})}:{})},body}));
       if(response.redirected&&response.url.includes('/login/'))throw Error('Sessão expirada. Entre novamente.');
       const payload=await response.json().catch(()=>null);
       if(!response.ok||!payload)throw new Error(payload?.error||Object.values(payload?.errors||{}).flat().map(error=>error.message).join(' ')||(response.status===403?'Sem permissão para esta operação.':'Não foi possível consultar ou salvar o cadastro.'));
@@ -337,3 +337,4 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
   }
   return show;
 }
+import {during} from './liquid-pulse.mjs';

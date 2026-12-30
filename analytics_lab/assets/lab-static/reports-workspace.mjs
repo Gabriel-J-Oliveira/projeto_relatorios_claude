@@ -1,3 +1,4 @@
+import {during} from './liquid-pulse.mjs';
 import {END,money,number,statuses,reportTypes} from './data.mjs';
 
 const filterLabels={query:'Busca',tech:'Técnico',client:'Cliente',status:'Status',start:'Início',end:'Fim',
@@ -252,8 +253,10 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
     const version=++requestVersion;
     if(remote&&!invalid){
       try{
-        remotePage=await remote.list({...filters,page:page+1,options:remoteOptions?0:1});
+        const result=await during(root.querySelector('.editorial-table-scroll'),'Buscando relatórios',
+          ()=>remote.list({...filters,page:page+1,options:remoteOptions?0:1}));
         if(version!==requestVersion||root.hidden)return;
+        remotePage=result;
         remoteOptions=remotePage.options||remoteOptions;
         for(const [key,values] of Object.entries(remoteOptions||{})){
           find(key).innerHTML=option('','Todos')+values.map(v=>option(v,v)).join('');
@@ -525,7 +528,7 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
         if(!record||!duplicable(record))return;
         if(remote){
           trigger.disabled=true;
-          try{const copy=await remote.action(record.id,'duplicate');reset();remoteOptions=null;await render('update');
+          try{const copy=await during(root,'Duplicando relatório',()=>remote.action(record.id,'duplicate'));reset();remoteOptions=null;await render('update');
             const created=records.find(item=>item.id===copy.id);if(created)preview(created,trigger);
           }catch(error){find('feedback').textContent=error.message;find('feedback').hidden=false;}
           finally{trigger.disabled=false;}
@@ -547,7 +550,7 @@ export function createReportsWorkspace({root,dialog,popover,scroller,getRecords,
         if(remote){
           if(!record.actions.delete)return;
           trigger.disabled=true;
-          try{await remote.action(record.id,'delete');closeDialog();remoteOptions=null;await render('update');}
+          try{await during(root,'Excluindo rascunho',()=>remote.action(record.id,'delete'));closeDialog();remoteOptions=null;await render('update');}
           catch(error){closeDialog();find('feedback').textContent=error.message;find('feedback').hidden=false;}
           finally{trigger.disabled=false;}
           return;

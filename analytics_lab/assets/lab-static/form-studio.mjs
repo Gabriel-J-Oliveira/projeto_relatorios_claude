@@ -1,3 +1,4 @@
+import {during} from './liquid-pulse.mjs';
 import {installReportLiquidEffects} from './report-liquid-controls.mjs?v=4';
 
 const kinds=['Alimentação','Hospedagem','Estacionamento','Uber','Quilometragem','Clientes e parceiros'];
@@ -334,7 +335,7 @@ export async function formStudio({root,esc,btn,field,icon,icons,mount,modal,open
         dialog.inert=true;
         let serverResult=null;
         try{
-          if(backendEnabled)serverResult=await persistCorporateDraft(activeFlow,d,finish);
+          if(backendEnabled)serverResult=await during((dialog.open?dialog:page).querySelector('[data-do="'+op+'"]'),finish?'Enviando solicitação':'Salvando rascunho',()=>persistCorporateDraft(activeFlow,d,finish),'inline');
           else await localReport(activeFlow,d,finish);
         }catch(error){
           notice.textContent=error.message||'Não foi possível salvar. Confira o espaço disponível e tente novamente.';
@@ -370,7 +371,7 @@ export async function formStudio({root,esc,btn,field,icon,icons,mount,modal,open
           const notice=root.querySelector('[data-save]');
           notice.textContent='Salvando rascunho no servidor…';
           try{
-            const saved=await persistCorporateDraft(activeFlow,d);
+            const saved=await during(root.querySelector('[data-do="review"]'),'Salvando rascunho',()=>persistCorporateDraft(activeFlow,d),'inline');
             if(!root.querySelector('.fs')?.isConnected)return;
             serverReferences[activeFlow]=saved.identifier||saved.reference||serverReferences[activeFlow];
             const reference=root.querySelector('.fs-identifier');

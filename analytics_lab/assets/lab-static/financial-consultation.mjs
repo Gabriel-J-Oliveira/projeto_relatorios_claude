@@ -1,3 +1,4 @@
+import {loadingProof} from './liquid-pulse.mjs';
 import {confirmedRoutesMarkup} from './confirmed-routes.mjs';
 
 const scenarios=new Map([
@@ -545,6 +546,7 @@ export function createFinancialConsultation({root,getRecords,icon=iconMarkup,ico
       const markup=file.mime==='application/pdf'?`<iframe src="${esc(preview)}" title="${esc(file.name)}" style="display:block;width:100%;height:min(60vh,600px);border:0"></iframe>`:
         ['image/jpeg','image/png'].includes(file.mime)?`<img src="${esc(preview)}" alt="${esc(file.name)}" style="display:block;max-width:100%;max-height:60vh;margin:auto">`:'';
       body.innerHTML=markup||'<p>Pré-visualização incorporada indisponível.</p>';
+      loadingProof(body);
       q('[data-fc-proof-footer]',dialog).innerHTML=`<nav class="fc-guide"><a class="button" href="${esc(preview)}" target="_blank" rel="noopener">Abrir em nova aba</a>${download?`<a class="button" href="${esc(download)}">Baixar comprovante</a>`:''}</nav>`;
       dialog.addEventListener('close',()=>{body.replaceChildren()},{once:true});
       dialog.showModal();
