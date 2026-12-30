@@ -4,14 +4,25 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Analytics Lab · Controlsul</title>
-  <script>try {
+  <script>(() => { try {
     if (location.pathname === '/rv-v2/analytics-lab/' && sessionStorage.getItem('rv-v2:entry')) {
+      const entry = JSON.parse(sessionStorage.getItem('rv-v2:entry'));
+      if (!entry?.boxes || Date.now()-entry.at>45000 || matchMedia('(prefers-reduced-motion: reduce)').matches)
+        return;
       const sweep = document.createElement('script');
-      sweep.setAttribute('blocking','render');
+      // Protect the first paint even while the script and artwork are in flight.
+      const curtain = document.createElement('div');
+      curtain.id = 'entry-bridge';
+      curtain.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:#010915 url("lab-static/controlsul-sweep.webp") center/cover no-repeat';
+      document.documentElement.append(curtain);
+      const release = () => curtain.remove();
+      sweep.onerror = release;
+      setTimeout(release,15000);
+      addEventListener('pagehide',release,{once:true});
       sweep.src = 'lab-static/entry-sweep.js';
       document.head.append(sweep);
     }
-  } catch { /* Storage is optional. */ }</script>
+  } catch { /* Storage is optional. */ } })();</script>
   <link rel="icon" href="lab-static/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="lab-static/vendor/bootstrap.css">
   <link rel="stylesheet" href="lab-static/vendor/tom-select.css">

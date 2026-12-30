@@ -159,16 +159,16 @@
     return;
   }
 
-  if (!previous?.boxes || reduced.matches || Date.now()-previous.at>45000) return;
+  const overlay = document.getElementById('entry-bridge');
+  if (!overlay) return;
+  if (!previous?.boxes || reduced.matches || Date.now()-previous.at>45000) return overlay.remove();
   const {w,h,boxes,scale} = previous;
-  if (Math.abs(w-innerWidth)>24 || Math.abs(h-innerHeight)>24 || boxes.length!==9) return;
+  if (Math.abs(w-innerWidth)>24 || Math.abs(h-innerHeight)>24 || boxes.length!==9) return overlay.remove();
   const [left,top,width,height] = boxes[7];
   const x = left+width/2, y = top+height/2;
   const ready = () => document.querySelector('#content[data-page][aria-busy="false"]');
   const failed = () => document.querySelector('#error:not([hidden])');
-  if (failed()) return;
-  const overlay = document.createElement('div');
-  overlay.style.cssText='position:fixed;inset:0;z-index:2147483646;pointer-events:none';
+  if (failed()) return overlay.remove();
   overlay.setAttribute('role','status');
   overlay.setAttribute('aria-label','Carregando o sistema');
   const picture = document.createElement('canvas');
@@ -177,22 +177,24 @@
   picture.height = Math.round(h*ratio);
   picture.style.cssText='width:100%;height:100%;display:block';
   const ctx = picture.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) return overlay.remove();
   ctx.scale(ratio,ratio);
   const art = new Image(), logo = new Image();
   art.src = new URL('controlsul-sweep.webp',base);
   logo.src = new URL('controlsul-wordmark.webp',base);
 
   // Rebuild only public artwork and fixed copy. No DOM serialization or field values.
-  function paint() {
-    ctx.fillStyle='#010915';
-    ctx.fillRect(0,0,w,h);
-    const mobile = w<=850 || w<=h;
-    const size = !mobile && w/h<=1.5 ? w : Math.max(w,h*art.width/art.height);
-    const tall = size*art.height/art.width;
-    ctx.globalAlpha = mobile ? .18 : 1;
-    ctx.drawImage(art,(w-size)*(mobile?.65:.5),(h-tall)/2,size,tall);
-    ctx.globalAlpha = 1;
+  function paint(decoded=true) {
+    if (decoded) {
+      ctx.fillStyle='#010915';
+      ctx.fillRect(0,0,w,h);
+      const mobile = w<=850 || w<=h;
+      const size = !mobile && w/h<=1.5 ? w : Math.max(w,h*art.width/art.height);
+      const tall = size*art.height/art.width;
+      ctx.globalAlpha = mobile ? .18 : 1;
+      ctx.drawImage(art,(w-size)*(mobile?.65:.5),(h-tall)/2,size,tall);
+      ctx.globalAlpha = 1;
+    }
     ctx.save();
     ctx.translate(x,y);
     ctx.scale(scale,scale);
@@ -201,6 +203,7 @@
     const copy = ['', 'Relatórios de viagem','Entre com sua conta Controlsul.','Usuário','','Senha','','Acesso confirmado','Acesso restrito a usuários autorizados'];
     boxes.forEach(([a,b,c,d,font],i)=>{
       if (!i) {
+        if (!decoded) return;
         ctx.filter='brightness(1.58)';
         ctx.drawImage(logo,a,b,c,d);
         ctx.filter='none';
@@ -227,7 +230,7 @@
   const confirmation={at:0};
   let renderer, engine, frame, stopped=false;
   const observer = new MutationObserver(check);
-  const timeout = setTimeout(stop,15000);
+  const timeout = setTimeout(stop,Math.max(0,15000-performance.now()));
   function stop() {
     if (stopped) return;
     stopped=true;
@@ -265,7 +268,11 @@
         frame=requestAnimationFrame(tick);
         return;
       }
-      if (last === undefined) overlay.replaceChildren(canvas);
+      if (last === undefined) {
+        overlay.replaceChildren(canvas);
+        overlay.style.background='transparent';
+        overlay.style.pointerEvents='none';
+      }
       else elapsed+=Math.min(64,now-last);
       last=now;
       const progress=elapsed/2600;
@@ -275,16 +282,20 @@
     }
     frame=requestAnimationFrame(tick);
   }
-  const painted=Promise.all([art.decode(),logo.decode()]).then(()=>{
-    if (stopped || failed()) return stop();
-    paint();
+  // The form and running button must already be there when decoding is slow.
+  function mount() {
+    paint(false);
     overlay.append(picture);
     const holder=document.createElement('div');
     holder.style.cssText='position:absolute;left:'+left+'px;top:'+top+'px;width:'+width+'px;height:'+height+'px;transform:scale('+scale+')';
     overlay.append(holder);
-    (document.body || document.documentElement).append(overlay);
     overlay.setAttribute('aria-label','Acesso confirmado. Carregando o sistema.');
     animateButton(holder,width,height,previous.at,confirmation);
+  }
+  mount();
+  const painted=Promise.all([art.decode(),logo.decode()]).then(()=>{
+    if (stopped || failed()) return stop();
+    paint();
   }).catch(stop);
 
   Promise.all([import(new URL('glass-wave-model.mjs',base)),import(new URL('glass-wave-renderer.mjs',base)),
