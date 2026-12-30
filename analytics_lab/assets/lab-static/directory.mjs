@@ -26,7 +26,7 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
       if(button.disabled)return;
       button.disabled=true;
       try{
-        const error=await submit(Object.fromEntries(new FormData(form)),form);
+        const error=await submit(Object.fromEntries(new FormData(form)),form,button);
         if(form.isConnected){if(error)form.querySelector('output').textContent=error;else dialog.close();}
       }catch(error){if(form.isConnected)form.querySelector('output').textContent=error.message;}
       finally{button.disabled=false;}
@@ -318,8 +318,8 @@ export function directory({root,local,esc,icon,icons,records,openDestination}){
       modal(view?r.nome:(r.id?'Editar ':'Cadastrar ')+(tech?'técnico':'cliente'),`<p>${r.origem==='Grupo'?'Empresa do grupo · vínculo canônico':r.origem}${integrated?'':' · '+count+' relatórios vinculados'}</p>
         ${locked(r)?`<p>Edição indisponível para este cadastro.</p>`:''}
         ${view?`<div class="office-tools">${(integrated?r.edit:!locked(r))?btn('edit:'+id,'Editar','pencil'):''}${(integrated?r.delete:!tech&&!count)&&r.origem!=='Grupo'?btn('remove:'+id,'Excluir','trash-2'):''} ${r.ativo?'Ativo':'Inativo'}</div>`:`<label><input name="ativo" type="checkbox" ${r.ativo?'checked':''}> Ativo</label>`}
-        ${content}${r.changed?`<p>Tarifa atualizada em ${esc(r.changed)} · Administrador local</p>`:''}`,view?null:async (values,form)=>{
-          if(integrated){await remote(r.id?r.id+'/':'',new FormData(form));resultPage=1;await load();return;}
+        ${content}${r.changed?`<p>Tarifa atualizada em ${esc(r.changed)} · Administrador local</p>`:''}`,view?null:async (values,form,button)=>{
+          if(integrated){await during(button,r.id?'Salvando cliente':'Criando cliente',()=>remote(r.id?r.id+'/':'',new FormData(form)),'inline');form.closest('dialog').close();resultPage=1;await load();return;}
           values.nome=values.nome.trim();values.email=values.email.trim().toLowerCase();values.ativo=!!values.ativo;
           if(!values.nome)return 'Informe o nome.';
           if(db.some(x=>x!==r&&(tech?x.email===values.email:values.cnpj_cpf&&x.cnpj_cpf===values.cnpj_cpf)))return tech?'E-mail já vinculado.':'Documento já cadastrado.';

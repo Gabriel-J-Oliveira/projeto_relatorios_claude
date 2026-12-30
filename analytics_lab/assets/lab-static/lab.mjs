@@ -2924,6 +2924,7 @@ function restoreIntegratedRoute(){
     else if(/^reports\/review\/\d+$/.test(destination))showFinancialReview({id:Number(destination.split('/').at(-1))});
     else if(/^reports\/(view|consult)\/\d+$/.test(destination))showIntegratedReport(Number(destination.split('/').at(-1)));
     else if(/^reports\/corporate(?:\/\d+)?$/.test(destination)&&allowed.corporate_list)showCorporateRequests(destination.split('/')[2]);
+    else if(/^reports\/corporate-final\/\d+$/.test(destination)&&allowed.corporate_list)showCorporateRequests(destination.split('/').at(-1),true);
     else if(/^reports\/create\/casual-(food|hotel|parking|uber|km)$/.test(destination)&&allowed.casual_create)selectWorkspace('studio',destination.split('/').pop());
     else if(destination==='reports/create/partners'&&allowed.partners_create)selectWorkspace('studio','partners');
     else navigate(Object.hasOwn(nav,destination)?destination:'overview');
@@ -2942,7 +2943,10 @@ async function init(){
       icons();
     }
     const loadDashboard=integrated&&state.workspace==='dashboard';
-    if(loadDashboard&&!document.getElementById('entry-bridge'))finishDashboard=pulse($('content'),'Carregando indicadores','workspace');
+    if(loadDashboard&&!document.getElementById('entry-bridge')){
+      $('content').replaceChildren();
+      finishDashboard=pulse($('content'),'Carregando indicadores','workspace');
+    }
     if(integrated&&!loadDashboard)dashboardRefreshPending=true;
     const source=loadDashboard?dashboardRowsFor('operational').catch(()=>null):null;
     const financeSource=loadDashboard?dashboardRowsFor('financial').catch(()=>null):null;
